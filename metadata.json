@@ -1,0 +1,6 @@
+{
+  "name": "Masa Tenisi 3D",
+  "description": "Modern ve güneş ışıklı tek odada geçen gerçekçi birinci şahıs 3D masa tenisi oyunu. Can, Deniz ve Kerem'e karşı oyna, karakterini özelleştir.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,123 @@
+export type ScreenMode = 'title' | 'playing' | 'paused' | 'gameover' | 'editor';
+
+export type GameFlowState =
+  | 'MENU'
+  | 'EDITOR'
+  | 'WAIT_SERVE'
+  | 'RALLY'
+  | 'POINT_END'
+  | 'PICKUP'
+  | 'RETURN_READY'
+  | 'PAUSED'
+  | 'MATCH_OVER';
+
+export type OpponentLevel = 'Kolay' | 'Orta' | 'Zor';
+
+export type GraphicsQuality = 'Düşük' | 'Orta' | 'Yüksek' | 'Ultra';
+
+export type Side = 'player' | 'opponent';
+
+export type CharacterKey = 'can' | 'deniz' | 'kerem' | 'player';
+
+export type CharacterRenderMode = 'articulated_3d' | 'glb';
+
+export type SpeechMode = 'auto_tts' | 'uploaded_only' | 'subtitle_only';
+
+export type CustomSfxKey = 'table_hit' | 'paddle_hit' | 'net_hit' | 'floor_bounce';
+
+export interface CustomVoiceMeta {
+  id: string;
+  opponentId: 'can' | 'deniz' | 'kerem';
+  fileName: string;
+  subtitle: string;
+  duration: number;
+  createdAt: number;
+}
+
+export interface OpponentProfile {
+  id: 'can' | 'deniz' | 'kerem';
+  ad: string;
+  seviye: OpponentLevel;
+  oyun_stili: 'Defansif' | 'Dengeli' | 'Hücumcu';
+  tepki_gecikmesi: number; // seconds
+  hata_orani: number; // 0..1
+  vurus_hizi_carpani: number;
+  profil_rengi: string;
+  rozet_bg: string;
+  rozet_border: string;
+  rozet_text: string;
+  portre: string;
+  replikler_oyuncu_kazandi: string[];
+  replikler_rakip_kazandi: string[];
+  // 3D appearance presets
+  skinHex: string;
+  hairHex: string;
+  hairStyle: number;
+  shirtHex: string;
+  shirtAccentHex: string;
+  shortsHex: string;
+  sockHex: string;
+  shoeUpperHex: string;
+  shoeAccentHex: string;
+  eyeHex: string;
+}
+
+export type EditorTab = 'sac' | 'yuz' | 'goz' | 'kiyafet' | 'aksesuar' | 'raket';
+
+export interface CharacterData {
+  sac_stili: number; // 0..3
+  sac_rengi: string;
+  sac_uzunlugu: number; // 0..100
+  yuz_sekli: number; // 0..2
+  sakal_stili: number; // 0..3
+  sakal_yogunlugu: number; // 0..100
+  ten_rengi: string;
+  goz_rengi: string;
+  goz_buyuklugu: number; // 0..100
+  kiyafet_stili: number; // 0..3
+  kiyafet_rengi: string;
+  aksesuar_stili: number; // 0..3
+  gozluk_stili: number; // 0..100
+  raket_stili: number; // 0..2
+  // Optional overrides for opponent palettes
+  sort_rengi?: string;
+  corap_rengi?: string;
+  ayakkabi_rengi?: string;
+  ayakkabi_aksan_rengi?: string;
+  yaka_aksan_rengi?: string;
+  gogus_yaka_paneli?: boolean;
+}
+
+export interface GameSettings {
+  grafik_kalitesi: GraphicsQuality;
+  karakter_modu: CharacterRenderMode;
+  konusma_modu: SpeechMode;
+  ses_acik: boolean;
+  ses_seviyesi: number; // 0..100
+  altyazi_acik: boolean;
+  sesli_replik: boolean;
+  secili_ses_uri: string;
+  iki_fark_sarti: boolean;
+}
+
+export interface SubtitleState {
+  speaker: string;
+  text: string;
+  active: boolean;
+}
+
+export interface MatchHudSnapshot {
+  oyuncu_skor: number;
+  rakip_skor: number;
+  hedef_skor: number;
+  servis_kimde: Side;
+  faz: 'servis' | 'ralli' | 'top_alma' | 'bitti';
+  kazanan: Side | null;
+  ralli_sayisi: number;
+  toplam_ralli: number;
+  en_uzun_ralli: number;
+  sure_saniye: number;
+  altyazi: SubtitleState | null;
+  son_puan_kazanan: Side | null;
+  puan_mesaji: string;
+}

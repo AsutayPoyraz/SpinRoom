@@ -1,0 +1,529 @@
+import { useState } from 'react';
+import { HelpCircle, Pause, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import type {
+  CharacterData,
+  GameSettings,
+  GraphicsQuality,
+  MatchHudSnapshot,
+  OpponentProfile,
+  ScreenMode,
+} from '../game/types';
+
+interface MatchHudOverlayProps {
+  mode: ScreenMode;
+  opponent: OpponentProfile;
+  characterData: CharacterData;
+  settings: GameSettings;
+  hud: MatchHudSnapshot;
+  muted: boolean;
+  onToggleMute: () => void;
+  onChangeSettings: (next: GameSettings) => void;
+  onTogglePause: () => void;
+  onRestart: () => void;
+  onReturnMenu: () => void;
+  onServeNow: () => void;
+  onOpenSettings: () => void;
+}
+
+const QUALITY_LEVELS: GraphicsQuality[] = ['Düşük', 'Orta', 'Yüksek', 'Ultra'];
+
+function PlayerMiniAvatar({ data }: { data: CharacterData }) {
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      className="w-8 h-8 sm:w-9 sm:h-9 rounded-md border border-white/25 shrink-0 bg-[#1a222c]"
+      aria-hidden="true"
+    >
+      {/* Shirt shoulders */}
+      <path d="M5 36 C5 27 11 24 18 24 C25 24 31 27 31 36 Z" fill={data.kiyafet_rengi} />
+      {data.kiyafet_stili === 0 && (
+        <path d="M13 24 L18 29 L23 24 Z" fill="#e6eaef" opacity="0.9" />
+      )}
+      {/* Head */}
+      <ellipse cx="18" cy="15.5" rx="6.8" ry="7.6" fill={data.ten_rengi} />
+      {/* Hair cap */}
+      <path d="M10.8 14.5 C10.8 8.2 25.2 8.2 25.2 14.5 C23.5 11.4 12.5 11.4 10.8 14.5 Z" fill={data.sac_rengi} />
+      {/* Eyes */}
+      <circle cx="15.3" cy="15.5" r="1.05" fill={data.goz_rengi} />
+      <circle cx="20.7" cy="15.5" r="1.05" fill={data.goz_rengi} />
+      {/* Glasses */}
+      {data.aksesuar_stili === 1 && (
+        <g stroke="#14171c" strokeWidth="1.2" fill="none">
+          <rect x="12.5" y="13.8" width="4.8" height="3.2" rx="1" />
+          <rect x="18.7" y="13.8" width="4.8" height="3.2" rx="1" />
+          <line x1="17.3" y1="15.2" x2="18.7" y2="15.2" />
+        </g>
+      )}
+      {/* Headband */}
+      {data.aksesuar_stili === 2 && (
+        <rect x="11.2" y="10.4" width="13.6" height="2.2" rx="1" fill="#1e4b86" />
+      )}
+    </svg>
+  );
+}
+
+export function MatchHudOverlay({
+  mode,
+  opponent,
+  characterData,
+  settings,
+  hud,
+  muted,
+  onToggleMute,
+  onChangeSettings,
+  onTogglePause,
+  onRestart,
+  onReturnMenu,
+  onServeNow,
+  onOpenSettings,
+}: MatchHudOverlayProps) {
+  const [showHelp, setShowHelp] = useState(false);
+  const showVictoryModal = mode === 'gameover' || hud.faz === 'bitti';
+  const showPauseModal = mode === 'paused' && !showVictoryModal;
+  const playerWon = hud.kazanan === 'player';
+
+  return (
+    <div className="fixed inset-0 z-20 pointer-events-none">
+      {/* Top-Center Compact Glass Scoreboard (Strictly top: 16px, never clipped!) */}
+      <header className="absolute top-4 inset-x-0 flex flex-col items-center px-2 sm:px-3">
+        <div
+          className="flex items-center overflow-hidden rounded-xl max-w-[94vw]"
+          style={{
+            background: 'linear-gradient(180deg, rgba(38, 46, 56, 0.90) 0%, rgba(22, 27, 34, 0.92) 100%)',
+            border: '1px solid rgba(255, 255, 255, 0.22)',
+            boxShadow: '0 8px 26px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          {/* Opponent side */}
+          <div className="flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-2.5 pr-2.5 sm:pr-5 py-1.5 min-w-0 sm:min-w-[165px]">
+            <img
+              src={opponent.portre}
+              alt={opponent.ad}
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-md object-cover object-top border border-white/25 shrink-0"
+            />
+            <div className="flex flex-col leading-tight min-w-0">
+              <span className="text-xs sm:text-base font-bold text-white whitespace-nowrap truncate">
+                {opponent.ad}
+              </span>
+              <span className="text-[10px] sm:text-[11px] font-medium text-white/70 whitespace-nowrap">
+                {opponent.seviye}
+              </span>
+            </div>
+          </div>
+
+          {/* Center Score Block */}
+          <div
+            className="flex items-center justify-center gap-1.5 sm:gap-3 px-3 sm:px-7 py-2 shrink-0"
+            style={{
+              background: 'rgba(14, 18, 24, 0.68)',
+              borderLeft: '1px solid rgba(255,255,255,0.14)',
+              borderRight: '1px solid rgba(255,255,255,0.14)',
+            }}
+          >
+            <span
+              className="text-xl sm:text-3xl font-extrabold text-white tabular-nums leading-none"
+              aria-label={`Rakip skor ${hud.rakip_skor}`}
+            >
+              {hud.rakip_skor}
+            </span>
+            <span className="text-sm sm:text-xl font-bold text-white/60 leading-none">-</span>
+            <span
+              className="text-xl sm:text-3xl font-extrabold text-white tabular-nums leading-none"
+              aria-label={`Oyuncu skor ${hud.oyuncu_skor}`}
+            >
+              {hud.oyuncu_skor}
+            </span>
+          </div>
+
+          {/* Player side ("Siz" + live customized mini avatar) */}
+          <div className="flex items-center justify-end gap-2 sm:gap-2.5 pl-2.5 sm:pl-5 pr-2 sm:pr-3 py-1.5 min-w-0 sm:min-w-[140px]">
+            <span className="text-xs sm:text-base font-bold text-white whitespace-nowrap">Siz</span>
+            <PlayerMiniAvatar data={characterData} />
+          </div>
+        </div>
+
+        {/* Target Score tag hanging cleanly underneath */}
+        <div
+          className="px-4 py-0.5 rounded-b-lg text-[11px] sm:text-xs font-semibold text-white/90 tabular-nums"
+          style={{
+            background: 'rgba(24, 29, 36, 0.86)',
+            borderLeft: '1px solid rgba(255,255,255,0.14)',
+            borderRight: '1px solid rgba(255,255,255,0.14)',
+            borderBottom: '1px solid rgba(255,255,255,0.14)',
+          }}
+        >
+          Hedef: {hud.hedef_skor}
+        </div>
+      </header>
+
+      {/* Top-Right Compact Utility Buttons (drops below scoreboard on mobile so it never overlaps) */}
+      <div className="absolute top-[92px] sm:top-4 right-3 sm:right-4 flex items-center gap-2 pointer-events-auto">
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            setShowHelp((s) => !s);
+          }}
+          aria-label="Kontrol İpuçları"
+          title="Kontrol İpuçları"
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-white/90 hover:text-white cursor-pointer"
+          style={{
+            background: showHelp ? 'rgba(37, 99, 235, 0.85)' : 'rgba(28, 34, 42, 0.78)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+          }}
+        >
+          <HelpCircle className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onToggleMute();
+          }}
+          aria-label={muted ? 'Sesi Aç' : 'Sesi Kapat'}
+          title={muted ? 'Sesi Aç' : 'Sesi Kapat'}
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-white/90 hover:text-white cursor-pointer"
+          style={{
+            background: 'rgba(28, 34, 42, 0.78)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+          }}
+        >
+          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onRestart();
+          }}
+          aria-label="Yeniden Başlat"
+          title="Yeniden Başlat"
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-white/90 hover:text-white cursor-pointer"
+          style={{
+            background: 'rgba(28, 34, 42, 0.78)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+          }}
+        >
+          <RotateCcw className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onTogglePause();
+          }}
+          aria-label="Duraklat"
+          title="Duraklat (Esc)"
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-white/90 hover:text-white cursor-pointer"
+          style={{
+            background: 'rgba(28, 34, 42, 0.78)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+          }}
+        >
+          <Pause className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Expandable Compact Help Card (top-right below ? icon) */}
+      {showHelp && (
+        <div
+          className="absolute top-[138px] sm:top-15 right-3 sm:right-4 rounded-xl px-4 py-3 text-xs text-white/90 space-y-1.5 pointer-events-auto max-w-[230px]"
+          style={{
+            background: 'rgba(24, 29, 36, 0.9)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+            boxShadow: '0 10px 24px rgba(0,0,0,0.38)',
+          }}
+        >
+          <div className="font-bold text-white mb-1">Kontroller</div>
+          <div><span className="text-sky-300 font-semibold">Fare / A-D:</span> Raket yönü</div>
+          <div><span className="text-sky-300 font-semibold">Tık / Space:</span> Servis &amp; Vuruş</div>
+          <div><span className="text-sky-300 font-semibold">Esc / P:</span> Duraklat</div>
+        </div>
+      )}
+
+      {/* Subtle, small translucent serve hint (NO big blocking button over racket!) */}
+      {mode === 'playing' &&
+        hud.faz === 'servis' &&
+        hud.servis_kimde === 'player' &&
+        !hud.altyazi?.active && (
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onServeNow();
+            }}
+            className="absolute bottom-5 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium text-white/92 cursor-pointer transition-opacity hover:opacity-100 pointer-events-auto whitespace-nowrap"
+            style={{
+              background: 'rgba(20, 24, 30, 0.62)',
+              border: '1px solid rgba(255, 255, 255, 0.24)',
+              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.28)',
+            }}
+          >
+            Servis için Tık / Space
+          </button>
+        )}
+
+      {/* Post-Point Speaker Subtitle Bar (Responsive wrap, zero horizontal overflow) */}
+      {hud.altyazi?.active && (
+        <div
+          className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2.5 sm:gap-3 px-4 sm:px-5 py-2 rounded-lg max-w-[90vw]"
+          role="status"
+          aria-live="polite"
+          style={{
+            background: 'rgba(24, 27, 32, 0.86)',
+            border: '1px solid rgba(255, 255, 255, 0.16)',
+            boxShadow: '0 10px 24px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          <Volume2 className="w-4 h-4 sm:w-5 sm:h-5 text-white/90 shrink-0" />
+          <span className="text-xs sm:text-base font-medium text-white tracking-wide break-words leading-snug text-center">
+            {hud.altyazi.speaker}: &ldquo;{hud.altyazi.text}&rdquo;
+          </span>
+        </div>
+      )}
+
+      {/* Quiet flat control hint tucked cleanly in BOTTOM-LEFT corner */}
+      {mode === 'playing' && (
+        <div
+          className="hidden sm:block absolute bottom-3 left-4 px-2.5 py-1 rounded-md text-[11px] font-medium text-white/90 tracking-wide whitespace-nowrap"
+          style={{
+            background: 'rgba(18, 22, 28, 0.72)',
+            border: '1px solid rgba(255, 255, 255, 0.14)',
+          }}
+        >
+          Fare / A-D Raket · Tık / Space Servis &amp; Vuruş · Esc Duraklat
+        </div>
+      )}
+
+      {/* Pause Modal with 1-Click Reset, Master SFX Volume, and Quality Selector */}
+      {showPauseModal && (
+        <div
+          className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto"
+          style={{ background: 'rgba(12, 16, 22, 0.56)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Oyun Duraklatıldı"
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl p-5 sm:p-6 text-center"
+            style={{
+              background: 'rgba(30, 36, 44, 0.96)',
+              border: '1px solid rgba(255, 255, 255, 0.2)',
+              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.5)',
+            }}
+          >
+            <h2 className="text-2xl font-extrabold text-white">Duraklatıldı</h2>
+            <p className="mt-1 text-sm text-white/70 tabular-nums">
+              {opponent.ad} {hud.rakip_skor} - {hud.oyuncu_skor} Siz
+            </p>
+
+            {/* Quick 1-click Audio Level & Quality Controls */}
+            <div className="mt-4 rounded-xl p-3 bg-white/5 border border-white/10 text-left space-y-3">
+              <div>
+                <div className="flex items-center justify-between text-xs text-white/85 mb-1.5">
+                  <span className="font-semibold">Ses / SFX Seviyesi</span>
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums text-white/70">
+                      {settings.ses_acik ? `${settings.ses_seviyesi}%` : 'Sessiz'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onToggleMute}
+                      aria-label={muted ? 'Sesi Aç' : 'Sesi Kapat'}
+                      className="p-1 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                    >
+                      {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Ses Seviyesi"
+                  min={0}
+                  max={100}
+                  value={settings.ses_acik ? settings.ses_seviyesi : 0}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    onChangeSettings({
+                      ...settings,
+                      ses_seviyesi: val,
+                      ses_acik: val > 0,
+                    });
+                  }}
+                  className="w-full accent-blue-500 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <span className="block text-xs font-semibold text-white/85 mb-1.5">
+                  Grafik Kalitesi
+                </span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {QUALITY_LEVELS.map((q) => {
+                    const active = settings.grafik_kalitesi === q;
+                    return (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => onChangeSettings({ ...settings, grafik_kalitesi: q })}
+                        aria-pressed={active}
+                        className="py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors"
+                        style={{
+                          background: active ? '#2563eb' : 'rgba(255,255,255,0.08)',
+                          border: active
+                            ? '1px solid rgba(147,197,253,0.85)'
+                            : '1px solid rgba(255,255,255,0.14)',
+                          color: active ? '#fff' : 'rgba(255,255,255,0.78)',
+                        }}
+                      >
+                        {q}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="w-full py-2.5 rounded-xl font-bold text-white cursor-pointer hover:brightness-110"
+                style={{
+                  background: 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)',
+                  border: '1px solid rgba(147, 197, 253, 0.75)',
+                }}
+              >
+                Devam Et
+              </button>
+              <button
+                type="button"
+                onClick={onRestart}
+                className="w-full py-2.5 rounded-xl font-semibold text-white/95 cursor-pointer hover:bg-white/12"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.1)',
+                  border: '1px solid rgba(255, 255, 255, 0.18)',
+                }}
+              >
+                Maçı Sıfırla
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="w-full py-2 rounded-xl text-sm font-semibold text-white/85 cursor-pointer hover:bg-white/10"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                }}
+              >
+                Ayarlar &amp; Ses / .GLB
+              </button>
+              <button
+                type="button"
+                onClick={onReturnMenu}
+                className="w-full py-2 rounded-xl text-sm font-semibold text-white/80 cursor-pointer hover:bg-white/10"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                }}
+              >
+                Menüye Dön
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Victory / Defeat Modal */}
+      {showVictoryModal && (
+        <div
+          className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto"
+          style={{ background: 'rgba(12, 16, 22, 0.6)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Maç Bitti"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl p-6 text-center"
+            style={{
+              background: 'rgba(30, 36, 44, 0.96)',
+              border: playerWon
+                ? '1px solid rgba(96, 178, 255, 0.75)'
+                : '1px solid rgba(248, 113, 113, 0.55)',
+              boxShadow: '0 24px 48px rgba(0, 0, 0, 0.55)',
+            }}
+          >
+            <div className="mx-auto w-12 h-12 rounded-full flex items-center justify-center mb-3 bg-white/10">
+              <Trophy className={`w-6 h-6 ${playerWon ? 'text-amber-300' : 'text-slate-300'}`} />
+            </div>
+            <h2 className="text-3xl font-black text-white">
+              {playerWon ? 'Kazandın!' : 'Maçı Kaybettin'}
+            </h2>
+            <p className="mt-1 text-sm text-white/75">
+              {opponent.ad} ({opponent.seviye}) karşısında maç sona erdi.
+            </p>
+
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">
+                <div className="text-[10px] uppercase text-white/60 font-semibold">Final Skoru</div>
+                <div className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5">
+                  {hud.rakip_skor} - {hud.oyuncu_skor}
+                </div>
+              </div>
+              <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">
+                <div className="text-[10px] uppercase text-white/60 font-semibold">Toplam Ralli</div>
+                <div className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5">
+                  {hud.toplam_ralli}
+                </div>
+              </div>
+              <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">
+                <div className="text-[10px] uppercase text-white/60 font-semibold">En Uzun Ralli</div>
+                <div className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5">
+                  {hud.en_uzun_ralli}
+                </div>
+              </div>
+              <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">
+                <div className="text-[10px] uppercase text-white/60 font-semibold">Süre</div>
+                <div className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5">
+                  {Math.round(hud.sure_saniye)}s
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex gap-3">
+              <button
+                type="button"
+                onClick={onReturnMenu}
+                className="flex-1 py-2.5 rounded-xl font-semibold text-white/90 cursor-pointer hover:bg-white/10"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  border: '1px solid rgba(255, 255, 255, 0.18)',
+                }}
+              >
+                Menüye Dön
+              </button>
+              <button
+                type="button"
+                data-start="true"
+                onClick={onRestart}
+                className="flex-1 py-2.5 rounded-xl font-bold text-white cursor-pointer hover:brightness-110"
+                style={{
+                  background: 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)',
+                  border: '1px solid rgba(147, 197, 253, 0.8)',
+                }}
+              >
+                Tekrar Oyna
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
