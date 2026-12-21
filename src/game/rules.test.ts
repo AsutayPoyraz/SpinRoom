@@ -6,9 +6,11 @@ import {
   TABLE_HEIGHT,
   TABLE_HALF_L,
   TABLE_HALF_W,
+  applySpinOnBounce,
   checkMatchWinner,
   clampOpponentPosition,
   clampTargetScore,
+  computeOpponentAiShot,
   computeServer,
   computeSideCorridorWaypoint,
   getTableSideAt,
@@ -126,3 +128,21 @@ test('computeSideCorridorWaypoint routes around table corners instead of clippin
   assert.ok(ret.x <= -OPPONENT_SAFE_SIDE_X, 'should retreat along left corridor first');
   assert.ok(ret.z <= OPPONENT_SAFE_BACK_Z, 'should clear back corner before centering');
 });
+
+test('computeOpponentAiShot differentiates Can (loopy/slow), Deniz (balanced), and Kerem (fast/corner)', () => {
+  const can = computeOpponentAiShot('can', 2, () => 0.8);
+  const deniz = computeOpponentAiShot('deniz', 2, () => 0.8);
+  const kerem = computeOpponentAiShot('kerem', 2, () => 0.8);
+
+  assert.ok(can.flightTime > deniz.flightTime, 'Can should hit slower higher-arcing returns than Deniz');
+  assert.ok(deniz.flightTime > kerem.flightTime, 'Kerem should hit faster lower returns than Deniz');
+  assert.ok(can.minVy > kerem.minVy, 'Can should arc higher than Kerem');
+  assert.ok(Math.abs(kerem.aimX) >= 0.4, 'Kerem should target sharp sideline corners');
+  assert.ok(kerem.hitIntensity > deniz.hitIntensity && deniz.hitIntensity > can.hitIntensity);
+});
+
+test('applySpinOnBounce curves lateral velocity proportionally to spinZ', () => {
+  assert.ok(applySpinOnBounce(0.5, 1.5) > 0.5);
+  assert.ok(applySpinOnBounce(0.5, -1.5) < 0.5);
+});
+

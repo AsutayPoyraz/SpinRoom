@@ -37,6 +37,7 @@ const INITIAL_HUD: MatchHudSnapshot = {
   faz: 'servis',
   kazanan: null,
   ralli_sayisi: 0,
+  toplam_ralli: 0,
   en_uzun_ralli: 0,
   sure_saniye: 0,
   altyazi: null,
@@ -319,9 +320,12 @@ export default function App() {
         <MatchHudOverlay
           mode={mode}
           opponent={selectedOpponent}
+          characterData={character}
+          settings={settings}
           hud={hud}
           muted={!settings.ses_acik}
           onToggleMute={handleToggleMute}
+          onChangeSettings={handleSettingsChange}
           onTogglePause={handleTogglePause}
           onRestart={handleRestartMatch}
           onReturnMenu={handleReturnMenu}

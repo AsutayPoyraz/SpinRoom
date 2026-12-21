@@ -339,6 +339,32 @@ export function SettingsModal({
           {/* ── TAB 2: SES & REPLİKLER ── */}
           {tab === 'ses' && (
             <>
+              {/* Master Volume Slider */}
+              <div className="rounded-xl p-3.5 bg-white/5 border border-white/10 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-white">Genel Ses / SFX Seviyesi</span>
+                  <span className="tabular-nums text-white/75">
+                    {settings.ses_acik ? `${settings.ses_seviyesi}%` : 'Sessiz'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Genel Ses Seviyesi"
+                  min={0}
+                  max={100}
+                  value={settings.ses_acik ? settings.ses_seviyesi : 0}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    onChange({
+                      ...settings,
+                      ses_seviyesi: val,
+                      ses_acik: val > 0,
+                    });
+                  }}
+                  className="w-full accent-blue-500 cursor-pointer"
+                />
+              </div>
+
               {/* 3-Mode Speech Selector */}
               <div className="space-y-2">
                 <span className="block text-xs font-semibold uppercase tracking-wider text-white/60">

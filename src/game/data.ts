@@ -158,6 +158,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   karakter_modu: 'articulated_3d',
   konusma_modu: 'auto_tts',
   ses_acik: true,
+  ses_seviyesi: 85,
   altyazi_acik: true,
   sesli_replik: true,
   secili_ses_uri: '',
@@ -218,9 +219,13 @@ export function loadGameSettings(): GameSettings {
       parsed.konusma_modu === 'subtitle_only'
         ? parsed.konusma_modu
         : DEFAULT_SETTINGS.konusma_modu;
+    const rawVol = typeof parsed.ses_seviyesi === 'number' && Number.isFinite(parsed.ses_seviyesi)
+      ? Math.max(0, Math.min(100, Math.round(parsed.ses_seviyesi)))
+      : DEFAULT_SETTINGS.ses_seviyesi;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      ses_seviyesi: rawVol,
       karakter_modu: validMode,
       konusma_modu: validSpeech,
     };

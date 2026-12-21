@@ -1651,10 +1651,11 @@ export function buildFirstPersonRacket(
   tex: ProceduralTexturePack,
   styleIndex: number = 0,
   skinHex: string = '#c89474',
+  hasWristband: boolean = false,
 ): {
   group: THREE.Group;
   racket: THREE.Group;
-  setStyle: (s: number, skin: string) => void;
+  setStyle: (s: number, skin: string, showWristband?: boolean) => void;
   dispose: () => void;
 } {
   const group = new THREE.Group();
@@ -1670,6 +1671,7 @@ export function buildFirstPersonRacket(
     return m;
   };
 
+  let currentStyle = styleIndex;
   let racket = buildRacketAssembly(tex, styleIndex, trackGeo, trackMat);
   racket.rotation.set(0.14, -0.2, 0.42);
   racket.scale.setScalar(1.38);
@@ -1755,17 +1757,49 @@ export function buildFirstPersonRacket(
   forearm.rotation.z = -1.24;
   forearm.position.set(0.042, 0.006, 0.01);
   forearm.castShadow = true;
-  handGroup.add(forearm);
 
+  // Athletic wristband worn when character accessory === 3
+  const fpWristbandGeo = trackGeo(
+    makeEllipticLathe(
+      [
+        [0.0345, -0.026],
+        [0.0375, 0.0],
+        [0.0365, 0.028],
+      ],
+      18,
+      1.03,
+      0.88,
+    ),
+  );
+  const fpWristbandMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#1e4b86',
+      bumpMap: tex.fabricBump,
+      bumpScale: 0.003,
+      roughness: 0.86,
+    }),
+  );
+  const fpWristband = new THREE.Mesh(fpWristbandGeo, fpWristbandMat);
+  fpWristband.position.y = 0.052;
+  fpWristband.visible = hasWristband;
+  forearm.add(fpWristband);
+
+  handGroup.add(forearm);
   group.add(handGroup);
 
-  const setStyle = (s: number, skin: string) => {
+  const setStyle = (s: number, skin: string, showWristband?: boolean) => {
     skinMat.color.set(skin).multiplyScalar(0.84);
-    group.remove(racket);
-    racket = buildRacketAssembly(tex, s, trackGeo, trackMat);
-    racket.rotation.set(0.14, -0.2, 0.42);
-    racket.scale.setScalar(1.38);
-    group.add(racket);
+    if (typeof showWristband === 'boolean') {
+      fpWristband.visible = showWristband;
+    }
+    if (s !== currentStyle) {
+      currentStyle = s;
+      group.remove(racket);
+      racket = buildRacketAssembly(tex, s, trackGeo, trackMat);
+      racket.rotation.set(0.14, -0.2, 0.42);
+      racket.scale.setScalar(1.38);
+      group.add(racket);
+    }
   };
 
   return {
@@ -1778,3 +1812,4 @@ export function buildFirstPersonRacket(
     },
   };
 }
+

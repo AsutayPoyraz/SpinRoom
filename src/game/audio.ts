@@ -96,6 +96,7 @@ export class TableTennisAudio {
   private noiseBuffer: AudioBuffer | null = null;
 
   private sfxEnabled = true;
+  private masterVolume = 0.85;
   private voiceEnabled = true;
   private speechMode: SpeechMode = 'auto_tts';
   private preferredVoiceURI = '';
@@ -250,7 +251,21 @@ export class TableTennisAudio {
 
   public setEnabled(enabled: boolean): void {
     this.sfxEnabled = enabled;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(enabled ? this.masterVolume : 0, this.ctx.currentTime, 0.015);
+    }
     if (!enabled) this.stopSpeech();
+  }
+
+  public setMasterVolume(vol01: number): void {
+    this.masterVolume = Math.max(0, Math.min(1, Number.isFinite(vol01) ? vol01 : 0.85));
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(
+        this.sfxEnabled ? this.masterVolume : 0,
+        this.ctx.currentTime,
+        0.015,
+      );
+    }
   }
 
   public setVoiceEnabled(enabled: boolean): void {
@@ -461,7 +476,7 @@ export class TableTennisAudio {
       if (AudioCtx) {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = 0.88;
+        this.masterGain.gain.value = this.sfxEnabled ? this.masterVolume : 0;
         this.masterGain.connect(this.ctx.destination);
 
         this.reverbNode = this.ctx.createConvolver();
@@ -625,12 +640,13 @@ export class TableTennisAudio {
     src.stop(now + duration + 0.008);
   }
 
-  public playRacketHit(intensity: number = 0.75, isOpponent: boolean = false): void {
+  public playRacketHit(intensity: number = 0.75, isOpponent: boolean = false, spinAmount: number = 0): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
     const clamped = Math.max(0.28, Math.min(1.15, intensity));
-    const jitter = 0.94 + Math.random() * 0.12;
+    const spinFactor = 1 + Math.min(0.14, Math.abs(spinAmount) * 0.05);
+    const jitter = (0.94 + Math.random() * 0.12) * spinFactor;
     const real = this.sfxBuffers.paddle_hit;
     if (real) {
       this.playBuffer(real, 0.55 * clamped, jitter * (isOpponent ? 0.96 : 1.0));
@@ -642,12 +658,13 @@ export class TableTennisAudio {
     this.fireFilteredBurst(240 * jitter, 1.4, 0.04, 0.16 * clamped, 'lowpass', false);
   }
 
-  public playTableBounce(intensity: number = 0.72): void {
+  public playTableBounce(intensity: number = 0.72, spinAmount: number = 0): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
     const clamped = Math.max(0.18, Math.min(1.0, intensity));
-    const jitter = 0.95 + Math.random() * 0.1;
+    const spinShift = 1 + Math.min(0.08, Math.abs(spinAmount) * 0.03);
+    const jitter = (0.95 + Math.random() * 0.1) * spinShift;
     const real = this.sfxBuffers.table_hit;
     if (real) {
       this.playBuffer(real, 0.5 * clamped, jitter);

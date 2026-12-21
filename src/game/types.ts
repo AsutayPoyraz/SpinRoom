@@ -82,6 +82,7 @@ export interface GameSettings {
   karakter_modu: CharacterRenderMode;
   konusma_modu: SpeechMode;
   ses_acik: boolean;
+  ses_seviyesi: number; // 0..100
   altyazi_acik: boolean;
   sesli_replik: boolean;
   secili_ses_uri: string;
@@ -102,6 +103,7 @@ export interface MatchHudSnapshot {
   faz: 'servis' | 'ralli' | 'top_alma' | 'bitti';
   kazanan: Side | null;
   ralli_sayisi: number;
+  toplam_ralli: number;
   en_uzun_ralli: number;
   sure_saniye: number;
   altyazi: SubtitleState | null;

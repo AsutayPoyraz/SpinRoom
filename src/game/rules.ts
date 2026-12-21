@@ -201,3 +201,77 @@ export function computeSideCorridorWaypoint(
   return clampedTarget;
 }
 
+export interface OpponentShotPlan {
+  aimX: number;
+  aimZ: number;
+  flightTime: number;
+  minVy: number;
+  spinZ: number;
+  hitIntensity: number;
+}
+
+/**
+ * Generates tactically distinct opponent return shots for Can (defansif),
+ * Deniz (dengeli), and Kerem (hücumcu).
+ */
+export function computeOpponentAiShot(
+  opponentId: 'can' | 'deniz' | 'kerem',
+  rallyCount: number,
+  rng: () => number = Math.random,
+): OpponentShotPlan {
+  const r1 = rng();
+  const r2 = rng();
+  const r3 = rng();
+
+  if (opponentId === 'can') {
+    // Easy - Defensive: high loopy safe arcs toward mid-table, slow pace
+    const aimX = (r1 - 0.5) * 2 * 0.36;
+    const aimZ = TABLE_HALF_L * (0.42 + r2 * 0.22);
+    const flightTime = 0.70 + r3 * 0.08;
+    return {
+      aimX,
+      aimZ,
+      flightTime,
+      minVy: 2.08,
+      spinZ: (r1 - 0.5) * 0.45,
+      hitIntensity: 0.62,
+    };
+  }
+
+  if (opponentId === 'kerem') {
+    // Hard - Aggressive attacker: fast low smashes & sharp sideline corner placement
+    const sideSign = r1 < 0.5 ? -1 : 1;
+    const cornerOffset = 0.40 + r2 * 0.27; // aims right near edges (±0.40..±0.67m)
+    const rallyPressure = Math.min(0.05, rallyCount * 0.008);
+    const flightTime = Math.max(0.38, 0.46 - rallyPressure + r3 * 0.04);
+    const spinDir = sideSign * -1;
+    return {
+      aimX: sideSign * cornerOffset,
+      aimZ: TABLE_HALF_L * (0.62 + r2 * 0.26),
+      flightTime,
+      minVy: 1.18,
+      spinZ: spinDir * (1.2 + r3 * 1.0),
+      hitIntensity: 1.02,
+    };
+  }
+
+  // Deniz (Medium - Balanced): solid corner depth with moderate pace & variety
+  const aimX = (r1 - 0.5) * 2 * 0.54;
+  const aimZ = TABLE_HALF_L * (0.50 + r2 * 0.30);
+  const flightTime = 0.55 + r3 * 0.08;
+  return {
+    aimX,
+    aimZ,
+    flightTime,
+    minVy: 1.54,
+    spinZ: (r1 - 0.5) * 1.5,
+    hitIntensity: 0.82,
+  };
+}
+
+/**
+ * Applies lateral spin kick on table bounce so sidespin curves naturally.
+ */
+export function applySpinOnBounce(vx: number, spinZ: number): number {
+  return vx + spinZ * 0.26;
+}

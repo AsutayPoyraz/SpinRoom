@@ -655,6 +655,7 @@ export function buildModernRoom(
         darkMetalMat,
       );
       post.position.set(px, 1.04, pz);
+      freezeStatic(post);
       shelfGroup.add(post);
     }
   }
@@ -665,6 +666,7 @@ export function buildModernRoom(
       darkWoodMat,
     );
     plank.position.set(0, sy, 0);
+    freezeStatic(plank);
     shelfGroup.add(plank);
   }
   const bookCount = 16;
@@ -693,6 +695,7 @@ export function buildModernRoom(
   booksInstanced.instanceMatrix.needsUpdate = true;
   if (booksInstanced.instanceColor) booksInstanced.instanceColor.needsUpdate = true;
   booksInstanced.computeBoundingSphere();
+  freezeStatic(booksInstanced);
   shelfGroup.add(booksInstanced);
   freezeStatic(shelfGroup);
   group.add(shelfGroup);
@@ -830,6 +833,7 @@ export function buildModernRoom(
     const pot = new THREE.Mesh(trackGeo(new THREE.LatheGeometry(potPts, 24)), plantPotMat);
     pot.castShadow = true;
     pot.receiveShadow = true;
+    freezeStatic(pot);
     p.add(pot);
 
     const soil = new THREE.Mesh(
@@ -837,6 +841,7 @@ export function buildModernRoom(
       trackMat(new THREE.MeshStandardMaterial({ color: 0x35281e, roughness: 0.96 })),
     );
     soil.position.y = 0.355 * scale;
+    freezeStatic(soil);
     p.add(soil);
 
     // 4 branching woody stems with layered arched tropical leaf cards
@@ -855,6 +860,7 @@ export function buildModernRoom(
         stemMat,
       );
       stem.castShadow = true;
+      freezeStatic(stem);
       p.add(stem);
 
       const leafPerStem = 8;
@@ -868,6 +874,7 @@ export function buildModernRoom(
         leaf.scale.setScalar(lScale);
         leaf.rotation.set(0.35 + (1 - t) * 0.4, lAng, (lf % 2 === 0 ? 1 : -1) * 0.14);
         leaf.castShadow = true;
+        freezeStatic(leaf);
         p.add(leaf);
       }
     }
@@ -919,6 +926,7 @@ export function buildModernRoom(
   );
   shadowPlane.rotation.x = -Math.PI / 2;
   shadowPlane.position.y = 0.008;
+  freezeStatic(shadowPlane);
   tableGroup.add(shadowPlane);
 
   const topSideMat = trackMat(
@@ -946,6 +954,7 @@ export function buildModernRoom(
   tableTop.position.y = TABLE_HEIGHT - TABLE_THICKNESS / 2;
   tableTop.castShadow = true;
   tableTop.receiveShadow = true;
+  freezeStatic(tableTop);
   tableGroup.add(tableTop);
 
   // Steel under-frame apron rails
@@ -955,6 +964,7 @@ export function buildModernRoom(
     const r = new THREE.Mesh(railSideGeo, darkMetalMat);
     r.position.set(rx, frameY, 0);
     r.castShadow = true;
+    freezeStatic(r);
     tableGroup.add(r);
   }
   const railEndGeo = trackGeo(new THREE.BoxGeometry(TABLE_WIDTH - 0.24, 0.052, 0.038));
@@ -962,6 +972,7 @@ export function buildModernRoom(
     const r = new THREE.Mesh(railEndGeo, darkMetalMat);
     r.position.set(0, frameY, rz);
     r.castShadow = true;
+    freezeStatic(r);
     tableGroup.add(r);
   }
 
@@ -978,6 +989,7 @@ export function buildModernRoom(
     const leg = new THREE.Mesh(legGeo, darkMetalMat);
     leg.position.set(lx, legH / 2 + 0.03, lz);
     leg.castShadow = true;
+    freezeStatic(leg);
     tableGroup.add(leg);
 
     const foot = new THREE.Mesh(
@@ -985,6 +997,7 @@ export function buildModernRoom(
       darkMetalMat,
     );
     foot.position.set(lx, 0.015, lz);
+    freezeStatic(foot);
     tableGroup.add(foot);
     addContactShadow(tableGroup, lx, lz, 0.22, 0.22);
   }
@@ -993,6 +1006,7 @@ export function buildModernRoom(
   for (const cz of [-TABLE_LENGTH / 2 + 0.34, TABLE_LENGTH / 2 - 0.34]) {
     const bar = new THREE.Mesh(crossEndGeo, darkMetalMat);
     bar.position.set(0, 0.22, cz);
+    freezeStatic(bar);
     tableGroup.add(bar);
   }
   const centerBrace = new THREE.Mesh(
@@ -1000,6 +1014,7 @@ export function buildModernRoom(
     darkMetalMat,
   );
   centerBrace.position.set(0, 0.22, 0);
+  freezeStatic(centerBrace);
   tableGroup.add(centerBrace);
 
   // Net posts & clamps
@@ -1009,6 +1024,7 @@ export function buildModernRoom(
     const post = new THREE.Mesh(postGeo, darkMetalMat);
     post.position.set(px, TABLE_HEIGHT + NET_HEIGHT / 2 - 0.005, 0);
     post.castShadow = true;
+    freezeStatic(post);
     tableGroup.add(post);
 
     const clamp = new THREE.Mesh(
@@ -1016,6 +1032,7 @@ export function buildModernRoom(
       darkMetalMat,
     );
     clamp.position.set(px + (px < 0 ? 0.03 : -0.03), TABLE_HEIGHT - 0.02, 0);
+    freezeStatic(clamp);
     tableGroup.add(clamp);
   }
 
@@ -1036,6 +1053,7 @@ export function buildModernRoom(
   );
   netMesh.position.set(0, TABLE_HEIGHT + NET_HEIGHT / 2, 0);
   netMesh.castShadow = true;
+  freezeStatic(netMesh);
   tableGroup.add(netMesh);
 
   group.add(tableGroup);
