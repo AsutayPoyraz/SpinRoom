@@ -6,7 +6,7 @@
 
 Single-room 3D table tennis with reactive AI opponents and a local character editor.
 
-![SpinRoom Gameplay](docs/gameplay.gif)
+![SpinRoom Gameplay](docs/gameplay.webp)
 
 ## Why SpinRoom?
 
@@ -34,8 +34,8 @@ Most small 3D table tennis builds stop at bouncing a ball between two paddles. S
 ## Run Locally
 
 ```bash
-git clone [https://github.com/AsutayPoyraz/SpinRoom.git](https://github.com/AsutayPoyraz/SpinRoom.git)
+git clone https://github.com/AsutayPoyraz/SpinRoom.git
 cd SpinRoom
-npm install
-npm run dev
+bun install
+bun run dev
 ```

@@ -20,7 +20,6 @@ import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
 import { nextRound, tournamentStep } from './game/tournament';
 import { AssetWarning } from './components/AssetWarning';
-import { MatchStatsPanel } from './components/MatchStatsPanel';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
 import type {
@@ -364,12 +363,13 @@ export default function App() {
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
-          onReplayIntro={() => setIntro(true)}
+          onReplayIntro={() => {
+            engineRef.current?.prepareIntro();
+            setIntro(true);
+          }}
           onStartTournament={() => startRound(0)}
         />
         )      )}
-
-      {mode === 'gameover' && engineRef.current && <MatchStatsPanel stats={engineRef.current.getMatchStats()} />}
 
       {(mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
@@ -378,6 +378,7 @@ export default function App() {
           characterData={character}
           settings={settings}
           hud={hud}
+          matchStats={mode === 'gameover' ? engineRef.current?.getMatchStats() ?? null : null}
           muted={!settings.ses_acik}
           onToggleMute={handleToggleMute}
           onChangeSettings={handleSettingsChange}

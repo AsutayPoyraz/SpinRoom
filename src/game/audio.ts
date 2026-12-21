@@ -99,6 +99,8 @@ export class TableTennisAudio {
   private lastVoiceIdx = new Map<string, number>();
   private assetsPreloaded = false;
   private persistedLoaded = false;
+  private pendingDecodePromise: Promise<void> | null = null;
+  private speechRequestSeq = 0;
 
   private cachedVoices: SpeechSynthesisVoice[] = [];
   private speechTimers = new Set<number>();
@@ -326,12 +328,17 @@ export class TableTennisAudio {
     try {
       const ab = await file.arrayBuffer();
       const decoded = await this.ctx.decodeAudioData(ab.slice(0));
+      const saved = await saveStoredSfx({ key, fileName: file.name, blob: file, updatedAt: Date.now() });
+      if (!saved) {
+        reportAssetError('audio', 'ses', file.name, 'IndexedDB kaydı başarısız');
+        return false;
+      }
       this.sfxBuffers[key] = decoded;
       this.customSfxBlobs.set(key, { name: file.name, blob: file });
-      await saveStoredSfx({ key, fileName: file.name, blob: file, updatedAt: Date.now() });
       this.notifyClipsChanged();
       return true;
-    } catch {
+    } catch (e) {
+      reportAssetError('audio', 'ses', file.name, e);
       return false;
     }
   }
@@ -402,7 +409,11 @@ export class TableTennisAudio {
           blob: f,
           createdAt: Date.now() + added,
         };
-        await saveStoredVoiceClip(record);
+        const saved = await saveStoredVoiceClip(record);
+        if (!saved) {
+          reportAssetError('audio', 'ses', f.name, 'IndexedDB kaydı başarısız');
+          continue;
+        }
         existing.push({
           meta: {
             id: record.id,
@@ -416,12 +427,14 @@ export class TableTennisAudio {
           buffer: decoded,
         });
         added++;
-      } catch {
-        // skip unsupported or corrupt audio
+      } catch (e) {
+        reportAssetError('audio', 'ses', f.name, e);
       }
     }
-    this.customVoiceEntries.set(opponentId, existing);
-    if (added > 0) this.notifyClipsChanged();
+    if (added > 0) {
+      this.customVoiceEntries.set(opponentId, existing);
+      this.notifyClipsChanged();
+    }
     return added;
   }
 
@@ -439,25 +452,33 @@ export class TableTennisAudio {
     }
   }
 
-  private async decodePendingPersistedBuffers(): Promise<void> {
-    if (!this.ctx) return;
-    for (const [, list] of this.customVoiceEntries) {
-      for (const entry of list) {
-        if (!entry.buffer) {
-          await this.ensureEntryDecoded(entry);
+  private decodePendingPersistedBuffers(): Promise<void> {
+    if (!this.ctx) return Promise.resolve();
+    if (this.pendingDecodePromise) return this.pendingDecodePromise;
+    this.pendingDecodePromise = (async () => {
+      for (const [, list] of this.customVoiceEntries) {
+        for (const entry of list) {
+          if (!this.ctx) return;
+          if (!entry.buffer) {
+            await this.ensureEntryDecoded(entry);
+          }
         }
       }
-    }
-    for (const [key, item] of this.customSfxBlobs) {
-      if (!this.sfxBuffers[key]) {
-        try {
-          const ab = await item.blob.arrayBuffer();
-          this.sfxBuffers[key] = await this.ctx.decodeAudioData(ab);
-        } catch (e) {
-          reportAssetError('audio', 'ses', item.name, e);
+      for (const [key, item] of this.customSfxBlobs) {
+        if (!this.ctx) return;
+        if (!this.sfxBuffers[key]) {
+          try {
+            const ab = await item.blob.arrayBuffer();
+            this.sfxBuffers[key] = await this.ctx.decodeAudioData(ab);
+          } catch (e) {
+            reportAssetError('audio', 'ses', item.name, e);
+          }
         }
       }
-    }
+    })().finally(() => {
+      this.pendingDecodePromise = null;
+    });
+    return this.pendingDecodePromise;
   }
 
   public async previewVoiceClip(
@@ -786,83 +807,33 @@ export class TableTennisAudio {
     });
   }
 
-  /**
-   * Speaks opponent reaction line honoring the 3-mode selector (`konusma_modu`)
-   * and returns the active playback mode + matched subtitle text!
-   */
-  public speakOpponentLine(
+  private playDecodedCustomBuffer(buf: AudioBuffer, callbacks: SpeechCallbacks): boolean {
+    const src = this.playBuffer(buf, 0.92, 1, true);
+    if (!src) return false;
+    this.activeBufferSource = src;
+    callbacks.onStart?.();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (this.activeBufferSource === src) this.activeBufferSource = null;
+      src.onended = null;
+      this.clearSpeechTimers();
+      callbacks.onEnd?.();
+    };
+    src.onended = finish;
+    this.scheduleSpeechTimer(finish, Math.max(1400, buf.duration * 1000 + 300));
+    return true;
+  }
+
+  private playTtsLine(
     opponentId: string,
-    fallbackText: string,
-    callbacks: SpeechCallbacks = {},
-    forceSpeak = false,
-  ): { mode: 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none'; text: string } {
-    if (!forceSpeak && (!this.voiceEnabled || this.speechMode === 'subtitle_only')) {
-      callbacks.onEnd?.();
-      return { mode: this.speechMode === 'subtitle_only' ? 'subtitle_only' : 'none', text: fallbackText };
-    }
-    this.stopSpeech();
-
-    // Priority 1a: Persisted user-uploaded audio clips (with per-clip subtitle text!)
-    const customPool = this.customVoiceEntries.get(opponentId);
-    if (customPool && customPool.length > 0) {
-      this.unlock();
-      if (this.ctx) {
-        const key = `custom_${opponentId}`;
-        const prev = this.lastVoiceIdx.get(key) ?? -1;
-        let idx = Math.floor(Math.random() * customPool.length);
-        if (customPool.length > 1 && idx === prev) idx = (idx + 1) % customPool.length;
-        this.lastVoiceIdx.set(key, idx);
-
-        const entry = customPool[idx];
-        const chosenText = entry.meta.subtitle.trim() || fallbackText;
-        if (entry.buffer) {
-          const src = this.playBuffer(entry.buffer, 0.92, 1, true);
-          if (src) {
-            this.activeBufferSource = src;
-            callbacks.onStart?.();
-            let finished = false;
-            const finish = () => {
-              if (finished) return;
-              finished = true;
-              if (this.activeBufferSource === src) this.activeBufferSource = null;
-              src.onended = null;
-              this.clearSpeechTimers();
-              callbacks.onEnd?.();
-            };
-            src.onended = finish;
-            this.scheduleSpeechTimer(
-              finish,
-              Math.max(1400, entry.buffer.duration * 1000 + 300),
-            );
-            return { mode: 'custom', text: chosenText };
-          }
-        } else {
-          // Decode lazily for next play
-          void this.ensureEntryDecoded(entry);
-        }
-      }
-    }
-
-    // Priority 1b: Preloaded /public/audio/voices/{id}/ clips
-    const folderPool = this.folderVoiceBuffers.get(opponentId);
-    if (folderPool && folderPool.length > 0) {
-      this.unlock();
-      if (this.ctx) {
-        const src = this.pickAndPlayPool(opponentId, folderPool, callbacks);
-        if (src) return { mode: 'folder', text: fallbackText };
-      }
-    }
-
-    // Respect 'uploaded_only': TTS is completely silenced!
-    if (!forceSpeak && this.speechMode === 'uploaded_only') {
-      callbacks.onEnd?.();
-      return { mode: 'subtitle_only', text: fallbackText };
-    }
-
-    // Priority 2: Turkish Web Speech synthesis
+    text: string,
+    callbacks: SpeechCallbacks,
+  ): 'tts' | 'none' {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       callbacks.onEnd?.();
-      return { mode: 'none', text: fallbackText };
+      return 'none';
     }
 
     const synth = window.speechSynthesis;
@@ -870,7 +841,7 @@ export class TableTennisAudio {
       synth.cancel();
       if (synth.paused) synth.resume();
 
-      const utter = new SpeechSynthesisUtterance(fallbackText);
+      const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'tr-TR';
 
       const tuning = PERSONA_TUNING[opponentId] ?? { pitch: 0.98, rate: 1.0 };
@@ -908,13 +879,93 @@ export class TableTennisAudio {
       callbacks.onStart?.();
       synth.speak(utter);
 
-      const approxMs = Math.max(2200, Math.min(4200, fallbackText.length * 85 + 800));
+      const approxMs = Math.max(2200, Math.min(4200, text.length * 85 + 800));
       this.scheduleSpeechTimer(finish, approxMs);
-      return { mode: 'tts', text: fallbackText };
+      return 'tts';
     } catch {
       callbacks.onEnd?.();
-      return { mode: 'none', text: fallbackText };
+      return 'none';
     }
+  }
+
+  /**
+   * Speaks opponent reaction line honoring the 3-mode selector (`konusma_modu`)
+   * and returns the active playback mode + matched subtitle text!
+   */
+  public speakOpponentLine(
+    opponentId: string,
+    fallbackText: string,
+    callbacks: SpeechCallbacks = {},
+    forceSpeak = false,
+  ): { mode: 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none'; text: string } {
+    if (!forceSpeak && (!this.voiceEnabled || this.speechMode === 'subtitle_only')) {
+      callbacks.onEnd?.();
+      return { mode: this.speechMode === 'subtitle_only' ? 'subtitle_only' : 'none', text: fallbackText };
+    }
+    this.stopSpeech();
+    const reqSeq = ++this.speechRequestSeq;
+
+    // Priority 1a: Persisted user-uploaded audio clips (with per-clip subtitle text!)
+    const customPool = this.customVoiceEntries.get(opponentId);
+    if (customPool && customPool.length > 0) {
+      this.unlock();
+      if (this.ctx) {
+        const key = `custom_${opponentId}`;
+        const prev = this.lastVoiceIdx.get(key) ?? -1;
+        let idx = Math.floor(Math.random() * customPool.length);
+        if (customPool.length > 1 && idx === prev) idx = (idx + 1) % customPool.length;
+        this.lastVoiceIdx.set(key, idx);
+
+        const entry = customPool[idx];
+        const chosenText = entry.meta.subtitle.trim() || fallbackText;
+        if (entry.buffer) {
+          if (this.playDecodedCustomBuffer(entry.buffer, callbacks)) {
+            return { mode: 'custom', text: chosenText };
+          }
+        } else {
+          // Wait for in-flight decode after unlock() before falling back
+          const waitDecode = this.pendingDecodePromise ?? Promise.resolve();
+          void waitDecode
+            .then(() => this.ensureEntryDecoded(entry))
+            .then((buf) => {
+              if (this.speechRequestSeq !== reqSeq) return;
+              if (buf && this.playDecodedCustomBuffer(buf, callbacks)) {
+                return;
+              }
+              const folderPool = this.folderVoiceBuffers.get(opponentId);
+              if (folderPool && folderPool.length > 0 && this.ctx) {
+                if (this.pickAndPlayPool(opponentId, folderPool, callbacks)) return;
+              }
+              if (forceSpeak || this.speechMode !== 'uploaded_only') {
+                this.playTtsLine(opponentId, fallbackText, callbacks);
+              } else {
+                callbacks.onEnd?.();
+              }
+            });
+          return { mode: 'custom', text: chosenText };
+        }
+      }
+    }
+
+    // Priority 1b: Preloaded /public/audio/voices/{id}/ clips
+    const folderPool = this.folderVoiceBuffers.get(opponentId);
+    if (folderPool && folderPool.length > 0) {
+      this.unlock();
+      if (this.ctx) {
+        const src = this.pickAndPlayPool(opponentId, folderPool, callbacks);
+        if (src) return { mode: 'folder', text: fallbackText };
+      }
+    }
+
+    // Respect 'uploaded_only': TTS is completely silenced!
+    if (!forceSpeak && this.speechMode === 'uploaded_only') {
+      callbacks.onEnd?.();
+      return { mode: 'subtitle_only', text: fallbackText };
+    }
+
+    // Priority 2: Turkish Web Speech synthesis
+    const ttsMode = this.playTtsLine(opponentId, fallbackText, callbacks);
+    return { mode: ttsMode, text: fallbackText };
   }
 
   private pickAndPlayPool(
@@ -960,6 +1011,7 @@ export class TableTennisAudio {
   }
 
   public stopSpeech(): void {
+    this.speechRequestSeq += 1;
     this.clearSpeechTimers();
     if (this.activeUtterance) {
       this.activeUtterance.onstart = null;

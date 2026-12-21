@@ -78,13 +78,64 @@ function loadModel(
   });
 }
 
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'emissiveMap',
+  'bumpMap',
+  'alphaMap',
+  'envMap',
+  'lightMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'clearcoatNormalMap',
+  'specularMap',
+  'specularColorMap',
+] as const;
+
+export function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) {
+      mesh.geometry.dispose();
+    }
+    if (mesh.material) {
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        const rec = m as unknown as Record<string, unknown>;
+        for (const slot of TEXTURE_SLOTS) {
+          const val = rec[slot];
+          if (val instanceof THREE.Texture) {
+            val.dispose();
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
+}
+
+export function disposeLoadedModel(model: LoadedModel | null | undefined): void {
+  if (!model) return;
+  if (model.mixer) {
+    model.mixer.stopAllAction();
+    model.mixer.uncacheRoot(model.scene);
+  }
+  disposeObject3D(model.scene);
+}
+
 export async function loadGlbFromBlob(
   blob: Blob,
   options: { castShadow?: boolean; receiveShadow?: boolean } = {},
+  fileName?: string,
 ): Promise<LoadedModel | null> {
   const url = URL.createObjectURL(blob);
+  const label = fileName?.trim() || (blob instanceof File && blob.name ? blob.name : 'yüklenen model');
   try {
-    return await loadModel(url, 'yüklenen model', options);
+    return await loadModel(url, label, options);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -94,7 +145,7 @@ export async function loadGlbFromFile(
   file: File,
   options: { castShadow?: boolean; receiveShadow?: boolean } = {},
 ): Promise<LoadedModel | null> {
-  return loadGlbFromBlob(file, options);
+  return loadGlbFromBlob(file, options, file.name);
 }
 
 /**

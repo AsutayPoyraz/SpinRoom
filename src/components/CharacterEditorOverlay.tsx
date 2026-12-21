@@ -74,25 +74,25 @@ export function CharacterEditorOverlay({
   };
 
   const renderSelector = (label: string, valueText: string, onPrev: () => void, onNext: () => void) => (
-    <div className="flex items-center justify-between gap-3 py-1.5">
-      <span className="text-sm text-white/78 shrink-0">{label}</span>
-      <div className="flex items-center gap-2 min-w-[205px] justify-between">
+    <div className="flex items-center justify-between gap-2 sm:gap-3 py-1.5">
+      <span className="text-xs sm:text-sm text-white/78 shrink-0">{label}</span>
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial sm:min-w-[205px] justify-end sm:justify-between">
         <button
           type="button"
           onClick={onPrev}
           aria-label={`${label} önceki`}
-          className="p-1 text-white/70 hover:text-white cursor-pointer"
+          className="p-1 text-white/70 hover:text-white cursor-pointer shrink-0"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
-        <span className="text-sm font-semibold text-white text-center truncate">
+        <span className="text-xs sm:text-sm font-semibold text-white text-center truncate">
           {valueText}
         </span>
         <button
           type="button"
           onClick={onNext}
           aria-label={`${label} sonraki`}
-          className="p-1 text-white/70 hover:text-white cursor-pointer"
+          className="p-1 text-white/70 hover:text-white cursor-pointer shrink-0"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
@@ -106,9 +106,9 @@ export function CharacterEditorOverlay({
     selected: string,
     onPick: (hex: string) => void,
   ) => (
-    <div className="flex items-center justify-between gap-3 py-1.5">
-      <span className="text-sm text-white/78">{label}</span>
-      <div className="flex items-center gap-2 min-w-[205px] justify-start">
+    <div className="flex items-center justify-between gap-2 sm:gap-3 py-1.5">
+      <span className="text-xs sm:text-sm text-white/78 shrink-0">{label}</span>
+      <div className="flex items-center flex-wrap gap-2 min-w-0 sm:min-w-[205px] justify-end sm:justify-start">
         {colors.map((hex) => {
           const isSel = selected.toLowerCase() === hex.toLowerCase();
           return (
@@ -132,9 +132,9 @@ export function CharacterEditorOverlay({
   );
 
   const renderSlider = (label: string, value: number, onSlide: (v: number) => void) => (
-    <div className="flex items-center justify-between gap-3 py-1.5">
-      <span className="text-sm text-white/78 w-[124px] shrink-0">{label}</span>
-      <div className="flex-1 flex items-center gap-3">
+    <div className="flex items-center justify-between gap-2 sm:gap-3 py-1.5">
+      <span className="text-xs sm:text-sm text-white/78 w-[108px] sm:w-[124px] shrink-0">{label}</span>
+      <div className="flex-1 flex items-center gap-2 sm:gap-3 min-w-0">
         <input
           type="range"
           min={0}
@@ -144,7 +144,7 @@ export function CharacterEditorOverlay({
           aria-label={label}
           className="tt-slider"
         />
-        <span className="text-sm font-medium text-white/90 tabular-nums w-10 text-right">
+        <span className="text-xs sm:text-sm font-medium text-white/90 tabular-nums w-9 sm:w-10 text-right shrink-0">
           {value}%
         </span>
       </div>
@@ -152,11 +152,11 @@ export function CharacterEditorOverlay({
   );
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex items-stretch justify-between p-4 sm:p-7">
-      {/* Left Region: Turntable Hints around the live 3D character */}
-      <div className="relative flex-1 flex flex-col justify-end pointer-events-none">
-        {/* Quick Rotate buttons flanking the ring */}
-        <div className="hidden sm:flex items-center justify-center gap-64 mb-16 mr-44 pointer-events-auto">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col sm:flex-row items-stretch justify-between p-2.5 sm:p-7 gap-2 sm:gap-4">
+      {/* Top (mobile) / Left (desktop) Region: Open 3D Character Viewport + Turntable Controls */}
+      <div className="relative flex-1 min-h-[36vh] sm:min-h-0 flex flex-col justify-end pointer-events-none">
+        {/* Quick Rotate buttons */}
+        <div className="flex items-center justify-between sm:justify-center sm:gap-64 mb-2 sm:mb-16 sm:mr-44 px-1 pointer-events-auto">
           <button
             type="button"
             onClick={() => onRotate(-0.5)}
@@ -179,7 +179,7 @@ export function CharacterEditorOverlay({
           </button>
         </div>
 
-        <div className="relative flex items-center justify-between pb-0.5 pr-6">
+        <div className="hidden sm:flex relative items-center justify-between pb-0.5 pr-6">
           <span
             className="text-xs font-medium text-white/90 tracking-wide"
             style={{ textShadow: '0 1px 6px rgba(0,0,0,0.75)' }}
@@ -195,10 +195,10 @@ export function CharacterEditorOverlay({
         </div>
       </div>
 
-      {/* Right Panel: Dark Translucent Customization Drawer (Exact Reference 4!) */}
+      {/* Bottom (mobile) / Right (desktop) Panel: Dark Translucent Customization Drawer */}
       <aside
         data-ui-interactive="true"
-        className="w-full max-w-[445px] h-full rounded-2xl flex flex-col overflow-hidden pointer-events-auto"
+        className="w-full sm:w-[390px] md:w-[445px] max-h-[56vh] sm:max-h-full sm:h-full rounded-2xl flex flex-col overflow-hidden pointer-events-auto shrink-0"
         style={{
           background: 'linear-gradient(180deg, rgba(42, 48, 56, 0.90) 0%, rgba(30, 34, 42, 0.93) 100%)',
           border: '1px solid rgba(255, 255, 255, 0.16)',
@@ -207,7 +207,7 @@ export function CharacterEditorOverlay({
         aria-label="Karakter Düzenleme Paneli"
       >
         {/* Top Header */}
-        <div className="px-6 pt-5 pb-3">
+        <div className="px-4 sm:px-6 pt-3.5 sm:pt-5 pb-2.5 sm:pb-3">
           <button
             type="button"
             onClick={onCancelReturn}
@@ -215,18 +215,18 @@ export function CharacterEditorOverlay({
           >
             [ Esc ] Geri
           </button>
-          <div className="mt-3 flex items-center gap-2.5">
-            <User className="w-6 h-6 text-white/90" />
-            <h1 className="text-2xl font-extrabold tracking-wide text-white uppercase">
+          <div className="mt-2 sm:mt-3 flex items-center gap-2.5">
+            <User className="w-5 h-5 sm:w-6 sm:h-6 text-white/90" />
+            <h1 className="text-lg sm:text-2xl font-extrabold tracking-wide text-white uppercase">
               KARAKTER DÜZENLE
             </h1>
           </div>
-          <p className="mt-0.5 text-sm text-white/68">Oyuncunu Özelleştir</p>
+          <p className="mt-0.5 text-xs sm:text-sm text-white/68">Oyuncunu Özelleştir</p>
         </div>
 
         {/* 6 Category Tabs */}
         <div
-          className="grid grid-cols-6 px-4 border-b border-white/14"
+          className="grid grid-cols-6 px-2 sm:px-4 border-b border-white/14"
           role="tablist"
           aria-label="Özelleştirme sekmeleri"
         >
@@ -246,7 +246,7 @@ export function CharacterEditorOverlay({
               >
                 <TabIcon id={t.id} active={active} />
                 <span
-                  className={`text-[11px] font-bold tracking-wide ${
+                  className={`text-[9.5px] sm:text-[11px] font-bold tracking-normal sm:tracking-wide truncate max-w-full px-0.5 ${
                     active ? 'text-sky-200' : 'text-white/70'
                   }`}
                 >
@@ -258,7 +258,7 @@ export function CharacterEditorOverlay({
         </div>
 
         {/* Scrollable Controls List (All key controls always accessible matching Reference 4!) */}
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-1">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-3 sm:py-4 space-y-1">
           {(activeTab === 'sac' || activeTab === 'kiyafet') && (
             <>
               {renderSelector(
@@ -387,7 +387,7 @@ export function CharacterEditorOverlay({
         </div>
 
         {/* Bottom Buttons */}
-        <div className="px-6 py-4 flex items-center gap-3 border-t border-white/12">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 flex items-center gap-2.5 sm:gap-3 border-t border-white/12">
           <button
             type="button"
             onClick={onReset}

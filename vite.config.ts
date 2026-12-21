@@ -4,29 +4,36 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function scanStaticAssets(rootDir: string): string[] {
+  const out: string[] = [];
+  const publicDir = path.resolve(rootDir, 'public');
+  for (const sub of ['models', 'audio']) {
+    const base = path.join(publicDir, sub);
+    if (!fs.existsSync(base)) continue;
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.isFile()) {
+          out.push('/' + path.relative(publicDir, full).replaceAll('\\', '/'));
+        }
+      }
+    };
+    walk(base);
+  }
+  return out;
+}
+
 export default defineConfig(() => {
+  const rootDir = import.meta.dirname;
   return {
+    define: {
+      __STATIC_ASSETS__: JSON.stringify(scanStaticAssets(rootDir)),
+    },
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-        },
-      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
@@ -36,7 +43,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {

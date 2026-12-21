@@ -9,8 +9,12 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
 }
 
 function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
+  const clean = (hex || '').replace('#', '').trim();
+  const expanded = clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
+    return [216, 178, 150];
+  }
+  const num = parseInt(expanded, 16);
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 

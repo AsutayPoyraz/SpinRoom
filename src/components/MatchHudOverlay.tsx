@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { HelpCircle, Pause, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { MatchStatsPanel } from './MatchStatsPanel';
 import { Subtitle } from './Subtitle';
+import type { MatchStats } from '../game/matchStats';
 import type {
   CharacterData,
   GameSettings,
@@ -16,6 +18,7 @@ interface MatchHudOverlayProps {
   characterData: CharacterData;
   settings: GameSettings;
   hud: MatchHudSnapshot;
+  matchStats?: MatchStats | null;
   muted: boolean;
   onToggleMute: () => void;
   onChangeSettings: (next: GameSettings) => void;
@@ -71,6 +74,7 @@ export function MatchHudOverlay({
   characterData,
   settings,
   hud,
+  matchStats,
   muted,
   onToggleMute,
   onChangeSettings,
@@ -165,7 +169,6 @@ export function MatchHudOverlay({
       <div className="absolute top-[92px] sm:top-4 right-3 sm:right-4 flex items-center gap-2 pointer-events-auto">
         <button
           type="button"
-          tabIndex={-1}
           onClick={(e) => {
             e.currentTarget.blur();
             setShowHelp((s) => !s);
@@ -182,7 +185,6 @@ export function MatchHudOverlay({
         </button>
         <button
           type="button"
-          tabIndex={-1}
           onClick={(e) => {
             e.currentTarget.blur();
             onToggleMute();
@@ -199,7 +201,6 @@ export function MatchHudOverlay({
         </button>
         <button
           type="button"
-          tabIndex={-1}
           onClick={(e) => {
             e.currentTarget.blur();
             onRestart();
@@ -216,7 +217,6 @@ export function MatchHudOverlay({
         </button>
         <button
           type="button"
-          tabIndex={-1}
           onClick={(e) => {
             e.currentTarget.blur();
             onTogglePause();
@@ -431,14 +431,14 @@ export function MatchHudOverlay({
       {/* Victory / Defeat Modal */}
       {showVictoryModal && (
         <div
-          className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto"
+          className="absolute inset-0 flex items-center justify-center p-3 sm:p-4 pointer-events-auto"
           style={{ background: 'rgba(12, 16, 22, 0.6)' }}
           role="dialog"
           aria-modal="true"
           aria-label="Maç Bitti"
         >
           <div
-            className="w-full max-w-md rounded-2xl p-6 text-center"
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl p-5 sm:p-6 text-center"
             style={{
               background: 'rgba(30, 36, 44, 0.96)',
               border: playerWon
@@ -485,7 +485,9 @@ export function MatchHudOverlay({
               </div>
             </div>
 
-            <div className="mt-6 flex gap-3">
+            {matchStats && <MatchStatsPanel stats={matchStats} />}
+
+            <div className="mt-5 flex gap-3">
               <button
                 type="button"
                 onClick={onReturnMenu}

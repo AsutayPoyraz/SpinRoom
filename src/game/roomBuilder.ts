@@ -20,6 +20,8 @@ export interface RoomBuildResult {
   dispose: () => void;
 }
 
+export const MAX_DUST = 68;
+
 /** Freeze transform matrix for static architecture/decor for lower CPU overhead */
 function freezeStatic(obj: THREE.Object3D): void {
   obj.updateMatrix();
@@ -1083,27 +1085,29 @@ export function buildModernRoom(
   // =========================================================================
   // SUNLIT FLOATING DUST MOTES
   // =========================================================================
-  const actualDust = Math.max(1, dustCount);
-  const dustPositions = new Float32Array(actualDust * 3);
-  for (let i = 0; i < actualDust; i++) {
+  const clampedDust = Math.max(0, Math.min(MAX_DUST, dustCount));
+  const dustPositions = new Float32Array(MAX_DUST * 3);
+  for (let i = 0; i < MAX_DUST; i++) {
     dustPositions[i * 3] = -3.8 + ((i * 73) % 100) * 0.068;
     dustPositions[i * 3 + 1] = 0.7 + ((i * 41) % 100) * 0.022;
     dustPositions[i * 3 + 2] = -3.2 + ((i * 29) % 100) * 0.058;
   }
   const dustGeo = trackGeo(new THREE.BufferGeometry());
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  dustGeo.setDrawRange(0, clampedDust);
   const dustMat = trackMat(
     new THREE.PointsMaterial({
       color: 0xfff3d4,
       map: tex.dustMoteMap,
       size: 0.032,
       transparent: true,
-      opacity: dustCount > 0 ? 0.24 : 0,
+      opacity: 0.24,
       alphaTest: 0.01,
       depthWrite: false,
     }),
   );
   const dustPoints = new THREE.Points(dustGeo, dustMat);
+  dustPoints.visible = clampedDust > 0;
   group.add(dustPoints);
 
   return {

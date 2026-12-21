@@ -1133,7 +1133,35 @@ export function createArticulatedCharacter(
   racketSocket.rotation.set(0.24, 0.0, Math.PI * 0.5);
   rightArm.hand.add(racketSocket);
 
-  let racketGroup = buildRacketAssembly(tex, initial.raket_stili, trackGeo, trackMat);
+  let racketGeos: THREE.BufferGeometry[] = [];
+  let racketMats: THREE.Material[] = [];
+  const buildTrackedRacket = (style: number) => {
+    const gList: THREE.BufferGeometry[] = [];
+    const mList: THREE.Material[] = [];
+    const grp = buildRacketAssembly(
+      tex,
+      style,
+      (g) => {
+        gList.push(g);
+        return g;
+      },
+      (m) => {
+        mList.push(m);
+        return m;
+      },
+    );
+    racketGeos = gList;
+    racketMats = mList;
+    return grp;
+  };
+  const disposeCurrentRacket = () => {
+    racketGeos.forEach((g) => g.dispose());
+    racketMats.forEach((m) => m.dispose());
+    racketGeos = [];
+    racketMats = [];
+  };
+
+  let racketGroup = buildTrackedRacket(initial.raket_stili);
   // Spin blade around handle axis so red rubber sheet faces naturally toward the player!
   racketGroup.rotation.y = Math.PI * 0.36;
   racketSocket.add(racketGroup);
@@ -1317,9 +1345,13 @@ export function createArticulatedCharacter(
       currentFaceShape = data.yuz_sekli;
       const wScale = currentFaceShape === 1 ? 0.94 : currentFaceShape === 2 ? 1.06 : 1.0;
       const jawSharp = currentFaceShape === 1 ? 0.85 : currentFaceShape === 2 ? -0.35 : 0.15;
+      const prevHeadGeo = headGeo;
       headGeo = makeSculptedHeadGeometry(wScale, jawSharp);
       trackGeo(headGeo);
       headMesh.geometry = headGeo;
+      prevHeadGeo.dispose();
+      const idx = geometries.indexOf(prevHeadGeo);
+      if (idx !== -1) geometries.splice(idx, 1);
     }
 
     hairStyle0.visible = data.sac_stili === 0;
@@ -1354,7 +1386,8 @@ export function createArticulatedCharacter(
     if (data.raket_stili !== currentRacketStyle) {
       currentRacketStyle = data.raket_stili;
       racketSocket.remove(racketGroup);
-      racketGroup = buildRacketAssembly(tex, currentRacketStyle, trackGeo, trackMat);
+      disposeCurrentRacket();
+      racketGroup = buildTrackedRacket(currentRacketStyle);
       racketGroup.rotation.y = Math.PI * 0.36;
       racketSocket.add(racketGroup);
     }
@@ -1613,6 +1646,7 @@ export function createArticulatedCharacter(
     setTalking,
     dispose: () => {
       faceTexture.dispose();
+      disposeCurrentRacket();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },
@@ -1672,7 +1706,35 @@ export function buildFirstPersonRacket(
   };
 
   let currentStyle = styleIndex;
-  let racket = buildRacketAssembly(tex, styleIndex, trackGeo, trackMat);
+  let racketGeos: THREE.BufferGeometry[] = [];
+  let racketMats: THREE.Material[] = [];
+  const buildTrackedRacket = (s: number) => {
+    const gList: THREE.BufferGeometry[] = [];
+    const mList: THREE.Material[] = [];
+    const grp = buildRacketAssembly(
+      tex,
+      s,
+      (g) => {
+        gList.push(g);
+        return g;
+      },
+      (m) => {
+        mList.push(m);
+        return m;
+      },
+    );
+    racketGeos = gList;
+    racketMats = mList;
+    return grp;
+  };
+  const disposeCurrentRacket = () => {
+    racketGeos.forEach((g) => g.dispose());
+    racketMats.forEach((m) => m.dispose());
+    racketGeos = [];
+    racketMats = [];
+  };
+
+  let racket = buildTrackedRacket(styleIndex);
   racket.rotation.set(0.14, -0.2, 0.42);
   racket.scale.setScalar(1.38);
   group.add(racket);
@@ -1795,7 +1857,8 @@ export function buildFirstPersonRacket(
     if (s !== currentStyle) {
       currentStyle = s;
       group.remove(racket);
-      racket = buildRacketAssembly(tex, s, trackGeo, trackMat);
+      disposeCurrentRacket();
+      racket = buildTrackedRacket(s);
       racket.rotation.set(0.14, -0.2, 0.42);
       racket.scale.setScalar(1.38);
       group.add(racket);
@@ -1807,6 +1870,7 @@ export function buildFirstPersonRacket(
     racket,
     setStyle,
     dispose: () => {
+      disposeCurrentRacket();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

@@ -18,10 +18,12 @@ export function IntroCutsceneOverlay({ onStart, onCue, onFinish }: Props) {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' && e.code !== 'Space') return;
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       cb.current.onFinish();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
   }, []);
 
   useEffect(() => {

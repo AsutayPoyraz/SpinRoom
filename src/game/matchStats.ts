@@ -1,3 +1,5 @@
+import { TABLE_LENGTH, TABLE_WIDTH } from './rules';
+
 export class MatchStats {
   maxSpeedKmh = 0;
   maxRally = 0;
@@ -13,8 +15,8 @@ export class MatchStats {
     this.maxRally = Math.max(this.maxRally, this.hits);
   }
   bounce(x: number, z: number) {
-    const col = Math.max(0, Math.min(2, Math.floor((x / 1.525 + 0.5) * 3)));
-    const row = Math.max(0, Math.min(3, Math.floor((z / 2.74 + 0.5) * 4)));
+    const col = Math.max(0, Math.min(2, Math.floor((x / TABLE_WIDTH + 0.5) * 3)));
+    const row = Math.max(0, Math.min(3, Math.floor((z / TABLE_LENGTH + 0.5) * 4)));
     this.heat[row * 3 + col] += 1;
   }
   /** ace: karşılanamayan servis; errors: oyuncunun kaybettiği ralli */

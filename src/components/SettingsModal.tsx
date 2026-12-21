@@ -123,7 +123,7 @@ export function SettingsModal({
     if (count > 0) {
       setStatusMsg(`${label} için ${count} ses kaydı kaydedildi (IndexedDB).`);
     } else {
-      setStatusMsg('Geçerli bir .mp3 / .wav / .ogg ses dosyası bulunamadı.');
+      setStatusMsg('Ses dosyası okunamadı veya depolamaya kaydedilemedi (.mp3 / .wav / .ogg).');
     }
   };
 
@@ -163,7 +163,7 @@ export function SettingsModal({
           setStatusMsg(
             ok
               ? `${key.toUpperCase()} için 3D model kaydedildi: ${file.name}`
-              : 'GLB modeli okunamadı. Geçerli bir .glb / .gltf seçin.',
+              : 'GLB modeli okunamadı veya kaydedilemedi. Geçerli bir .glb / .gltf seçin.',
           );
         }}
       />
@@ -178,7 +178,11 @@ export function SettingsModal({
           if (!file) return;
           const key = pendingSfxKey.current;
           const ok = await onUploadSfx(key, file);
-          setStatusMsg(ok ? `Ses efekti güncellendi: ${file.name}` : 'Ses efekti okunamadı.');
+          setStatusMsg(
+            ok
+              ? `Ses efekti güncellendi: ${file.name}`
+              : 'Ses efekti okunamadı veya depolamaya kaydedilemedi.',
+          );
         }}
       />
 

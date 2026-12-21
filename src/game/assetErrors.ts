@@ -1,15 +1,21 @@
 export type AssetKind = 'ses' | 'model';
 export interface AssetFailure { kind: AssetKind; url: string; reason: string }
 
+declare const __STATIC_ASSETS__: string[] | undefined;
+
+const STATIC_ASSET_SET: Set<string> | null =
+  typeof __STATIC_ASSETS__ !== 'undefined' ? new Set(__STATIC_ASSETS__) : null;
+
 const failures = new Map<string, AssetFailure>();
 const listeners = new Set<(list: AssetFailure[]) => void>();
 const list = () => [...failures.values()];
 
 export function reportAssetError(module: string, kind: AssetKind, url: string, reason: unknown): void {
-  if (failures.has(url)) return;
+  const key = `${kind}:${url}`;
+  if (failures.has(key)) return;
   const text = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
   console.warn('[asset]', { module, url, reason: text });
-  failures.set(url, { kind, url, reason: text });
+  failures.set(key, { kind, url, reason: text });
   listeners.forEach((cb) => cb(list()));
 }
 
@@ -19,8 +25,14 @@ export function subscribeAssetErrors(cb: (list: AssetFailure[]) => void): () => 
   return () => { listeners.delete(cb); };
 }
 
-/** İsteğe bağlı dosya kontrolü: yoksa sessizce false, gerçek hatada bildirir. */
+/** İsteğe bağlı dosya kontrolü: manifestte yoksa istek atmaz; gerçek hatada bildirir. */
 export async function optionalAssetExists(module: string, kind: AssetKind, url: string): Promise<boolean> {
+  const allowProbe =
+    typeof import.meta !== 'undefined' &&
+    (import.meta as { env?: { VITE_STATIC_ASSETS?: string } }).env?.VITE_STATIC_ASSETS === 'true';
+  if (!allowProbe && STATIC_ASSET_SET !== null && !STATIC_ASSET_SET.has(url)) {
+    return false;
+  }
   try {
     const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(8000) });
     const html = (res.headers.get('content-type') || '').toLowerCase().includes('text/html');

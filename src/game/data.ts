@@ -182,15 +182,90 @@ export const GRAPHICS_PRESETS: Record<
   'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
 };
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampIndex(val: unknown, length: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(length - 1, Math.round(val)));
+}
+
+function clampPercent(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(val)));
+}
+
+function validHex(val: unknown, fallback: string): string {
+  return typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fallback;
+}
+
+export function sanitizeCharacterData(raw: Partial<CharacterData> | null | undefined): CharacterData {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    sac_stili: clampIndex(src.sac_stili, CHARACTER_OPTIONS.sac_stilleri.length, DEFAULT_CHARACTER.sac_stili),
+    sac_rengi: validHex(src.sac_rengi, DEFAULT_CHARACTER.sac_rengi),
+    sac_uzunlugu: clampPercent(src.sac_uzunlugu, DEFAULT_CHARACTER.sac_uzunlugu),
+    yuz_sekli: clampIndex(src.yuz_sekli, CHARACTER_OPTIONS.yuz_sekilleri.length, DEFAULT_CHARACTER.yuz_sekli),
+    sakal_stili: clampIndex(src.sakal_stili, CHARACTER_OPTIONS.sakal_stilleri.length, DEFAULT_CHARACTER.sakal_stili),
+    sakal_yogunlugu: clampPercent(src.sakal_yogunlugu, DEFAULT_CHARACTER.sakal_yogunlugu),
+    ten_rengi: validHex(src.ten_rengi, DEFAULT_CHARACTER.ten_rengi),
+    goz_rengi: validHex(src.goz_rengi, DEFAULT_CHARACTER.goz_rengi),
+    goz_buyuklugu: clampPercent(src.goz_buyuklugu, DEFAULT_CHARACTER.goz_buyuklugu),
+    kiyafet_stili: clampIndex(src.kiyafet_stili, CHARACTER_OPTIONS.kiyafet_stilleri.length, DEFAULT_CHARACTER.kiyafet_stili),
+    kiyafet_rengi: validHex(src.kiyafet_rengi, DEFAULT_CHARACTER.kiyafet_rengi),
+    aksesuar_stili: clampIndex(src.aksesuar_stili, CHARACTER_OPTIONS.aksesuar_stilleri.length, DEFAULT_CHARACTER.aksesuar_stili),
+    gozluk_stili: clampPercent(src.gozluk_stili, DEFAULT_CHARACTER.gozluk_stili),
+    raket_stili: clampIndex(src.raket_stili, CHARACTER_OPTIONS.raket_stilleri.length, DEFAULT_CHARACTER.raket_stili),
+    ...(typeof src.sort_rengi === 'string' && HEX_COLOR_RE.test(src.sort_rengi) ? { sort_rengi: src.sort_rengi } : {}),
+    ...(typeof src.corap_rengi === 'string' && HEX_COLOR_RE.test(src.corap_rengi) ? { corap_rengi: src.corap_rengi } : {}),
+    ...(typeof src.ayakkabi_rengi === 'string' && HEX_COLOR_RE.test(src.ayakkabi_rengi) ? { ayakkabi_rengi: src.ayakkabi_rengi } : {}),
+    ...(typeof src.ayakkabi_aksan_rengi === 'string' && HEX_COLOR_RE.test(src.ayakkabi_aksan_rengi)
+      ? { ayakkabi_aksan_rengi: src.ayakkabi_aksan_rengi }
+      : {}),
+    ...(typeof src.yaka_aksan_rengi === 'string' && HEX_COLOR_RE.test(src.yaka_aksan_rengi)
+      ? { yaka_aksan_rengi: src.yaka_aksan_rengi }
+      : {}),
+    ...(typeof src.gogus_yaka_paneli === 'boolean' ? { gogus_yaka_paneli: src.gogus_yaka_paneli } : {}),
+  };
+}
+
+export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefined): GameSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const validQuality: GraphicsQuality =
+    src.grafik_kalitesi === 'Düşük' ||
+    src.grafik_kalitesi === 'Orta' ||
+    src.grafik_kalitesi === 'Yüksek' ||
+    src.grafik_kalitesi === 'Ultra'
+      ? src.grafik_kalitesi
+      : DEFAULT_SETTINGS.grafik_kalitesi;
+  const validMode =
+    src.karakter_modu === 'articulated_3d' || src.karakter_modu === 'glb'
+      ? src.karakter_modu
+      : DEFAULT_SETTINGS.karakter_modu;
+  const validSpeech =
+    src.konusma_modu === 'auto_tts' ||
+    src.konusma_modu === 'uploaded_only' ||
+    src.konusma_modu === 'subtitle_only'
+      ? src.konusma_modu
+      : DEFAULT_SETTINGS.konusma_modu;
+  return {
+    grafik_kalitesi: validQuality,
+    karakter_modu: validMode,
+    konusma_modu: validSpeech,
+    ses_acik: typeof src.ses_acik === 'boolean' ? src.ses_acik : DEFAULT_SETTINGS.ses_acik,
+    ses_seviyesi: clampPercent(src.ses_seviyesi, DEFAULT_SETTINGS.ses_seviyesi),
+    altyazi_acik: typeof src.altyazi_acik === 'boolean' ? src.altyazi_acik : DEFAULT_SETTINGS.altyazi_acik,
+    sesli_replik: typeof src.sesli_replik === 'boolean' ? src.sesli_replik : DEFAULT_SETTINGS.sesli_replik,
+    secili_ses_uri: typeof src.secili_ses_uri === 'string' ? src.secili_ses_uri : DEFAULT_SETTINGS.secili_ses_uri,
+    iki_fark_sarti: typeof src.iki_fark_sarti === 'boolean' ? src.iki_fark_sarti : DEFAULT_SETTINGS.iki_fark_sarti,
+  };
+}
+
 export function loadCharacterData(): CharacterData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY_CHARACTER);
     if (!raw) return { ...DEFAULT_CHARACTER };
     const parsed = JSON.parse(raw) as Partial<CharacterData>;
-    return {
-      ...DEFAULT_CHARACTER,
-      ...parsed,
-    };
+    return sanitizeCharacterData(parsed);
   } catch {
     return { ...DEFAULT_CHARACTER };
   }
@@ -198,7 +273,7 @@ export function loadCharacterData(): CharacterData {
 
 export function saveCharacterData(data: CharacterData): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY_CHARACTER, JSON.stringify(data));
+    window.localStorage.setItem(STORAGE_KEY_CHARACTER, JSON.stringify(sanitizeCharacterData(data)));
   } catch {
     // ignore storage quota errors
   }
@@ -209,26 +284,7 @@ export function loadGameSettings(): GameSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY_SETTINGS);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
-    const validMode =
-      parsed.karakter_modu === 'articulated_3d' || parsed.karakter_modu === 'glb'
-        ? parsed.karakter_modu
-        : DEFAULT_SETTINGS.karakter_modu;
-    const validSpeech =
-      parsed.konusma_modu === 'auto_tts' ||
-      parsed.konusma_modu === 'uploaded_only' ||
-      parsed.konusma_modu === 'subtitle_only'
-        ? parsed.konusma_modu
-        : DEFAULT_SETTINGS.konusma_modu;
-    const rawVol = typeof parsed.ses_seviyesi === 'number' && Number.isFinite(parsed.ses_seviyesi)
-      ? Math.max(0, Math.min(100, Math.round(parsed.ses_seviyesi)))
-      : DEFAULT_SETTINGS.ses_seviyesi;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      ses_seviyesi: rawVol,
-      karakter_modu: validMode,
-      konusma_modu: validSpeech,
-    };
+    return sanitizeGameSettings(parsed);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -236,7 +292,7 @@ export function loadGameSettings(): GameSettings {
 
 export function saveGameSettings(settings: GameSettings): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
+    window.localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(sanitizeGameSettings(settings)));
   } catch {
     // ignore storage quota errors
   }

@@ -14,14 +14,16 @@ import { recordMatch } from './profile';
 import { CutsceneStage } from './cutsceneController';
 import { bounceOnTable, collideNet, integrateBall } from './physics';
 import { opponentMoveSpeed, planReturn, predictTargetX } from './aiController';
+import { reportAssetError } from './assetErrors';
 import {
+  disposeLoadedModel,
   loadGlbFromBlob,
   loadOptionalGlb,
   normalizeHumanoidGlb,
   playMatchingGlbClip,
   type LoadedModel,
 } from './modelLoader';
-import { buildModernRoom, type RoomBuildResult } from './roomBuilder';
+import { MAX_DUST, buildModernRoom, type RoomBuildResult } from './roomBuilder';
 import {
   BALL_RADIUS,
   GRAVITY,
@@ -112,7 +114,8 @@ export class TableTennisEngine {
   private stats = new MatchStats();
   public getMatchStats(): MatchStats { return this.stats; }
   private fpRacket: ReturnType<typeof buildFirstPersonRacket>;
-  private externalHandGlb: LoadedModel | null = null;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private contextLost = false;
 
   // Optional custom .GLB models (IndexedDB + /models/)
   private glbModels: Partial<Record<CharacterKey, LoadedModel>> = {};
@@ -284,8 +287,11 @@ export class TableTennisEngine {
 
     // Studio RoomEnvironment IBL reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.55;
+    roomEnv.dispose();
     pmrem.dispose();
 
     // Camera (natural 44° first-person FOV reduces edge distortion)
@@ -470,7 +476,6 @@ export class TableTennisEngine {
     this.audio.subscribeClipChanges(() => this.notifyAssetsChanged());
     void this.loadAllCharacterAssets();
     void this.audio.loadPersistedAssets();
-    this.loadOptionalExternalAssets();
 
     this.lastTime = performance.now();
     this.emitHud();
@@ -488,24 +493,6 @@ export class TableTennisEngine {
     };
   }
 
-  private async loadOptionalExternalAssets(): Promise<void> {
-    const [handModel, roomModel] = await Promise.all([
-      loadOptionalGlb('/models/player_hand.glb', { castShadow: true, receiveShadow: false }),
-      loadOptionalGlb('/models/room.glb', { castShadow: false, receiveShadow: true }),
-    ]);
-    if (this.disposed) return;
-
-    if (roomModel) {
-      this.scene.add(roomModel.scene);
-    }
-    if (handModel) {
-      this.externalHandGlb = handModel;
-      handModel.scene.visible = this.fpRacket.group.visible;
-      this.scene.add(handModel.scene);
-      this.fpRacket.group.visible = false;
-    }
-  }
-
   private async loadAllCharacterAssets(): Promise<void> {
     const keys: CharacterKey[] = ['deniz', 'can', 'kerem', 'player'];
     await Promise.all(keys.map((key) => this.loadCharacterGlbForKey(key)));
@@ -518,7 +505,7 @@ export class TableTennisEngine {
   private async loadCharacterGlbForKey(key: CharacterKey): Promise<void> {
     const stored = await getStoredCharacterGlb(key);
     if (stored) {
-      const model = await loadGlbFromBlob(stored.blob, { castShadow: true, receiveShadow: true });
+      const model = await loadGlbFromBlob(stored.blob, { castShadow: true, receiveShadow: true }, stored.fileName);
       if (model && !this.disposed) {
         this.registerGlbModel(key, model, stored.fileName);
         return;
@@ -533,7 +520,10 @@ export class TableTennisEngine {
 
   private registerGlbModel(key: CharacterKey, model: LoadedModel, fileName: string): void {
     const prev = this.glbModels[key];
-    if (prev) this.scene.remove(prev.scene);
+    if (prev) {
+      this.scene.remove(prev.scene);
+      disposeLoadedModel(prev);
+    }
 
     normalizeHumanoidGlb(model.scene, 1.76);
     model.scene.userData.baseY = model.scene.position.y;
@@ -587,6 +577,19 @@ export class TableTennisEngine {
     }
   }
 
+  private onContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.cancelScheduledFrame();
+    this.clearDialogueAndTimers(false);
+  };
+
+  private onContextRestored = (): void => {
+    this.contextLost = false;
+    this.lastTime = performance.now();
+    this.scheduleNextFrame();
+  };
+
   private bindEvents(): void {
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerdown', this.onPointerDown);
@@ -595,6 +598,8 @@ export class TableTennisEngine {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onWindowBlur);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
   }
 
   private unbindEvents(): void {
@@ -605,6 +610,8 @@ export class TableTennisEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onWindowBlur);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
   }
 
   private onWindowBlur = (): void => {
@@ -647,8 +654,12 @@ export class TableTennisEngine {
     this.updatePointerFromClient(e.clientX, e.clientY);
 
     if (this.mode === 'editor') {
-      // Allow dragging on the left 60% of the screen to rotate the character
-      if (e.clientX < window.innerWidth * 0.64) {
+      // Allow dragging on the open preview area (top half on mobile, left 64% on desktop)
+      const inPreviewArea =
+        window.innerWidth < 640
+          ? e.clientY < window.innerHeight * 0.5
+          : e.clientX < window.innerWidth * 0.64;
+      if (inPreviewArea) {
         this.editorDragging = true;
         this.editorLastX = e.clientX;
       }
@@ -667,14 +678,22 @@ export class TableTennisEngine {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
       const activeTag = document.activeElement?.tagName;
-      const menuButton = this.mode === 'title' && activeTag === 'BUTTON';
-      if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && !menuButton) {
+      const focusedButton = activeTag === 'BUTTON';
+      const skipPrevent =
+        activeTag === 'INPUT' ||
+        activeTag === 'TEXTAREA' ||
+        (focusedButton && (this.mode === 'title' || e.code === 'Space'));
+      if (!skipPrevent) {
         e.preventDefault();
       }
     }
     this.keysHeld.add(e.code);
 
-    if (this.mode === 'playing' && (e.code === 'Space' || e.code === 'Enter')) {
+    if (
+      this.mode === 'playing' &&
+      (e.code === 'Space' || e.code === 'Enter') &&
+      !(e.target as HTMLElement | null)?.closest('button')
+    ) {
       this.audio.unlock();
       this.triggerPlayerAction();
     }
@@ -740,10 +759,7 @@ export class TableTennisEngine {
     this.room.turntableGroup.visible = inEditor;
     this.syncCharacterVisibility();
     const showHand = next === 'playing' || next === 'paused' || next === 'gameover';
-    this.fpRacket.group.visible = showHand && !this.externalHandGlb;
-    if (this.externalHandGlb) {
-      this.externalHandGlb.scene.visible = showHand;
-    }
+    this.fpRacket.group.visible = showHand;
     this.ballMesh.visible = !inEditor;
     this.ballShadow.visible = !inEditor;
 
@@ -797,6 +813,12 @@ export class TableTennisEngine {
     }
 
     this.updateCameraTargets();
+    if (inEditor) {
+      this.camPos.copy(this.desiredCamPos);
+      this.camLook.copy(this.desiredCamLook);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+    }
     this.emitHud();
   }
 
@@ -814,10 +836,25 @@ export class TableTennisEngine {
     }
   }
 
+  public prepareIntro(): void {
+    this.stage.prepareIntro();
+    this.camPos.set(2.4, 2.3, 3.1);
+    this.desiredCamPos.set(2.4, 2.3, 3.1);
+    this.camLook.set(0, 0.95, -0.7);
+    this.desiredCamLook.set(0, 0.95, -0.7);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+  }
+
   public startIntro(): void {
     this.stage.startIntro();
-    // kamera köşeden başlasın
+    // kamera köşeden başlasın ve ilk karede sıçrama yapmasın
     this.camPos.set(2.4, 2.3, 3.1);
+    this.desiredCamPos.set(2.4, 2.3, 3.1);
+    this.camLook.set(0, 0.95, -0.7);
+    this.desiredCamLook.set(0, 0.95, -0.7);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
   }
 
   public endIntro(): void {
@@ -879,8 +916,9 @@ export class TableTennisEngine {
       this.scene.fog.density = preset.fogDensity;
     }
     this.room.lightShaftsGroup.visible = preset.lightShafts;
-    const dustMat = this.room.dustPoints.material as THREE.PointsMaterial;
-    dustMat.opacity = preset.dustCount > 0 ? 0.24 : 0;
+    const clampedDust = Math.max(0, Math.min(MAX_DUST, preset.dustCount));
+    this.room.dustPoints.geometry.setDrawRange(0, clampedDust);
+    this.room.dustPoints.visible = clampedDust > 0;
 
     if (settings.karakter_modu !== prevMode) {
       this.syncCharacterVisibility();
@@ -913,9 +951,14 @@ export class TableTennisEngine {
   }
 
   public async uploadCharacterGlb(key: CharacterKey, file: File): Promise<boolean> {
-    const loaded = await loadGlbFromBlob(file, { castShadow: true, receiveShadow: true });
+    const loaded = await loadGlbFromBlob(file, { castShadow: true, receiveShadow: true }, file.name);
     if (!loaded || this.disposed) return false;
-    await saveStoredCharacterGlb({ key, fileName: file.name, blob: file, updatedAt: Date.now() });
+    const saved = await saveStoredCharacterGlb({ key, fileName: file.name, blob: file, updatedAt: Date.now() });
+    if (!saved) {
+      reportAssetError('engine', 'model', file.name, 'IndexedDB kaydı başarısız');
+      disposeLoadedModel(loaded);
+      return false;
+    }
     this.registerGlbModel(key, loaded, file.name);
     this.syncCharacterVisibility();
     this.notifyAssetsChanged();
@@ -927,6 +970,7 @@ export class TableTennisEngine {
     const prev = this.glbModels[key];
     if (prev) {
       this.scene.remove(prev.scene);
+      disposeLoadedModel(prev);
       delete this.glbModels[key];
     }
     this.glbNames[key] = '';
@@ -1057,7 +1101,7 @@ export class TableTennisEngine {
     this.hasSpokenThisPoint = false;
     this.rallyStallTimer = 0;
     this.matchPhase = 'ralli';
-    this.rallyCount = 1;
+    this.rallyCount = 0;
     this.pointMessage = '';
     this.lastHitter = who;
     this.lastBounceSide = null;
@@ -1141,6 +1185,7 @@ export class TableTennisEngine {
     this.ballVel.set(v.vx, Math.max(v.vy, 1.55), v.vz);
     this.ballSpinZ = THREE.MathUtils.clamp(this.pointerVel.x * 0.6 * racket.spin, -2.5, 2.5);
     this.stats.hit(this.ballVel.length());
+    this.bestRally = this.stats.maxRally;
 
     this.playerSwingTimer = 0.22;
     this.playerRecoil = isActiveSwing ? 1.0 : 0.55;
@@ -1166,7 +1211,6 @@ export class TableTennisEngine {
     this.oppBounceCount = 0;
     this.hitNetAndFailed = false;
     this.rallyCount += 1;
-    if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
 
     const shot = computeOpponentAiShot(this.selectedOpponent.id, this.rallyCount);
     const v = solveBallisticVelocity(
@@ -1181,6 +1225,7 @@ export class TableTennisEngine {
     this.ballVel.set(v.vx, Math.max(v.vy, shot.minVy), v.vz);
     this.ballSpinZ = shot.spinZ;
     this.stats.hit(this.ballVel.length());
+    this.bestRally = this.stats.maxRally;
     this.oppSwingTimer = 0.28;
     this.oppForehand = this.ballPos.x >= this.oppPos.x;
     this.audio.playRacketHit(shot.hitIntensity, true, shot.spinZ);
@@ -1325,8 +1370,13 @@ export class TableTennisEngine {
       this.desiredCamPos.set(0, 1.5, 2.72);
       this.desiredCamLook.set(0, 0.96, -0.45);
     } else if (this.mode === 'editor') {
-      this.desiredCamPos.set(0.24, 1.18, 5.48);
-      this.desiredCamLook.set(0.22, 0.88, 1.15);
+      if (this.camera.aspect < 0.9) {
+        this.desiredCamPos.set(-0.78, 1.12, 5.85);
+        this.desiredCamLook.set(-0.78, -0.3, 1.35);
+      } else {
+        this.desiredCamPos.set(0.24, 1.18, 5.48);
+        this.desiredCamLook.set(0.22, 0.88, 1.15);
+      }
     } else {
       // First-person match camera closely matching References 2 & 3
       this.desiredCamPos.set(0, 1.44, 2.28);
@@ -1343,6 +1393,13 @@ export class TableTennisEngine {
     this.camera.fov = aspect < 0.9 ? 58 : 44;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.updateCameraTargets();
+    if (this.mode === 'editor') {
+      this.camPos.copy(this.desiredCamPos);
+      this.camLook.copy(this.desiredCamLook);
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+    }
   }
 
   private emitHud(): void {
@@ -1355,7 +1412,7 @@ export class TableTennisEngine {
       kazanan: this.winner,
       ralli_sayisi: this.rallyCount,
       toplam_ralli: this.totalRallies,
-      en_uzun_ralli: this.bestRally,
+      en_uzun_ralli: this.stats.maxRally,
       sure_saniye: this.matchElapsed,
       altyazi: this.subtitle ? { ...this.subtitle } : null,
       son_puan_kazanan: this.lastPointWinner,
@@ -1376,10 +1433,10 @@ export class TableTennisEngine {
 
   private scheduleNextFrame(): void {
     this.cancelScheduledFrame();
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     if (this.isSoftwareGl) {
       this.afterDraw(() => {
-        if (!this.disposed) this.tick();
+        if (!this.disposed && !this.contextLost) this.tick();
       });
     } else {
       this.pendingFrameKind = 'raf';
@@ -1416,7 +1473,7 @@ export class TableTennisEngine {
   }
 
   private tick(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     const now = performance.now();
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
@@ -1453,9 +1510,6 @@ export class TableTennisEngine {
         const baseY = Number(playerGlb.scene.userData.baseY ?? 0);
         playerGlb.scene.position.y = baseY + Math.sin(this.simTime * 2.1) * 0.008;
       }
-    }
-    if (this.externalHandGlb?.mixer) {
-      this.externalHandGlb.mixer.update(dt);
     }
 
     // Mode-specific updates
@@ -2035,6 +2089,17 @@ export class TableTennisEngine {
     this.opponentChar.dispose();
     this.editorChar.dispose();
     this.fpRacket.dispose();
+    (['can', 'deniz', 'kerem', 'player'] as CharacterKey[]).forEach((k) => {
+      const m = this.glbModels[k];
+      if (m) {
+        this.scene.remove(m.scene);
+        disposeLoadedModel(m);
+        delete this.glbModels[k];
+      }
+    });
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
+    this.scene.environment = null;
     this.textures.dispose();
     this.ballMesh.geometry.dispose();
     (this.ballMesh.material as THREE.Material).dispose();
