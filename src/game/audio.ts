@@ -110,12 +110,42 @@ export class TableTennisAudio {
   private persistedLoaded = false;
 
   private cachedVoices: SpeechSynthesisVoice[] = [];
-  private activeSpeechTimer: number | null = null;
+  private speechTimers = new Set<number>();
+  private sfxTimers = new Set<number>();
   private activeBufferSource: AudioBufferSourceNode | null = null;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
   private speechUnlocked = false;
   private onVoicesListeners = new Set<(voices: VoiceOptionInfo[]) => void>();
   private onClipsListeners = new Set<() => void>();
   private boundVoicesChanged: (() => void) | null = null;
+
+  private scheduleSpeechTimer(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      this.speechTimers.delete(id);
+      fn();
+    }, ms);
+    this.speechTimers.add(id);
+    return id;
+  }
+
+  private scheduleSfxTimer(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      this.sfxTimers.delete(id);
+      fn();
+    }, ms);
+    this.sfxTimers.add(id);
+    return id;
+  }
+
+  private clearSpeechTimers(): void {
+    this.speechTimers.forEach((id) => window.clearTimeout(id));
+    this.speechTimers.clear();
+  }
+
+  private clearSfxTimers(): void {
+    this.sfxTimers.forEach((id) => window.clearTimeout(id));
+    this.sfxTimers.clear();
+  }
 
   constructor() {
     this.initSpeechVoicesListener();
@@ -454,16 +484,17 @@ export class TableTennisAudio {
     if (!src) return false;
     this.activeBufferSource = src;
     callbacks.onStart?.();
+    let finished = false;
     const finish = () => {
+      if (finished) return;
+      finished = true;
       if (this.activeBufferSource === src) this.activeBufferSource = null;
-      if (this.activeSpeechTimer !== null) {
-        window.clearTimeout(this.activeSpeechTimer);
-        this.activeSpeechTimer = null;
-      }
+      src.onended = null;
+      this.clearSpeechTimers();
       callbacks.onEnd?.();
     };
     src.onended = finish;
-    this.activeSpeechTimer = window.setTimeout(finish, Math.max(1200, buf.duration * 1000 + 300));
+    this.scheduleSpeechTimer(finish, Math.max(1200, buf.duration * 1000 + 300));
     return true;
   }
 
@@ -693,7 +724,7 @@ export class TableTennisAudio {
       [0.31, 0.3],
     ];
     for (const [delay, amp] of taps) {
-      window.setTimeout(() => {
+      this.scheduleSfxTimer(() => {
         if (!this.ctx || !this.sfxEnabled) return;
         const j = 0.96 + Math.random() * 0.08;
         this.fireFilteredBurst(740 * j, 5.2, 0.022, 0.22 * clamped * amp, 'bandpass', true);
@@ -796,16 +827,17 @@ export class TableTennisAudio {
           if (src) {
             this.activeBufferSource = src;
             callbacks.onStart?.();
+            let finished = false;
             const finish = () => {
+              if (finished) return;
+              finished = true;
               if (this.activeBufferSource === src) this.activeBufferSource = null;
-              if (this.activeSpeechTimer !== null) {
-                window.clearTimeout(this.activeSpeechTimer);
-                this.activeSpeechTimer = null;
-              }
+              src.onended = null;
+              this.clearSpeechTimers();
               callbacks.onEnd?.();
             };
             src.onended = finish;
-            this.activeSpeechTimer = window.setTimeout(
+            this.scheduleSpeechTimer(
               finish,
               Math.max(1400, entry.buffer.duration * 1000 + 300),
             );
@@ -861,26 +893,30 @@ export class TableTennisAudio {
         utter.lang = bestVoice.lang || 'tr-TR';
       }
 
+      this.activeUtterance = utter;
       let finished = false;
       const finish = () => {
         if (finished) return;
         finished = true;
-        if (this.activeSpeechTimer !== null) {
-          window.clearTimeout(this.activeSpeechTimer);
-          this.activeSpeechTimer = null;
-        }
+        if (this.activeUtterance === utter) this.activeUtterance = null;
+        utter.onstart = null;
+        utter.onend = null;
+        utter.onerror = null;
+        this.clearSpeechTimers();
         callbacks.onEnd?.();
       };
 
-      utter.onstart = () => callbacks.onStart?.();
+      utter.onstart = () => {
+        if (this.activeUtterance === utter) callbacks.onStart?.();
+      };
       utter.onend = finish;
       utter.onerror = finish;
 
       callbacks.onStart?.();
       synth.speak(utter);
 
-      const approxMs = Math.max(2200, fallbackText.length * 95 + 900);
-      this.activeSpeechTimer = window.setTimeout(finish, approxMs);
+      const approxMs = Math.max(2200, Math.min(4200, fallbackText.length * 85 + 800));
+      this.scheduleSpeechTimer(finish, approxMs);
       return { mode: 'tts', text: fallbackText };
     } catch {
       callbacks.onEnd?.();
@@ -905,16 +941,17 @@ export class TableTennisAudio {
 
     this.activeBufferSource = src;
     callbacks.onStart?.();
+    let finished = false;
     const finish = () => {
+      if (finished) return;
+      finished = true;
       if (this.activeBufferSource === src) this.activeBufferSource = null;
-      if (this.activeSpeechTimer !== null) {
-        window.clearTimeout(this.activeSpeechTimer);
-        this.activeSpeechTimer = null;
-      }
+      src.onended = null;
+      this.clearSpeechTimers();
       callbacks.onEnd?.();
     };
     src.onended = finish;
-    this.activeSpeechTimer = window.setTimeout(finish, Math.max(1500, buf.duration * 1000 + 300));
+    this.scheduleSpeechTimer(finish, Math.max(1500, buf.duration * 1000 + 300));
     return src;
   }
 
@@ -930,11 +967,15 @@ export class TableTennisAudio {
   }
 
   public stopSpeech(): void {
-    if (this.activeSpeechTimer !== null) {
-      window.clearTimeout(this.activeSpeechTimer);
-      this.activeSpeechTimer = null;
+    this.clearSpeechTimers();
+    if (this.activeUtterance) {
+      this.activeUtterance.onstart = null;
+      this.activeUtterance.onend = null;
+      this.activeUtterance.onerror = null;
+      this.activeUtterance = null;
     }
     if (this.activeBufferSource) {
+      this.activeBufferSource.onended = null;
       try {
         this.activeBufferSource.stop();
       } catch {
@@ -953,6 +994,7 @@ export class TableTennisAudio {
 
   public dispose(): void {
     this.stopSpeech();
+    this.clearSfxTimers();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.boundVoicesChanged) {
       window.speechSynthesis.removeEventListener?.('voiceschanged', this.boundVoicesChanged);
     }

@@ -22,6 +22,7 @@ import {
   NET_HEIGHT,
   OPPONENT_SAFE_BACK_Z,
   OPPONENT_SAFE_SIDE_X,
+  PHASE_TIMEOUTS,
   TABLE_HALF_L,
   TABLE_HALF_W,
   TABLE_HEIGHT,
@@ -29,10 +30,12 @@ import {
   applySpinOnBounce,
   checkMatchWinner,
   clampOpponentPosition,
+  clampSafePickupTarget,
   computeOpponentAiShot,
   computeServer,
   computeSideCorridorWaypoint,
   getTableSideAt,
+  isBallStalledOrInvalid,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
   solveBallisticVelocity,
@@ -48,6 +51,7 @@ import type {
   CharacterKey,
   CustomSfxKey,
   CustomVoiceMeta,
+  GameFlowState,
   GameSettings,
   MatchHudSnapshot,
   OpponentProfile,
@@ -127,7 +131,11 @@ export class TableTennisEngine {
   private targetScore = 11;
   private characterData: CharacterData;
 
-  // Match simulation state
+  // Match simulation state & explicit state machine
+  private flowState: GameFlowState = 'MENU';
+  private resumeFlowState: GameFlowState = 'WAIT_SERVE';
+  private flowPhaseTimer = 0;
+  private rallyStallTimer = 0;
   private playerScore = 0;
   private opponentScore = 0;
   private initialServer: Side = 'player';
@@ -165,11 +173,15 @@ export class TableTennisEngine {
   private oppServeTimer = 0;
   private oppWalkPhase = 0;
   private oppBendTimer = 0;
+  private pickupWalkTimer = 0;
+  private pickupTargetX = -(OPPONENT_SAFE_SIDE_X + 0.08);
+  private pickupTargetZ = -0.9;
   private oppTargetHitTime = 0;
   private oppPlannedError = false;
   private oppWillHitThisBall = false;
   private lastLineWinIdx = -1;
   private lastLineLoseIdx = -1;
+  private hasSpokenThisPoint = false;
   private subtitle: SubtitleState | null = null;
   private subtitleTimer = 0;
   private opponentTalking = false;
@@ -198,6 +210,7 @@ export class TableTennisEngine {
 
   // Timing & lifecycle
   private frameId = 0;
+  private pendingFrameKind: 'raf' | 'timeout' | null = null;
   private lastTime = 0;
   private simTime = 0;
   private disposed = false;
@@ -579,20 +592,26 @@ export class TableTennisEngine {
 
   private onWindowBlur = (): void => {
     this.keysHeld.clear();
+    this.pointerVel.set(0, 0);
     this.editorDragging = false;
+    this.lastTime = performance.now();
   };
 
-  private onPointerMove = (e: PointerEvent): void => {
+  private updatePointerFromClient(clientX: number, clientY: number): void {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const w = Math.max(1, rect.width);
     const h = Math.max(1, rect.height);
     this.prevPointerNDC.copy(this.pointerNDC);
-    this.pointerNDC.x = ((e.clientX - rect.left) / w) * 2 - 1;
-    this.pointerNDC.y = -((e.clientY - rect.top) / h) * 2 + 1;
+    this.pointerNDC.x = THREE.MathUtils.clamp(((clientX - rect.left) / w) * 2 - 1, -1, 1);
+    this.pointerNDC.y = THREE.MathUtils.clamp(-((clientY - rect.top) / h) * 2 + 1, -1, 1);
     this.pointerVel.set(
       (this.pointerNDC.x - this.prevPointerNDC.x) * 40,
       (this.pointerNDC.y - this.prevPointerNDC.y) * 40,
     );
+  }
+
+  private onPointerMove = (e: PointerEvent): void => {
+    this.updatePointerFromClient(e.clientX, e.clientY);
 
     if (this.mode === 'editor' && this.editorDragging) {
       const dx = e.clientX - this.editorLastX;
@@ -607,6 +626,8 @@ export class TableTennisEngine {
     if (target && target.closest('button, input, select, [data-ui-interactive="true"]')) {
       return;
     }
+
+    this.updatePointerFromClient(e.clientX, e.clientY);
 
     if (this.mode === 'editor') {
       // Allow dragging on the left 60% of the screen to rotate the character
@@ -645,13 +666,32 @@ export class TableTennisEngine {
     this.keysHeld.delete(e.code);
   };
 
+  private clearDialogueAndTimers(emit = false): void {
+    this.audio.stopSpeech();
+    this.opponentTalking = false;
+    const hadSub = this.subtitle !== null;
+    this.subtitle = null;
+    this.subtitleTimer = 0;
+    if (emit && hadSub) {
+      this.emitHud();
+    }
+  }
+
+  private transitionFlowState(next: GameFlowState, reason: string): void {
+    if (this.flowState === next) return;
+    const prev = this.flowState;
+    this.flowState = next;
+    this.flowPhaseTimer = 0;
+    console.info(`[FlowState] ${prev} -> ${next} (${reason})`);
+  }
+
   public triggerPlayerAction(): void {
     if (this.mode !== 'playing') return;
-    if (this.matchPhase === 'servis' && this.server === 'player') {
+    if (this.flowState === 'WAIT_SERVE' && this.server === 'player') {
       this.serveBall('player');
       return;
     }
-    if (this.matchPhase === 'ralli' && this.playerSwingCooldown <= 0) {
+    if (this.flowState === 'RALLY' && this.playerSwingCooldown <= 0) {
       this.playerSwingTimer = 0.24;
       this.playerSwingPower = 1.0;
       this.playerSwingCooldown = 0.16;
@@ -674,7 +714,9 @@ export class TableTennisEngine {
     const prev = this.mode;
     this.mode = next;
     this.keysHeld.clear();
+    this.pointerVel.set(0, 0);
     this.editorDragging = false;
+    this.lastTime = performance.now();
 
     const inEditor = next === 'editor';
     this.room.turntableGroup.visible = inEditor;
@@ -691,25 +733,49 @@ export class TableTennisEngine {
       this.room.tableGroup.position.set(0.32, 0, -2.5);
       this.room.tableGroup.scale.setScalar(0.84);
       this.editorChar.applyAppearance(this.characterData);
-      this.audio.stopSpeech();
+      this.clearDialogueAndTimers(false);
+      this.hasSpokenThisPoint = false;
+      this.transitionFlowState('EDITOR', 'open_editor');
     } else {
       this.room.tableGroup.position.set(0, 0, 0);
       this.room.tableGroup.scale.setScalar(1);
     }
 
+    if (next === 'paused') {
+      if (prev === 'playing' && this.flowState !== 'PAUSED') {
+        this.resumeFlowState = this.flowState;
+      }
+      this.clearDialogueAndTimers(false);
+      this.transitionFlowState('PAUSED', 'pause_match');
+    }
+
     if (next === 'title') {
-      this.audio.stopSpeech();
-      this.subtitle = null;
+      this.clearDialogueAndTimers(false);
+      this.hasSpokenThisPoint = false;
+      this.oppState = 'play';
+      this.ballInFloorPickup = false;
+      this.ballPickupHeld = false;
       this.oppPos.set(0, 0, OPPONENT_SAFE_BACK_Z);
       this.syncOpponentTransform(0);
       this.ballPos.set(0.28, TABLE_HEIGHT + 0.16, 0.25);
       this.ballVel.set(0, 0, 0);
+      this.transitionFlowState('MENU', 'return_to_menu');
     }
 
-    if (next === 'playing' && (prev === 'title' || prev === 'editor')) {
-      this.audio.unlock();
-      this.audio.preloadOpponentVoices(this.selectedOpponent.id);
-      this.resetMatch();
+    if (next === 'gameover') {
+      this.clearDialogueAndTimers(false);
+      this.transitionFlowState('MATCH_OVER', 'gameover');
+    }
+
+    if (next === 'playing') {
+      if (prev === 'title' || prev === 'editor') {
+        this.audio.unlock();
+        this.audio.preloadOpponentVoices(this.selectedOpponent.id);
+        this.resetMatch();
+      } else if (prev === 'paused') {
+        const resumeTo = this.resumeFlowState === 'PAUSED' ? 'WAIT_SERVE' : this.resumeFlowState;
+        this.transitionFlowState(resumeTo, 'resume_match');
+      }
     }
 
     this.updateCameraTargets();
@@ -895,7 +961,8 @@ export class TableTennisEngine {
   }
 
   public resetMatch(): void {
-    this.audio.stopSpeech();
+    this.clearDialogueAndTimers(false);
+    this.hasSpokenThisPoint = false;
     this.playerScore = 0;
     this.opponentScore = 0;
     this.initialServer = 'player';
@@ -908,19 +975,22 @@ export class TableTennisEngine {
     this.totalRallies = 0;
     this.bestRally = 0;
     this.matchElapsed = 0;
+    this.hitstopTimer = 0;
+    this.rallyStallTimer = 0;
+    this.pickupWalkTimer = 0;
+    this.oppBendTimer = 0;
     this.playerRecoil = 0;
-    this.subtitle = null;
-    this.subtitleTimer = 0;
     this.oppState = 'play';
     this.oppPos.set(0, 0, OPPONENT_SAFE_BACK_Z);
     this.syncOpponentTransform(0);
     this.oppTargetX = 0;
-    this.oppServeTimer = 0.9;
+    this.oppServeTimer = 0.85;
     this.ballPickupHeld = false;
     this.ballInFloorPickup = false;
     this.ballVel.set(0, 0, 0);
     this.clearVisualEffects();
     this.placeBallForServe();
+    this.transitionFlowState('WAIT_SERVE', 'reset_match');
     this.emitHud();
   }
 
@@ -946,6 +1016,9 @@ export class TableTennisEngine {
   }
 
   private serveBall(who: Side): void {
+    this.clearDialogueAndTimers(false);
+    this.hasSpokenThisPoint = false;
+    this.rallyStallTimer = 0;
     this.matchPhase = 'ralli';
     this.rallyCount = 1;
     this.pointMessage = '';
@@ -953,6 +1026,7 @@ export class TableTennisEngine {
     this.lastBounceSide = null;
     this.oppBounceCount = 0;
     this.hitNetAndFailed = false;
+    this.transitionFlowState('RALLY', `${who}_serve`);
 
     if (who === 'player') {
       const aimX = THREE.MathUtils.clamp(this.pointerNDC.x * 0.62, -TABLE_HALF_W + 0.18, TABLE_HALF_W - 0.18);
@@ -1076,7 +1150,14 @@ export class TableTennisEngine {
   }
 
   private finishPoint(pointWinner: Side): void {
-    if (this.matchPhase === 'top_alma' || this.matchPhase === 'bitti') return;
+    if (
+      this.flowState === 'POINT_END' ||
+      this.flowState === 'PICKUP' ||
+      this.flowState === 'RETURN_READY' ||
+      this.flowState === 'MATCH_OVER'
+    ) {
+      return;
+    }
     this.lastPointWinner = pointWinner;
     this.totalRallies += Math.max(1, this.rallyCount);
     if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
@@ -1101,7 +1182,9 @@ export class TableTennisEngine {
     if (maybeWinner) {
       this.winner = maybeWinner;
       this.matchPhase = 'bitti';
+      this.clearDialogueAndTimers(false);
       this.audio.playMatchEndFanfare(maybeWinner === 'player');
+      this.transitionFlowState('MATCH_OVER', `${maybeWinner}_won_match`);
       this.emitHud();
       return;
     }
@@ -1114,22 +1197,31 @@ export class TableTennisEngine {
       this.initialServer,
     );
 
-    // Trigger post-point floor ball pickup & Turkish voice reaction!
-    this.matchPhase = 'top_alma';
+    // Clamp floor pickup target strictly outside the table volume so opponent can ALWAYS reach it
+    const safePickup = clampSafePickupTarget(this.ballPos.x, this.ballPos.z);
+    this.floorBallPos.set(safePickup.ballX, BALL_RADIUS, safePickup.ballZ);
+    this.pickupTargetX = safePickup.walkX;
+    this.pickupTargetZ = safePickup.walkZ;
+    this.ballVel.set(0, 0, 0);
     this.ballInFloorPickup = true;
     this.ballPickupHeld = false;
-    // Place floor pickup ball cleanly in the open side corridor (never under the table!)
-    const sideSign = this.ballPos.x >= 0 ? 1 : -1;
-    const sideX = sideSign * (OPPONENT_SAFE_SIDE_X + 0.08);
-    const clampedZ = THREE.MathUtils.clamp(this.ballPos.z, -1.65, -0.58);
-    this.floorBallPos.set(sideX, BALL_RADIUS, clampedZ);
+    this.matchPhase = 'top_alma';
     this.oppState = 'to_ball';
+    this.pickupWalkTimer = 0;
     this.oppBendTimer = 0;
+    this.transitionFlowState('POINT_END', `${pointWinner}_scored`);
 
     this.emitHud();
   }
 
+  /**
+   * Single centralized dialogue trigger: ONLY invoked once per point at PICKUP bend moment.
+   * Never coupled to speechSynthesis.onend for gameplay flow or subtitle hide.
+   */
   private triggerOpponentVoiceLine(): void {
+    if (this.hasSpokenThisPoint || this.mode !== 'playing') return;
+    this.hasSpokenThisPoint = true;
+
     const opp = this.selectedOpponent;
     const pool =
       this.lastPointWinner === 'player' ? opp.replikler_oyuncu_kazandi : opp.replikler_rakip_kazandi;
@@ -1145,14 +1237,14 @@ export class TableTennisEngine {
       },
       onEnd: () => {
         this.opponentTalking = false;
-        if (this.subtitle && this.subtitleTimer > 0.4) {
-          this.subtitleTimer = 0.4;
-        }
       },
     });
     if (this.settings.altyazi_acik) {
       this.subtitle = { speaker: opp.ad, text: spoken.text, active: true };
-      this.subtitleTimer = Math.max(3.2, spoken.text.length * 0.085 + 1.4);
+      this.subtitleTimer = Math.min(
+        PHASE_TIMEOUTS.SUBTITLE_MAX_SEC,
+        Math.max(2.6, spoken.text.length * 0.075 + 1.1),
+      );
     }
     if (spoken.mode === 'none' || spoken.mode === 'subtitle_only') {
       this.opponentTalking = false;
@@ -1230,13 +1322,26 @@ export class TableTennisEngine {
     });
   }
 
+  private cancelScheduledFrame(): void {
+    if (!this.frameId) return;
+    if (this.pendingFrameKind === 'raf') {
+      cancelAnimationFrame(this.frameId);
+    } else {
+      clearTimeout(this.frameId);
+    }
+    this.frameId = 0;
+    this.pendingFrameKind = null;
+  }
+
   private scheduleNextFrame(): void {
+    this.cancelScheduledFrame();
     if (this.disposed) return;
     if (this.isSoftwareGl) {
       this.afterDraw(() => {
         if (!this.disposed) this.tick();
       });
     } else {
+      this.pendingFrameKind = 'raf';
       this.frameId = requestAnimationFrame(() => this.tick());
     }
   }
@@ -1244,6 +1349,7 @@ export class TableTennisEngine {
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     if (!gl || typeof gl.fenceSync !== 'function') {
+      this.pendingFrameKind = 'timeout';
       this.frameId = window.setTimeout(cb, 80);
       return;
     }
@@ -1256,12 +1362,15 @@ export class TableTennisEngine {
       }
       const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.ALREADY_SIGNALED;
       if (state === gl.UNSIGNALED) {
+        this.pendingFrameKind = 'timeout';
         this.frameId = window.setTimeout(poll, 5);
       } else {
         if (sync) gl.deleteSync(sync);
+        this.pendingFrameKind = 'timeout';
         this.frameId = window.setTimeout(cb, 80);
       }
     };
+    this.pendingFrameKind = 'timeout';
     this.frameId = window.setTimeout(poll, 5);
   }
 
@@ -1460,10 +1569,13 @@ export class TableTennisEngine {
     // Subtle first-person head parallax
     this.desiredCamPos.set(this.racketPos.x * 0.12, 1.44, 2.28);
 
-    // Match phases
-    if (this.matchPhase === 'servis') {
+    // Explicit GameFlowState machine + hard fail-safes
+    this.flowPhaseTimer += dt;
+
+    if (this.flowState === 'WAIT_SERVE') {
       this.placeBallForServe();
       this.opponentChar.setPoseIdle(this.simTime, true);
+      this.opponentChar.setTalking(this.opponentTalking, this.simTime);
       if (this.server === 'opponent') {
         this.oppServeTimer -= dt;
         if (this.oppServeTimer <= 0) {
@@ -1479,15 +1591,31 @@ export class TableTennisEngine {
       return;
     }
 
-    if (this.matchPhase === 'top_alma') {
+    if (this.flowState === 'POINT_END') {
+      this.ballPos.lerp(this.floorBallPos, 1 - Math.exp(-5.5 * dt));
+      this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, dt * 8);
+      this.opponentChar.setPoseIdle(this.simTime, true);
+      if (this.flowPhaseTimer >= 0.25 || this.flowPhaseTimer >= PHASE_TIMEOUTS.POINT_END_MAX_SEC) {
+        this.oppState = 'to_ball';
+        this.pickupWalkTimer = 0;
+        this.oppBendTimer = 0;
+        this.transitionFlowState('PICKUP', 'point_end_to_pickup');
+      }
+      this.updateBallVisual();
+      return;
+    }
+
+    if (this.flowState === 'PICKUP' || this.flowState === 'RETURN_READY') {
       this.stepOpponentPickup(dt);
       this.updateBallVisual();
       return;
     }
 
-    if (this.matchPhase === 'ralli') {
+    if (this.flowState === 'RALLY') {
       this.stepBallPhysics(dt);
-      this.stepOpponentPlay(dt);
+      if ((this.flowState as GameFlowState) === 'RALLY') {
+        this.stepOpponentPlay(dt);
+      }
       this.updateBallVisual();
       this.hudThrottleTimer += dt;
       if (this.hudThrottleTimer > 0.25) {
@@ -1577,7 +1705,7 @@ export class TableTennisEngine {
       }
     }
 
-    // Floor bounce -> ends rally & triggers opponent ball pickup + Turkish voice line
+    // Floor bounce -> ends rally & transitions to POINT_END -> PICKUP
     if (this.ballPos.y <= BALL_RADIUS) {
       this.ballPos.y = BALL_RADIUS;
       this.audio.playFloorBounce(Math.min(0.85, Math.abs(this.ballVel.y) / 6));
@@ -1593,6 +1721,33 @@ export class TableTennisEngine {
 
     // Out-of-bounds wall safety
     if (Math.abs(this.ballPos.z) > 4.2 || Math.abs(this.ballPos.x) > 3.6) {
+      const pointWinner = resolveOutOrFloorWinner(
+        this.lastHitter,
+        this.lastBounceSide,
+        this.oppBounceCount,
+        this.hitNetAndFailed,
+      );
+      this.finishPoint(pointWinner);
+      return;
+    }
+
+    // Stall, under-table trap, or NaN fail-safe (<= 2.0s)
+    if (ballSpeedSq < 0.05) {
+      this.rallyStallTimer += dt;
+    } else {
+      this.rallyStallTimer = 0;
+    }
+    if (
+      isBallStalledOrInvalid(
+        this.ballPos.x,
+        this.ballPos.y,
+        this.ballPos.z,
+        this.ballVel.x,
+        this.ballVel.y,
+        this.ballVel.z,
+        this.rallyStallTimer,
+      )
+    ) {
       const pointWinner = resolveOutOrFloorWinner(
         this.lastHitter,
         this.lastBounceSide,
@@ -1680,110 +1835,154 @@ export class TableTennisEngine {
    * says a Turkish reaction line with subtitle bar, then returns to serve stance!
    */
   private stepOpponentPickup(dt: number): void {
-    const walkSpeed = 2.05;
+    const walkSpeed = 2.25;
 
-    if (this.oppState === 'to_ball') {
-      const rawTargetX = this.floorBallPos.x;
-      const rawTargetZ = this.floorBallPos.z - 0.16;
-      const waypoint = computeSideCorridorWaypoint(
-        this.oppPos.x,
-        this.oppPos.z,
-        rawTargetX,
-        rawTargetZ,
-      );
-      _v2.set(waypoint.x - this.oppPos.x, 0, waypoint.z - this.oppPos.z);
-      const dist = _v2.length();
-
-      // Ball rolls gently to rest at floorBallPos
-      this.ballPos.lerp(this.floorBallPos, 1 - Math.exp(-5.5 * dt));
-
-      if (dist > 0.08) {
-        _v2.normalize();
-        this.oppPos.addScaledVector(_v2, Math.min(dist, walkSpeed * dt));
-        const targetYaw = Math.atan2(_v2.x, _v2.z);
-        const yaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, targetYaw * 0.55, dt * 6);
-        this.syncOpponentTransform(yaw);
-        this.oppWalkPhase += dt * 9.5;
-        this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
-        if (this.oppAnimKind !== 'walk') {
-          this.oppAnimKind = 'walk';
-          playMatchingGlbClip(this.glbModels[this.selectedOpponent.id] ?? null, 'walk');
-        }
-      } else if (
-        Math.hypot(this.oppPos.x - rawTargetX, this.oppPos.z - rawTargetZ) <= 0.25
-      ) {
-        this.oppState = 'bend_pickup';
-        this.oppBendTimer = 0;
-        this.triggerOpponentVoiceLine();
-      }
-      return;
-    }
-
-    if (this.oppState === 'bend_pickup') {
-      this.oppBendTimer += dt;
-      // Smoothly turn face toward player camera while squatting with knees bent
-      const yaw = THREE.MathUtils.lerp(
-        this.opponentChar.root.rotation.y,
-        this.oppPos.x < 0 ? 0.36 : -0.36,
-        dt * 8,
-      );
-      this.syncOpponentTransform(yaw);
-
-      let bendAmount = 0;
-      if (this.oppBendTimer < 0.6) {
-        bendAmount = this.oppBendTimer / 0.6;
-      } else if (this.oppBendTimer < 1.85) {
-        bendAmount = 1;
+    if (this.flowState === 'PICKUP') {
+      // Hard global fail-safe so PICKUP can never stall longer than PICKUP_TOTAL_MAX_SEC (2.8s)
+      if (this.flowPhaseTimer >= PHASE_TIMEOUTS.PICKUP_TOTAL_MAX_SEC) {
+        this.oppPos.set(this.pickupTargetX, 0, this.pickupTargetZ);
+        this.syncOpponentTransform(this.oppPos.x < 0 ? 0.36 : -0.36);
         this.ballPickupHeld = true;
-      } else if (this.oppBendTimer < 2.45) {
-        bendAmount = 1 - (this.oppBendTimer - 1.85) / 0.6;
-      } else {
+        this.triggerOpponentVoiceLine();
         this.oppState = 'return_serve';
+        this.transitionFlowState('RETURN_READY', 'pickup_timeout_failsafe');
         return;
       }
 
-      this.opponentChar.setPoseBendPickup(bendAmount, bendAmount);
-      this.opponentChar.setTalking(this.opponentTalking, this.simTime);
-      if (this.oppAnimKind !== 'pickup') {
-        this.oppAnimKind = 'pickup';
-        playMatchingGlbClip(this.glbModels[this.selectedOpponent.id] ?? null, 'pickup');
-      }
-      if (this.ballPickupHeld) {
-        this.ballPos.set(
-          this.oppPos.x + (this.oppPos.x < 0 ? -0.14 : 0.14),
-          THREE.MathUtils.lerp(BALL_RADIUS, 0.85, 1 - bendAmount),
-          this.oppPos.z + 0.18,
+      if (this.oppState === 'to_ball') {
+        this.pickupWalkTimer += dt;
+        this.ballPos.lerp(this.floorBallPos, 1 - Math.exp(-5.5 * dt));
+
+        const distToTarget = Math.hypot(
+          this.pickupTargetX - this.oppPos.x,
+          this.pickupTargetZ - this.oppPos.z,
         );
-      } else {
-        this.ballPos.copy(this.floorBallPos);
+
+        if (distToTarget > 0.25 && this.pickupWalkTimer < PHASE_TIMEOUTS.PICKUP_WALK_MAX_SEC) {
+          const waypoint = computeSideCorridorWaypoint(
+            this.oppPos.x,
+            this.oppPos.z,
+            this.pickupTargetX,
+            this.pickupTargetZ,
+          );
+          _v2.set(waypoint.x - this.oppPos.x, 0, waypoint.z - this.oppPos.z);
+          if (_v2.lengthSq() <= 0.008) {
+            _v2.set(this.pickupTargetX - this.oppPos.x, 0, this.pickupTargetZ - this.oppPos.z);
+          }
+          const stepLen = _v2.length();
+          if (stepLen > 0.001) {
+            _v2.normalize();
+            this.oppPos.addScaledVector(_v2, Math.min(stepLen, walkSpeed * dt));
+            const targetYaw = Math.atan2(_v2.x, _v2.z);
+            const yaw = THREE.MathUtils.lerp(
+              this.opponentChar.root.rotation.y,
+              targetYaw * 0.55,
+              dt * 6,
+            );
+            this.syncOpponentTransform(yaw);
+            this.oppWalkPhase += dt * 9.5;
+            this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
+            if (this.oppAnimKind !== 'walk') {
+              this.oppAnimKind = 'walk';
+              playMatchingGlbClip(this.glbModels[this.selectedOpponent.id] ?? null, 'walk');
+            }
+            return;
+          }
+        }
+
+        // Arrived within generous threshold (<= 0.25m) or walk fail-safe reached -> snap cleanly & bend
+        this.oppPos.set(this.pickupTargetX, 0, this.pickupTargetZ);
+        this.syncOpponentTransform(this.oppPos.x < 0 ? 0.36 : -0.36);
+        this.oppState = 'bend_pickup';
+        this.oppBendTimer = 0;
+        this.triggerOpponentVoiceLine();
+        return;
       }
-      return;
+
+      if (this.oppState === 'bend_pickup') {
+        this.oppBendTimer += dt;
+        const yaw = THREE.MathUtils.lerp(
+          this.opponentChar.root.rotation.y,
+          this.oppPos.x < 0 ? 0.36 : -0.36,
+          dt * 8,
+        );
+        this.syncOpponentTransform(yaw);
+
+        const totalBend = PHASE_TIMEOUTS.PICKUP_BEND_DURATION_SEC;
+        let bendAmount = 0;
+        if (this.oppBendTimer < 0.32) {
+          bendAmount = this.oppBendTimer / 0.32;
+        } else if (this.oppBendTimer < 0.82) {
+          bendAmount = 1;
+          this.ballPickupHeld = true;
+        } else if (this.oppBendTimer < totalBend) {
+          bendAmount = Math.max(0, 1 - (this.oppBendTimer - 0.82) / (totalBend - 0.82));
+        } else {
+          this.oppState = 'return_serve';
+          this.transitionFlowState('RETURN_READY', 'bend_pickup_complete');
+          return;
+        }
+
+        this.opponentChar.setPoseBendPickup(bendAmount, bendAmount);
+        this.opponentChar.setTalking(this.opponentTalking, this.simTime);
+        if (this.oppAnimKind !== 'pickup') {
+          this.oppAnimKind = 'pickup';
+          playMatchingGlbClip(this.glbModels[this.selectedOpponent.id] ?? null, 'pickup');
+        }
+        if (this.ballPickupHeld) {
+          this.ballPos.set(
+            this.oppPos.x + (this.oppPos.x < 0 ? -0.14 : 0.14),
+            THREE.MathUtils.lerp(BALL_RADIUS, 0.85, 1 - bendAmount),
+            this.oppPos.z + 0.18,
+          );
+        } else {
+          this.ballPos.copy(this.floorBallPos);
+        }
+        return;
+      }
     }
 
-    if (this.oppState === 'return_serve') {
+    if (this.flowState === 'RETURN_READY') {
       const targetX = 0;
       const targetZ = OPPONENT_SAFE_BACK_Z;
-      const waypoint = computeSideCorridorWaypoint(this.oppPos.x, this.oppPos.z, targetX, targetZ);
-      _v2.set(waypoint.x - this.oppPos.x, 0, waypoint.z - this.oppPos.z);
-      const dist = _v2.length();
-      if (dist > 0.08) {
-        _v2.normalize();
-        this.oppPos.addScaledVector(_v2, Math.min(dist, walkSpeed * 1.1 * dt));
-        const yaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 7);
-        this.syncOpponentTransform(yaw);
-        this.oppWalkPhase += dt * 9.5;
-        this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
-        this.opponentChar.setTalking(this.opponentTalking, this.simTime);
-        this.ballPos.set(this.oppPos.x + 0.14, 0.92, this.oppPos.z + 0.2);
-      } else if (Math.hypot(this.oppPos.x - targetX, this.oppPos.z - targetZ) <= 0.16) {
-        this.oppState = 'play';
-        this.ballInFloorPickup = false;
-        this.ballPickupHeld = false;
-        this.matchPhase = 'servis';
-        this.oppServeTimer = 0.85;
-        this.placeBallForServe();
-        this.emitHud();
+      const distToServe = Math.hypot(this.oppPos.x - targetX, this.oppPos.z - targetZ);
+
+      if (distToServe > 0.25 && this.flowPhaseTimer < PHASE_TIMEOUTS.RETURN_READY_MAX_SEC) {
+        const waypoint = computeSideCorridorWaypoint(this.oppPos.x, this.oppPos.z, targetX, targetZ);
+        _v2.set(waypoint.x - this.oppPos.x, 0, waypoint.z - this.oppPos.z);
+        if (_v2.lengthSq() <= 0.008) {
+          _v2.set(targetX - this.oppPos.x, 0, targetZ - this.oppPos.z);
+        }
+        const stepLen = _v2.length();
+        if (stepLen > 0.001) {
+          _v2.normalize();
+          this.oppPos.addScaledVector(_v2, Math.min(stepLen, walkSpeed * 1.15 * dt));
+          const yaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 7);
+          this.syncOpponentTransform(yaw);
+          this.oppWalkPhase += dt * 9.5;
+          this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
+          this.opponentChar.setTalking(this.opponentTalking, this.simTime);
+          this.ballPos.set(this.oppPos.x + 0.14, 0.92, this.oppPos.z + 0.2);
+          return;
+        }
       }
+
+      // Snap cleanly to serve spot (either arrived <= 0.25m or hard fail-safe timeout elapsed)
+      const timedOut = distToServe > 0.25;
+      this.oppPos.set(targetX, 0, targetZ);
+      this.syncOpponentTransform(0);
+      this.oppState = 'play';
+      this.ballInFloorPickup = false;
+      this.ballPickupHeld = false;
+      this.matchPhase = 'servis';
+      this.oppServeTimer = 0.78;
+      this.hasSpokenThisPoint = false;
+      this.placeBallForServe();
+      this.transitionFlowState(
+        'WAIT_SERVE',
+        timedOut ? 'return_timeout_failsafe' : 'arrived_serve_stance',
+      );
+      this.emitHud();
     }
   }
 
@@ -1804,8 +2003,8 @@ export class TableTennisEngine {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.frameId);
-    clearTimeout(this.frameId);
+    this.cancelScheduledFrame();
+    this.clearDialogueAndTimers(false);
     this.resizeObserver.disconnect();
     this.unbindEvents();
     this.audio.dispose();

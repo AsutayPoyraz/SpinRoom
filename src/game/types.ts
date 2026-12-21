@@ -1,5 +1,16 @@
 export type ScreenMode = 'title' | 'playing' | 'paused' | 'gameover' | 'editor';
 
+export type GameFlowState =
+  | 'MENU'
+  | 'EDITOR'
+  | 'WAIT_SERVE'
+  | 'RALLY'
+  | 'POINT_END'
+  | 'PICKUP'
+  | 'RETURN_READY'
+  | 'PAUSED'
+  | 'MATCH_OVER';
+
 export type OpponentLevel = 'Kolay' | 'Orta' | 'Zor';
 
 export type GraphicsQuality = 'Düşük' | 'Orta' | 'Yüksek' | 'Ultra';

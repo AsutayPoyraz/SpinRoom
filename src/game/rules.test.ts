@@ -3,17 +3,20 @@ import assert from 'node:assert/strict';
 import {
   OPPONENT_SAFE_BACK_Z,
   OPPONENT_SAFE_SIDE_X,
+  PHASE_TIMEOUTS,
   TABLE_HEIGHT,
   TABLE_HALF_L,
   TABLE_HALF_W,
   applySpinOnBounce,
   checkMatchWinner,
   clampOpponentPosition,
+  clampSafePickupTarget,
   clampTargetScore,
   computeOpponentAiShot,
   computeServer,
   computeSideCorridorWaypoint,
   getTableSideAt,
+  isBallStalledOrInvalid,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
   solveBallisticVelocity,
@@ -145,4 +148,25 @@ test('applySpinOnBounce curves lateral velocity proportionally to spinZ', () => 
   assert.ok(applySpinOnBounce(0.5, 1.5) > 0.5);
   assert.ok(applySpinOnBounce(0.5, -1.5) < 0.5);
 });
+
+test('clampSafePickupTarget yields reachable collision-free target even for under-table or NaN ball', () => {
+  const underTable = clampSafePickupTarget(0.0, -0.2);
+  assert.ok(Math.abs(underTable.ballX) >= OPPONENT_SAFE_SIDE_X);
+  assert.ok(Math.abs(underTable.walkX) >= OPPONENT_SAFE_SIDE_X);
+  const clampedWalk = clampOpponentPosition(underTable.walkX, underTable.walkZ);
+  assert.equal(underTable.walkX, clampedWalk.x);
+  assert.equal(underTable.walkZ, clampedWalk.z);
+
+  const invalid = clampSafePickupTarget(NaN, Infinity);
+  assert.ok(Number.isFinite(invalid.walkX) && Number.isFinite(invalid.walkZ));
+});
+
+test('isBallStalledOrInvalid catches NaN, out-of-bounds y, under-table traps, and rally stalls', () => {
+  assert.equal(isBallStalledOrInvalid(NaN, 1, 0, 0, 0, 0, 0), true);
+  assert.equal(isBallStalledOrInvalid(0, -2.1, 0, 0, -1, 0, 0), true);
+  assert.equal(isBallStalledOrInvalid(0, TABLE_HEIGHT - 0.15, -0.5, 1, 0, 1, 0), true);
+  assert.equal(isBallStalledOrInvalid(0, 1.0, 0, 0.1, 0.1, 0.1, PHASE_TIMEOUTS.RALLY_STALL_MAX_SEC), true);
+  assert.equal(isBallStalledOrInvalid(0, 1.0, 0, 1.5, 0.5, -2.5, 0.5), false);
+});
+
 

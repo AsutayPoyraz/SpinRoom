@@ -252,7 +252,11 @@ export function MatchHudOverlay({
         !hud.altyazi?.active && (
           <button
             type="button"
-            onClick={onServeNow}
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onServeNow();
+            }}
             className="absolute bottom-5 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium text-white/92 cursor-pointer transition-opacity hover:opacity-100 pointer-events-auto whitespace-nowrap"
             style={{
               background: 'rgba(20, 24, 30, 0.62)',

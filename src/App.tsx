@@ -200,6 +200,9 @@ export default function App() {
   }, []);
 
   const handleTogglePause = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     if (modeRef.current === 'playing') {
       engineRef.current?.setMode('paused');
       setMode('paused');
@@ -219,6 +222,9 @@ export default function App() {
   }, []);
 
   const handleReturnMenu = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     setSettingsOpen(false);
     engineRef.current?.setMode('title');
     setMode('title');
@@ -300,7 +306,7 @@ export default function App() {
       <div
         ref={mountRef}
         data-testid="game-canvas-mount"
-        className="absolute inset-0 w-full h-full"
+        className="absolute inset-0 w-full h-full touch-none"
       />
 
       {/* Screen Overlays */}
@@ -396,7 +402,12 @@ export default function App() {
             await engineRef.current?.clearCustomSfx(key);
             syncEngineAssets();
           }}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
+            setSettingsOpen(false);
+          }}
         />
       )}
     </main>

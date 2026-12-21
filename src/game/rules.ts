@@ -275,3 +275,74 @@ export function computeOpponentAiShot(
 export function applySpinOnBounce(vx: number, spinZ: number): number {
   return vx + spinZ * 0.26;
 }
+
+export const PHASE_TIMEOUTS = {
+  POINT_END_MAX_SEC: 0.45,
+  PICKUP_WALK_MAX_SEC: 1.55,
+  PICKUP_BEND_DURATION_SEC: 1.15,
+  PICKUP_TOTAL_MAX_SEC: 2.8,
+  RETURN_READY_MAX_SEC: 2.0,
+  RALLY_STALL_MAX_SEC: 2.0,
+  SUBTITLE_MAX_SEC: 4.0,
+} as const;
+
+export interface SafePickupTarget {
+  ballX: number;
+  ballZ: number;
+  walkX: number;
+  walkZ: number;
+}
+
+/**
+ * Computes a collision-free floor ball spot outside the table footprint and an
+ * unconditionally reachable opponent standing target right next to it.
+ */
+export function clampSafePickupTarget(ballX: number, ballZ: number): SafePickupTarget {
+  const safeInputX = Number.isFinite(ballX) ? ballX : 0;
+  const safeInputZ = Number.isFinite(ballZ) ? ballZ : -0.8;
+  const sideSign = safeInputX >= 0 ? 1 : -1;
+  const floorX = sideSign * (OPPONENT_SAFE_SIDE_X + 0.08);
+  const floorZ = Math.max(-1.68, Math.min(-0.55, safeInputZ));
+  const walkPos = clampOpponentPosition(floorX, floorZ - 0.16);
+  return {
+    ballX: floorX,
+    ballZ: floorZ,
+    walkX: walkPos.x,
+    walkZ: walkPos.z,
+  };
+}
+
+/**
+ * Detects invalid/NaN ball state, falling below room bounds, trapping under the table,
+ * or stalling in mid-rally beyond the fail-safe threshold.
+ */
+export function isBallStalledOrInvalid(
+  x: number,
+  y: number,
+  z: number,
+  vx: number,
+  vy: number,
+  vz: number,
+  stallElapsed: number,
+): boolean {
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(z) ||
+    !Number.isFinite(vx) ||
+    !Number.isFinite(vy) ||
+    !Number.isFinite(vz)
+  ) {
+    return true;
+  }
+  if (y < -2.0) return true;
+  const underTable =
+    y < TABLE_HEIGHT - 0.06 &&
+    Math.abs(x) <= TABLE_HALF_W + 0.06 &&
+    Math.abs(z) <= TABLE_HALF_L + 0.06;
+  if (underTable) return true;
+
+  const speedSq = vx * vx + vy * vy + vz * vz;
+  return speedSq < 0.05 && stallElapsed >= PHASE_TIMEOUTS.RALLY_STALL_MAX_SEC;
+}
+
