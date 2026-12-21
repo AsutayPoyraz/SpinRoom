@@ -1,0 +1,1317 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { TableTennisAudio } from './audio';
+import {
+  buildFirstPersonRacket,
+  createArticulatedCharacter,
+  opponentToCharacterData,
+  type ArticulatedCharacter,
+} from './characterBuilder';
+import { GRAPHICS_PRESETS, OPPONENTS } from './data';
+import { buildModernRoom, type RoomBuildResult } from './roomBuilder';
+import {
+  BALL_RADIUS,
+  GRAVITY,
+  NET_HEIGHT,
+  TABLE_HALF_L,
+  TABLE_HALF_W,
+  TABLE_HEIGHT,
+  TABLE_WIDTH,
+  checkMatchWinner,
+  computeServer,
+  getTableSideAt,
+  pickNonRepeatingIndex,
+  resolveOutOrFloorWinner,
+  solveBallisticVelocity,
+} from './rules';
+import { createProceduralTextures, type ProceduralTexturePack } from './textures';
+import type {
+  CharacterData,
+  GameSettings,
+  MatchHudSnapshot,
+  OpponentProfile,
+  ScreenMode,
+  Side,
+  SubtitleState,
+} from './types';
+
+// Pre-allocated scratch helpers (zero GC inside render loop)
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+
+type OpponentState = 'play' | 'to_ball' | 'bend_pickup' | 'return_serve';
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+export interface EngineCallbacks {
+  onHudUpdate: (snapshot: MatchHudSnapshot) => void;
+}
+
+export class TableTennisEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private keyLight: THREE.DirectionalLight;
+  private textures: ProceduralTexturePack;
+  private room: RoomBuildResult;
+  private audio = new TableTennisAudio();
+
+  private opponentChar: ArticulatedCharacter;
+  private editorChar: ArticulatedCharacter;
+  private fpRacket: ReturnType<typeof buildFirstPersonRacket>;
+
+  private ballMesh: THREE.Mesh;
+  private ballShadow: THREE.Mesh;
+  private particles: Particle[] = [];
+  private particleCursor = 0;
+
+  // Game & UI state
+  private mode: ScreenMode = 'title';
+  private settings: GameSettings;
+  private selectedOpponent: OpponentProfile = OPPONENTS[1];
+  private targetScore = 11;
+  private characterData: CharacterData;
+
+  // Match simulation state
+  private playerScore = 0;
+  private opponentScore = 0;
+  private initialServer: Side = 'player';
+  private server: Side = 'player';
+  private matchPhase: MatchHudSnapshot['faz'] = 'servis';
+  private winner: Side | null = null;
+  private lastPointWinner: Side | null = null;
+  private pointMessage = '';
+  private rallyCount = 0;
+  private bestRally = 0;
+  private matchElapsed = 0;
+  private hitstopTimer = 0;
+  private shakeTrauma = 0;
+
+  // Ball physics state
+  private ballPos = new THREE.Vector3(0.18, TABLE_HEIGHT + 0.22, TABLE_HALF_L + 0.16);
+  private ballVel = new THREE.Vector3();
+  private ballSpinZ = 0;
+  private lastHitter: Side = 'player';
+  private lastBounceSide: Side | null = null;
+  private oppBounceCount = 0;
+  private hitNetAndFailed = false;
+  private ballInFloorPickup = false;
+  private ballPickupHeld = false;
+  private floorBallPos = new THREE.Vector3(-0.95, BALL_RADIUS, -0.55);
+
+  // Opponent AI state machine
+  private oppState: OpponentState = 'play';
+  private oppPos = new THREE.Vector3(0, 0, -TABLE_HALF_L - 0.62);
+  private oppTargetX = 0;
+  private oppSwingTimer = 0;
+  private oppForehand = true;
+  private oppServeTimer = 0;
+  private oppWalkPhase = 0;
+  private oppBendTimer = 0;
+  private oppTargetHitTime = 0;
+  private oppPlannedError = false;
+  private oppWillHitThisBall = false;
+  private lastLineWinIdx = -1;
+  private lastLineLoseIdx = -1;
+  private subtitle: SubtitleState | null = null;
+  private subtitleTimer = 0;
+
+  // Player paddle / input state
+  private pointerNDC = new THREE.Vector2(0.28, -0.25);
+  private prevPointerNDC = new THREE.Vector2(0.28, -0.25);
+  private pointerVel = new THREE.Vector2();
+  private racketTargetPos = new THREE.Vector3(0.26, TABLE_HEIGHT + 0.2, TABLE_HALF_L + 0.22);
+  private racketPos = new THREE.Vector3(0.26, TABLE_HEIGHT + 0.2, TABLE_HALF_L + 0.22);
+  private playerSwingTimer = 0;
+  private playerSwingPower = 0;
+  private playerSwingCooldown = 0;
+  private keysHeld = new Set<string>();
+
+  // Camera damping
+  private camPos = new THREE.Vector3(0, 1.48, 2.75);
+  private camLook = new THREE.Vector3(0, 0.92, -0.55);
+  private desiredCamPos = new THREE.Vector3(0, 1.48, 2.75);
+  private desiredCamLook = new THREE.Vector3(0, 0.92, -0.55);
+
+  // Character editor turntable
+  private editorRotY = 0.28;
+  private editorDragging = false;
+  private editorLastX = 0;
+
+  // Timing & lifecycle
+  private frameId = 0;
+  private lastTime = 0;
+  private simTime = 0;
+  private disposed = false;
+  private hudThrottleTimer = 0;
+  private resizeObserver: ResizeObserver;
+
+  constructor(
+    container: HTMLElement,
+    initialOpponent: OpponentProfile,
+    initialCharacter: CharacterData,
+    initialSettings: GameSettings,
+    callbacks: EngineCallbacks,
+  ) {
+    this.container = container;
+    this.selectedOpponent = initialOpponent;
+    this.characterData = { ...initialCharacter };
+    this.settings = { ...initialSettings };
+    this.callbacks = callbacks;
+
+    this.audio.setEnabled(initialSettings.ses_acik);
+    this.audio.setVoiceEnabled(initialSettings.sesli_replik);
+
+    // Detect software WebGL (SwiftShader / llvmpipe / WARP)
+    this.isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
+    // Renderer
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.92;
+    const preset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap),
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.container.appendChild(this.renderer.domElement);
+
+    // Scene + warm interior horizon fog
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x9e9284);
+    this.scene.fog = new THREE.FogExp2(0x9e9284, preset.fogDensity);
+
+    // Studio RoomEnvironment reflections (calibrated subtle indoor sheen)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.45;
+    pmrem.dispose();
+
+    // Camera
+    const rect = this.container.getBoundingClientRect();
+    const w = Math.max(1, rect.width || window.innerWidth);
+    const h = Math.max(1, rect.height || window.innerHeight);
+    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.08, 45);
+    this.renderer.setSize(w, h, false);
+
+    // Lighting rig (warm golden afternoon sunlight from left windows + cozy fill)
+    const hemi = new THREE.HemisphereLight(0xdfe8f2, 0x6f5133, 0.62);
+    this.scene.add(hemi);
+
+    this.keyLight = new THREE.DirectionalLight(0xffdfb0, 2.25);
+    this.keyLight.position.set(-5.6, 4.1, 1.9);
+    this.keyLight.castShadow = !this.isSoftwareGl && preset.shadows;
+    this.keyLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+    this.keyLight.shadow.camera.left = -4.2;
+    this.keyLight.shadow.camera.right = 4.2;
+    this.keyLight.shadow.camera.top = 3.8;
+    this.keyLight.shadow.camera.bottom = -3.8;
+    this.keyLight.shadow.camera.near = 1;
+    this.keyLight.shadow.camera.far = 16;
+    this.keyLight.shadow.bias = -0.0006;
+    this.keyLight.shadow.normalBias = 0.025;
+    this.scene.add(this.keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xc2d4e8, 0.36);
+    fillLight.position.set(4.0, 2.6, 3.2);
+    this.scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffebd0, 0.34);
+    rimLight.position.set(0.5, 2.9, -5.2);
+    this.scene.add(rimLight);
+
+    // Build textures & room
+    this.textures = createProceduralTextures(this.renderer);
+    this.room = buildModernRoom(this.textures, preset.dustCount);
+    this.scene.add(this.room.group);
+
+    // Opponent articulated character
+    this.opponentChar = createArticulatedCharacter(
+      this.textures,
+      opponentToCharacterData(this.selectedOpponent),
+    );
+    this.opponentChar.root.position.copy(this.oppPos);
+    this.scene.add(this.opponentChar.root);
+
+    // Player editable character (shown on Character Editor turntable)
+    this.editorChar = createArticulatedCharacter(this.textures, this.characterData);
+    this.editorChar.root.position.set(-0.78, 0, 1.35);
+    this.editorChar.root.rotation.y = this.editorRotY;
+    this.editorChar.root.visible = false;
+    this.scene.add(this.editorChar.root);
+
+    // First-person foreground player racket + right hand
+    this.fpRacket = buildFirstPersonRacket(
+      this.textures,
+      this.characterData.raket_stili,
+      this.characterData.ten_rengi,
+    );
+    this.fpRacket.group.position.set(0.32, TABLE_HEIGHT + 0.14, TABLE_HALF_L + 0.25);
+    this.fpRacket.group.visible = false;
+    this.scene.add(this.fpRacket.group);
+
+    // Table tennis ball + grounded soft shadow disc
+    const ballGeo = new THREE.SphereGeometry(BALL_RADIUS, 18, 16);
+    const ballMat = new THREE.MeshStandardMaterial({
+      color: 0xf9fafb,
+      roughness: 0.26,
+      metalness: 0.02,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.1,
+    });
+    this.ballMesh = new THREE.Mesh(ballGeo, ballMat);
+    this.ballMesh.castShadow = true;
+    this.ballMesh.position.copy(this.ballPos);
+    this.scene.add(this.ballMesh);
+
+    this.ballShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.11, 0.11),
+      new THREE.MeshBasicMaterial({
+        map: this.textures.shadowDisc,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      }),
+    );
+    this.ballShadow.rotation.x = -Math.PI / 2;
+    this.ballShadow.position.set(this.ballPos.x, TABLE_HEIGHT + 0.004, this.ballPos.z);
+    this.scene.add(this.ballShadow);
+
+    // Pre-allocated particle ring buffer (zero GC)
+    const pGeo = new THREE.SphereGeometry(0.011, 6, 5);
+    const pMat = new THREE.MeshBasicMaterial({
+      color: 0xfff5d6,
+      transparent: true,
+      opacity: 0.85,
+    });
+    for (let i = 0; i < 24; i++) {
+      const mesh = new THREE.Mesh(pGeo, pMat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.3,
+      });
+    }
+
+    // Bind events
+    this.bindEvents();
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    // Snap initial title camera
+    this.updateCameraTargets();
+    this.camPos.copy(this.desiredCamPos);
+    this.camLook.copy(this.desiredCamLook);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.lastTime = performance.now();
+    this.emitHud();
+    this.scheduleNextFrame();
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onWindowBlur);
+  }
+
+  private unbindEvents(): void {
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onWindowBlur);
+  }
+
+  private onWindowBlur = (): void => {
+    this.keysHeld.clear();
+    this.editorDragging = false;
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    this.prevPointerNDC.copy(this.pointerNDC);
+    this.pointerNDC.x = ((e.clientX - rect.left) / w) * 2 - 1;
+    this.pointerNDC.y = -((e.clientY - rect.top) / h) * 2 + 1;
+    this.pointerVel.set(
+      (this.pointerNDC.x - this.prevPointerNDC.x) * 40,
+      (this.pointerNDC.y - this.prevPointerNDC.y) * 40,
+    );
+
+    if (this.mode === 'editor' && this.editorDragging) {
+      const dx = e.clientX - this.editorLastX;
+      this.editorLastX = e.clientX;
+      this.editorRotY += dx * 0.011;
+    }
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    this.audio.unlock();
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest('button, input, select, [data-ui-interactive="true"]')) {
+      return;
+    }
+
+    if (this.mode === 'editor') {
+      // Allow dragging on the left 60% of the screen to rotate the character
+      if (e.clientX < window.innerWidth * 0.64) {
+        this.editorDragging = true;
+        this.editorLastX = e.clientX;
+      }
+      return;
+    }
+
+    if (this.mode === 'playing') {
+      this.triggerPlayerAction();
+    }
+  };
+
+  private onPointerUp = (): void => {
+    this.editorDragging = false;
+  };
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA') {
+        e.preventDefault();
+      }
+    }
+    this.keysHeld.add(e.code);
+
+    if (this.mode === 'playing' && (e.code === 'Space' || e.code === 'Enter')) {
+      this.audio.unlock();
+      this.triggerPlayerAction();
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keysHeld.delete(e.code);
+  };
+
+  public triggerPlayerAction(): void {
+    if (this.mode !== 'playing') return;
+    if (this.matchPhase === 'servis' && this.server === 'player') {
+      this.serveBall('player');
+      return;
+    }
+    if (this.matchPhase === 'ralli' && this.playerSwingCooldown <= 0) {
+      this.playerSwingTimer = 0.24;
+      this.playerSwingPower = 1.0;
+      this.playerSwingCooldown = 0.16;
+      // Check immediate generous swing hit window
+      if (this.lastHitter === 'opponent' && this.ballPos.z > 0.18 && this.ballPos.z < TABLE_HALF_L + 0.95) {
+        const dx = this.ballPos.x - this.racketPos.x;
+        const dy = this.ballPos.y - this.racketPos.y;
+        if (Math.abs(dx) < 0.72 && Math.abs(dy) < 0.58) {
+          this.performPlayerHit(true);
+        }
+      }
+    }
+  }
+
+  public rotateEditorCharacter(deltaRad: number): void {
+    this.editorRotY += deltaRad;
+  }
+
+  public setMode(next: ScreenMode): void {
+    const prev = this.mode;
+    this.mode = next;
+    this.keysHeld.clear();
+    this.editorDragging = false;
+
+    const inEditor = next === 'editor';
+    this.room.turntableGroup.visible = inEditor;
+    this.editorChar.root.visible = inEditor;
+    this.opponentChar.root.visible = !inEditor;
+    this.fpRacket.group.visible = next === 'playing' || next === 'paused' || next === 'gameover';
+    this.ballMesh.visible = !inEditor;
+    this.ballShadow.visible = !inEditor;
+
+    if (inEditor) {
+      this.room.tableGroup.position.set(0.32, 0, -2.5);
+      this.room.tableGroup.scale.setScalar(0.84);
+      this.editorChar.applyAppearance(this.characterData);
+      this.audio.stopSpeech();
+    } else {
+      this.room.tableGroup.position.set(0, 0, 0);
+      this.room.tableGroup.scale.setScalar(1);
+    }
+
+    if (next === 'title') {
+      this.audio.stopSpeech();
+      this.subtitle = null;
+      this.oppPos.set(0, 0, -TABLE_HALF_L - 0.62);
+      this.opponentChar.root.position.copy(this.oppPos);
+      this.opponentChar.root.rotation.y = 0;
+      this.ballPos.set(0.28, TABLE_HEIGHT + 0.16, 0.25);
+      this.ballVel.set(0, 0, 0);
+    }
+
+    if (next === 'playing' && (prev === 'title' || prev === 'editor')) {
+      this.resetMatch();
+    }
+
+    this.updateCameraTargets();
+    this.emitHud();
+  }
+
+  public setOpponent(opp: OpponentProfile): void {
+    this.selectedOpponent = opp;
+    this.opponentChar.applyAppearance(opponentToCharacterData(opp));
+    this.emitHud();
+  }
+
+  public setTargetScore(score: number): void {
+    this.targetScore = Math.max(1, Math.min(99, Math.round(score)));
+    this.emitHud();
+  }
+
+  public setCharacterData(data: CharacterData): void {
+    this.characterData = { ...data };
+    this.editorChar.applyAppearance(this.characterData);
+    this.fpRacket.setStyle(this.characterData.raket_stili, this.characterData.ten_rengi);
+  }
+
+  public setSettings(settings: GameSettings): void {
+    this.settings = { ...settings };
+    this.audio.setEnabled(settings.ses_acik);
+    this.audio.setVoiceEnabled(settings.sesli_replik);
+    const preset = GRAPHICS_PRESETS[settings.grafik_kalitesi];
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap),
+    );
+    const shadowsOn = !this.isSoftwareGl && preset.shadows;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.keyLight.castShadow = shadowsOn;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = preset.fogDensity;
+    }
+    const dustMat = this.room.dustPoints.material as THREE.PointsMaterial;
+    dustMat.opacity = preset.dustCount > 0 ? 0.34 : 0;
+  }
+
+  public resetMatch(): void {
+    this.audio.stopSpeech();
+    this.playerScore = 0;
+    this.opponentScore = 0;
+    this.initialServer = 'player';
+    this.server = 'player';
+    this.matchPhase = 'servis';
+    this.winner = null;
+    this.lastPointWinner = null;
+    this.pointMessage = '';
+    this.rallyCount = 0;
+    this.bestRally = 0;
+    this.matchElapsed = 0;
+    this.subtitle = null;
+    this.subtitleTimer = 0;
+    this.oppState = 'play';
+    this.oppPos.set(0, 0, -TABLE_HALF_L - 0.62);
+    this.oppTargetX = 0;
+    this.oppServeTimer = 0.9;
+    this.ballPickupHeld = false;
+    this.ballInFloorPickup = false;
+    this.ballVel.set(0, 0, 0);
+    this.placeBallForServe();
+    this.emitHud();
+  }
+
+  private placeBallForServe(): void {
+    if (this.server === 'player') {
+      this.ballPos.set(this.racketPos.x - 0.06, TABLE_HEIGHT + 0.24, TABLE_HALF_L - 0.05);
+    } else {
+      this.ballPos.set(this.oppPos.x + 0.12, TABLE_HEIGHT + 0.28, -TABLE_HALF_L + 0.08);
+    }
+    this.ballVel.set(0, 0, 0);
+    this.lastBounceSide = null;
+    this.oppBounceCount = 0;
+    this.hitNetAndFailed = false;
+  }
+
+  private serveBall(who: Side): void {
+    this.matchPhase = 'ralli';
+    this.rallyCount = 1;
+    this.pointMessage = '';
+    this.lastHitter = who;
+    this.lastBounceSide = null;
+    this.oppBounceCount = 0;
+    this.hitNetAndFailed = false;
+
+    if (who === 'player') {
+      const aimX = THREE.MathUtils.clamp(this.pointerNDC.x * 0.62, -TABLE_HALF_W + 0.18, TABLE_HALF_W - 0.18);
+      const aimZ = -TABLE_HALF_L * 0.56;
+      const v = solveBallisticVelocity(
+        this.ballPos.x,
+        this.ballPos.y,
+        this.ballPos.z,
+        aimX,
+        TABLE_HEIGHT + BALL_RADIUS,
+        aimZ,
+        0.58,
+      );
+      this.ballVel.set(v.vx, v.vy, v.vz);
+      this.ballSpinZ = 0;
+      this.playerSwingTimer = 0.22;
+      this.audio.playRacketHit(0.72, false);
+      this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 6);
+      this.planOpponentReturn();
+    } else {
+      const aimX = (Math.random() - 0.5) * (TABLE_WIDTH - 0.42);
+      const aimZ = TABLE_HALF_L * (0.45 + Math.random() * 0.25);
+      const flight = THREE.MathUtils.clamp(
+        0.64 / this.selectedOpponent.vurus_hizi_carpani,
+        0.48,
+        0.78,
+      );
+      const v = solveBallisticVelocity(
+        this.ballPos.x,
+        this.ballPos.y,
+        this.ballPos.z,
+        aimX,
+        TABLE_HEIGHT + BALL_RADIUS,
+        aimZ,
+        flight,
+      );
+      this.ballVel.set(v.vx, v.vy, v.vz);
+      this.ballSpinZ = 0;
+      this.oppSwingTimer = 0.28;
+      this.oppForehand = aimX >= 0;
+      this.audio.playRacketHit(0.7, true);
+      this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 5);
+    }
+    this.emitHud();
+  }
+
+  private performPlayerHit(isActiveSwing: boolean): void {
+    this.lastHitter = 'player';
+    this.lastBounceSide = null;
+    this.oppBounceCount = 0;
+    this.hitNetAndFailed = false;
+    this.rallyCount += 1;
+    if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
+
+    const swingBonus = isActiveSwing ? 1.18 : 0.96;
+    const lateralAim = THREE.MathUtils.clamp(
+      this.pointerNDC.x * 0.8 + this.pointerVel.x * 0.16,
+      -TABLE_HALF_W + 0.14,
+      TABLE_HALF_W - 0.14,
+    );
+    const depth = THREE.MathUtils.clamp(0.45 + (isActiveSwing ? 0.34 : 0.22), 0.35, 0.84);
+    const targetZ = -TABLE_HALF_L * depth;
+    const flight = THREE.MathUtils.clamp(0.56 / swingBonus, 0.41, 0.62);
+
+    const v = solveBallisticVelocity(
+      this.ballPos.x,
+      this.ballPos.y,
+      this.ballPos.z,
+      lateralAim,
+      TABLE_HEIGHT + BALL_RADIUS,
+      targetZ,
+      flight,
+    );
+    this.ballVel.set(v.vx, Math.max(v.vy, 1.55), v.vz);
+    this.ballSpinZ = THREE.MathUtils.clamp(this.pointerVel.x * 0.6, -2.5, 2.5);
+
+    this.playerSwingTimer = 0.22;
+    this.hitstopTimer = isActiveSwing ? 0.028 : 0.014;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + (isActiveSwing ? 0.22 : 0.1));
+    this.audio.playRacketHit(isActiveSwing ? 0.95 : 0.72, false);
+    this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, isActiveSwing ? 10 : 6);
+
+    this.planOpponentReturn();
+    this.emitHud();
+  }
+
+  private planOpponentReturn(): void {
+    // Occasional error based on opponent profile & rising rally fatigue
+    const fatigueBoost = Math.min(0.18, this.rallyCount * 0.014);
+    this.oppPlannedError = Math.random() < this.selectedOpponent.hata_orani + fatigueBoost;
+    this.oppWillHitThisBall = !this.oppPlannedError;
+    this.oppTargetHitTime = this.simTime + this.selectedOpponent.tepki_gecikmesi;
+  }
+
+  private performOpponentHit(): void {
+    this.lastHitter = 'opponent';
+    this.lastBounceSide = null;
+    this.oppBounceCount = 0;
+    this.hitNetAndFailed = false;
+    this.rallyCount += 1;
+    if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
+
+    const speedMult = this.selectedOpponent.vurus_hizi_carpani;
+    const spread = this.selectedOpponent.id === 'can' ? 0.42 : this.selectedOpponent.id === 'deniz' ? 0.54 : 0.66;
+    const aimX = (Math.random() - 0.5) * 2 * spread;
+    const aimZ = TABLE_HALF_L * (0.48 + Math.random() * 0.34);
+    const flight = THREE.MathUtils.clamp(0.62 / speedMult, 0.44, 0.72);
+
+    const v = solveBallisticVelocity(
+      this.ballPos.x,
+      this.ballPos.y,
+      this.ballPos.z,
+      aimX,
+      TABLE_HEIGHT + BALL_RADIUS,
+      aimZ,
+      flight,
+    );
+    this.ballVel.set(v.vx, Math.max(v.vy, 1.45), v.vz);
+    this.ballSpinZ = 0;
+    this.oppSwingTimer = 0.28;
+    this.oppForehand = this.ballPos.x >= this.oppPos.x;
+    this.audio.playRacketHit(0.75 * speedMult, true);
+    this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 6);
+    this.emitHud();
+  }
+
+  private finishPoint(pointWinner: Side): void {
+    if (this.matchPhase === 'top_alma' || this.matchPhase === 'bitti') return;
+    this.lastPointWinner = pointWinner;
+
+    if (pointWinner === 'player') {
+      this.playerScore += 1;
+      this.pointMessage = 'Sayı sizin!';
+    } else {
+      this.opponentScore += 1;
+      this.pointMessage = `${this.selectedOpponent.ad} sayı aldı`;
+    }
+
+    this.audio.playPointChime(pointWinner === 'player');
+
+    const maybeWinner = checkMatchWinner({
+      playerScore: this.playerScore,
+      opponentScore: this.opponentScore,
+      targetScore: this.targetScore,
+      twoPointLead: this.settings.iki_fark_sarti,
+    });
+
+    if (maybeWinner) {
+      this.winner = maybeWinner;
+      this.matchPhase = 'bitti';
+      this.audio.playMatchEndFanfare(maybeWinner === 'player');
+      this.emitHud();
+      return;
+    }
+
+    // Rotate server properly
+    this.server = computeServer(
+      this.playerScore,
+      this.opponentScore,
+      this.targetScore,
+      this.initialServer,
+    );
+
+    // Trigger post-point floor ball pickup & Turkish voice reaction!
+    this.matchPhase = 'top_alma';
+    this.ballInFloorPickup = true;
+    this.ballPickupHeld = false;
+    // Choose a clearly visible side spot near the left side of the table (matches Reference 3!)
+    const sideX = this.ballPos.x > 0.3 ? 1.12 : -1.08;
+    const clampedZ = THREE.MathUtils.clamp(this.ballPos.z, -1.65, -0.45);
+    this.floorBallPos.set(sideX, BALL_RADIUS, clampedZ);
+    this.oppState = 'to_ball';
+    this.oppBendTimer = 0;
+
+    this.emitHud();
+  }
+
+  private triggerOpponentVoiceLine(): void {
+    const opp = this.selectedOpponent;
+    const pool =
+      this.lastPointWinner === 'player' ? opp.replikler_oyuncu_kazandi : opp.replikler_rakip_kazandi;
+    const lastIdx = this.lastPointWinner === 'player' ? this.lastLineWinIdx : this.lastLineLoseIdx;
+    const idx = pickNonRepeatingIndex(pool.length, lastIdx);
+    if (this.lastPointWinner === 'player') this.lastLineWinIdx = idx;
+    else this.lastLineLoseIdx = idx;
+
+    const text = pool[idx];
+    if (this.settings.altyazi_acik) {
+      this.subtitle = { speaker: opp.ad, text, active: true };
+      this.subtitleTimer = 2.8;
+    }
+    this.audio.speakTurkishLine(text);
+    this.emitHud();
+  }
+
+  private spawnBurst(x: number, y: number, z: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const p = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % this.particles.length;
+      p.mesh.visible = true;
+      p.mesh.position.set(x, y, z);
+      p.mesh.scale.setScalar(0.8 + Math.random() * 0.5);
+      p.vel.set(
+        (Math.random() - 0.5) * 1.9,
+        0.5 + Math.random() * 1.5,
+        (Math.random() - 0.5) * 1.9,
+      );
+      p.life = 0;
+      p.maxLife = 0.22 + Math.random() * 0.16;
+    }
+  }
+
+  private updateCameraTargets(): void {
+    if (this.mode === 'title') {
+      this.desiredCamPos.set(0, 1.5, 2.72);
+      this.desiredCamLook.set(0, 0.96, -0.45);
+    } else if (this.mode === 'editor') {
+      this.desiredCamPos.set(0.18, 1.32, 4.35);
+      this.desiredCamLook.set(0.05, 0.98, 1.1);
+    } else {
+      // First-person match camera closely matching References 2 & 3
+      this.desiredCamPos.set(0, 1.44, 2.28);
+      this.desiredCamLook.set(0, 0.94, -0.58);
+    }
+  }
+
+  private handleResize(): void {
+    const rect = this.container.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  private emitHud(): void {
+    this.callbacks.onHudUpdate({
+      oyuncu_skor: this.playerScore,
+      rakip_skor: this.opponentScore,
+      hedef_skor: this.targetScore,
+      servis_kimde: this.server,
+      faz: this.matchPhase,
+      kazanan: this.winner,
+      ralli_sayisi: this.rallyCount,
+      en_uzun_ralli: this.bestRally,
+      sure_saniye: this.matchElapsed,
+      altyazi: this.subtitle ? { ...this.subtitle } : null,
+      son_puan_kazanan: this.lastPointWinner,
+      puan_mesaji: this.pointMessage,
+    });
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => {
+        if (!this.disposed) this.tick();
+      });
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.ALREADY_SIGNALED;
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick(): void {
+    if (this.disposed) return;
+    const now = performance.now();
+    const rawDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.simTime += dt;
+
+    // Update subtitle countdown
+    if (this.subtitle && this.subtitleTimer > 0 && this.mode !== 'paused') {
+      this.subtitleTimer -= dt;
+      if (this.subtitleTimer <= 0) {
+        this.subtitle = null;
+        this.emitHud();
+      }
+    }
+
+    // Subtle dust motes drift
+    this.room.dustPoints.position.y = Math.sin(this.simTime * 0.45) * 0.06;
+
+    // Mode-specific updates
+    if (this.mode === 'title') {
+      this.opponentChar.setPoseIdle(this.simTime, true);
+      // Gentle cinematic sway on the Title Screen camera
+      this.desiredCamPos.set(Math.sin(this.simTime * 0.25) * 0.16, 1.5, 2.72);
+      this.desiredCamLook.set(0, 0.96, -0.45);
+      // Hovering ball above net center for life
+      this.ballPos.set(
+        Math.sin(this.simTime * 0.9) * 0.12,
+        TABLE_HEIGHT + 0.22 + Math.abs(Math.sin(this.simTime * 2.2)) * 0.12,
+        0.35,
+      );
+      this.ballMesh.position.copy(this.ballPos);
+      this.ballShadow.position.set(this.ballPos.x, TABLE_HEIGHT + 0.004, this.ballPos.z);
+    } else if (this.mode === 'editor') {
+      if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) {
+        this.editorRotY -= dt * 1.9;
+      }
+      if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) {
+        this.editorRotY += dt * 1.9;
+      }
+      this.editorChar.root.rotation.y = THREE.MathUtils.damp(
+        this.editorChar.root.rotation.y,
+        this.editorRotY,
+        9,
+        dt,
+      );
+      this.editorChar.setPoseIdle(this.simTime, false);
+      this.room.turntableRingMesh.rotation.z = this.simTime * 0.12;
+    } else if (this.mode === 'playing') {
+      if (this.hitstopTimer > 0) {
+        this.hitstopTimer -= dt;
+      } else {
+        this.stepMatch(dt);
+      }
+    }
+
+    // Smooth particles
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (!p.mesh.visible) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.vel.y += GRAVITY * 0.35 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      const s = 1 - p.life / p.maxLife;
+      p.mesh.scale.setScalar(s);
+    }
+
+    // Camera exponential damping + subtle shake decay
+    const dampK = this.mode === 'editor' ? 6.5 : 5.2;
+    this.camPos.lerp(this.desiredCamPos, 1 - Math.exp(-dampK * dt));
+    this.camLook.lerp(this.desiredCamLook, 1 - Math.exp(-dampK * dt));
+
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
+    const shakeAmt = this.shakeTrauma * this.shakeTrauma * 0.025;
+    _v1.copy(this.camPos);
+    if (shakeAmt > 0.0001) {
+      _v1.x += (Math.random() - 0.5) * shakeAmt;
+      _v1.y += (Math.random() - 0.5) * shakeAmt;
+    }
+    this.camera.position.copy(_v1);
+    this.camera.lookAt(this.camLook);
+
+    // Subtle pointer velocity decay
+    this.pointerVel.multiplyScalar(0.84);
+
+    // Render scene
+    this.renderer.render(this.scene, this.camera);
+    this.scheduleNextFrame();
+  }
+
+  private stepMatch(dt: number): void {
+    this.matchElapsed += dt;
+    this.playerSwingCooldown = Math.max(0, this.playerSwingCooldown - dt);
+    this.playerSwingTimer = Math.max(0, this.playerSwingTimer - dt);
+    this.oppSwingTimer = Math.max(0, this.oppSwingTimer - dt);
+
+    // Keyboard paddle steering (so keyboard-only players can play too)
+    if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) {
+      this.pointerNDC.x = THREE.MathUtils.clamp(this.pointerNDC.x - dt * 1.45, -1, 1);
+    }
+    if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) {
+      this.pointerNDC.x = THREE.MathUtils.clamp(this.pointerNDC.x + dt * 1.45, -1, 1);
+    }
+    if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) {
+      this.pointerNDC.y = THREE.MathUtils.clamp(this.pointerNDC.y + dt * 1.2, -0.8, 0.8);
+    }
+    if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) {
+      this.pointerNDC.y = THREE.MathUtils.clamp(this.pointerNDC.y - dt * 1.2, -0.8, 0.8);
+    }
+
+    // Update foreground player racket smoothly
+    const rx = THREE.MathUtils.clamp(this.pointerNDC.x * 0.92, -0.95, 0.95);
+    const ry = THREE.MathUtils.clamp(TABLE_HEIGHT + 0.14 + this.pointerNDC.y * 0.34, TABLE_HEIGHT + 0.04, TABLE_HEIGHT + 0.56);
+    const rz = TABLE_HALF_L + 0.24 - (this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) * 0.22 : 0);
+    this.racketTargetPos.set(rx, ry, rz);
+    this.racketPos.lerp(this.racketTargetPos, 1 - Math.exp(-18 * dt));
+    this.fpRacket.group.position.copy(this.racketPos);
+
+    const swingWave = this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) : 0;
+    this.fpRacket.group.rotation.set(
+      -0.15 - swingWave * 0.42,
+      -0.32 - this.pointerNDC.x * 0.35 + swingWave * 0.25,
+      -0.08 - this.pointerNDC.x * 0.28,
+    );
+
+    // Subtle first-person head parallax
+    this.desiredCamPos.set(this.racketPos.x * 0.12, 1.44, 2.28);
+
+    // Match phases
+    if (this.matchPhase === 'servis') {
+      this.placeBallForServe();
+      this.opponentChar.setPoseIdle(this.simTime, true);
+      if (this.server === 'opponent') {
+        this.oppServeTimer -= dt;
+        if (this.oppServeTimer <= 0) {
+          this.serveBall('opponent');
+        }
+      }
+      this.updateBallVisual();
+      this.hudThrottleTimer += dt;
+      if (this.hudThrottleTimer > 0.2) {
+        this.hudThrottleTimer = 0;
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.matchPhase === 'top_alma') {
+      this.stepOpponentPickup(dt);
+      this.updateBallVisual();
+      return;
+    }
+
+    if (this.matchPhase === 'ralli') {
+      this.stepBallPhysics(dt);
+      this.stepOpponentPlay(dt);
+      this.updateBallVisual();
+      this.hudThrottleTimer += dt;
+      if (this.hudThrottleTimer > 0.25) {
+        this.hudThrottleTimer = 0;
+        this.emitHud();
+      }
+    }
+  }
+
+  private stepBallPhysics(dt: number): void {
+    const prevZ = this.ballPos.z;
+    const prevY = this.ballPos.y;
+
+    this.ballVel.y += GRAVITY * dt;
+    this.ballVel.x += this.ballSpinZ * dt * 0.55;
+    // Slight air drag
+    this.ballVel.multiplyScalar(1 - dt * 0.08);
+    this.ballPos.addScaledVector(this.ballVel, dt);
+
+    // Net collision (crossing z = 0 below top of net)
+    if (prevZ * this.ballPos.z <= 0 && Math.abs(this.ballPos.x) < TABLE_HALF_W + 0.12) {
+      const topOfNet = TABLE_HEIGHT + NET_HEIGHT;
+      if (this.ballPos.y < topOfNet + BALL_RADIUS * 0.45) {
+        // Clip the net: drop softly back down
+        this.ballPos.z = prevZ > 0 ? 0.03 : -0.03;
+        this.ballVel.z *= -0.18;
+        this.ballVel.x *= 0.4;
+        this.ballVel.y = Math.min(this.ballVel.y, 0.35);
+        this.hitNetAndFailed = true;
+        this.audio.playNetTouch();
+      }
+    }
+
+    // Table surface bounce
+    const surfaceY = TABLE_HEIGHT + BALL_RADIUS;
+    if (prevY >= surfaceY && this.ballPos.y < surfaceY && this.ballVel.y < 0) {
+      const side = getTableSideAt(this.ballPos.x, this.ballPos.z);
+      if (side) {
+        this.ballPos.y = surfaceY;
+        const speed = Math.abs(this.ballVel.y);
+        this.ballVel.y = speed * 0.82;
+        this.audio.playTableBounce(THREE.MathUtils.clamp(speed / 5, 0.25, 0.95));
+        this.spawnBurst(this.ballPos.x, TABLE_HEIGHT + 0.01, this.ballPos.z, 4);
+
+        const expectedOpponentSide: Side = this.lastHitter === 'player' ? 'opponent' : 'player';
+        this.lastBounceSide = side;
+        if (side === expectedOpponentSide) {
+          this.oppBounceCount += 1;
+          if (this.oppBounceCount >= 2) {
+            // Double bounce -> hitter wins point!
+            this.finishPoint(this.lastHitter);
+            return;
+          }
+        }
+      }
+    }
+
+    // Automatic approachable return if player's paddle is well-positioned as ball arrives
+    if (
+      this.lastHitter === 'opponent' &&
+      this.ballVel.z > 0 &&
+      this.ballPos.z >= TABLE_HALF_L - 0.14 &&
+      this.ballPos.z <= TABLE_HALF_L + 0.56
+    ) {
+      const dx = Math.abs(this.ballPos.x - this.racketPos.x);
+      const dy = Math.abs(this.ballPos.y - this.racketPos.y);
+      if (dx < 0.44 && dy < 0.4) {
+        this.performPlayerHit(this.playerSwingTimer > 0);
+        return;
+      }
+    }
+
+    // Floor bounce -> ends rally & triggers opponent ball pickup + Turkish voice line
+    if (this.ballPos.y <= BALL_RADIUS) {
+      this.ballPos.y = BALL_RADIUS;
+      this.audio.playFloorBounce(Math.min(0.85, Math.abs(this.ballVel.y) / 6));
+      const pointWinner = resolveOutOrFloorWinner(
+        this.lastHitter,
+        this.lastBounceSide,
+        this.oppBounceCount,
+        this.hitNetAndFailed,
+      );
+      this.finishPoint(pointWinner);
+      return;
+    }
+
+    // Out-of-bounds wall safety
+    if (Math.abs(this.ballPos.z) > 4.2 || Math.abs(this.ballPos.x) > 3.6) {
+      const pointWinner = resolveOutOrFloorWinner(
+        this.lastHitter,
+        this.lastBounceSide,
+        this.oppBounceCount,
+        this.hitNetAndFailed,
+      );
+      this.finishPoint(pointWinner);
+    }
+  }
+
+  private stepOpponentPlay(dt: number): void {
+    // Track predicted ball X position smoothly
+    if (this.lastHitter === 'player' && this.ballVel.z < 0 && this.simTime >= this.oppTargetHitTime) {
+      const timeToOpp = Math.max(0.05, (this.oppPos.z - this.ballPos.z) / Math.min(-0.2, this.ballVel.z));
+      const predX = this.ballPos.x + this.ballVel.x * Math.min(0.65, timeToOpp);
+      const errOffset = this.oppPlannedError ? (predX > 0 ? -0.78 : 0.78) : 0;
+      this.oppTargetX = THREE.MathUtils.clamp(predX + errOffset, -1.25, 1.25);
+    } else if (this.lastHitter === 'opponent') {
+      this.oppTargetX = THREE.MathUtils.lerp(this.oppTargetX, 0, dt * 1.8);
+    }
+
+    const prevX = this.oppPos.x;
+    const speed = 3.2 * this.selectedOpponent.vurus_hizi_carpani;
+    const diff = this.oppTargetX - this.oppPos.x;
+    const step = THREE.MathUtils.clamp(diff, -speed * dt, speed * dt);
+    this.oppPos.x += step;
+    this.oppPos.z = THREE.MathUtils.lerp(this.oppPos.z, -TABLE_HALF_L - 0.62, dt * 4);
+    this.opponentChar.root.position.copy(this.oppPos);
+    this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 8);
+
+    const movedSpeed = Math.abs(this.oppPos.x - prevX) / Math.max(0.001, dt);
+    if (this.oppSwingTimer > 0) {
+      this.opponentChar.setPoseSwing(1 - this.oppSwingTimer / 0.28, this.oppForehand);
+    } else if (movedSpeed > 0.25) {
+      this.oppWalkPhase += dt * (movedSpeed * 4.5);
+      this.opponentChar.setPoseWalk(this.oppWalkPhase, Math.min(1, movedSpeed / 2.2));
+    } else {
+      this.opponentChar.setPoseIdle(this.simTime, true);
+    }
+
+    // Opponent strikes the ball cleanly when it arrives near opponent side
+    if (
+      this.lastHitter === 'player' &&
+      this.oppWillHitThisBall &&
+      this.oppBounceCount >= 1 &&
+      this.ballPos.z <= -TABLE_HALF_L + 0.16 &&
+      this.ballPos.z >= -TABLE_HALF_L - 0.72
+    ) {
+      const dist = Math.abs(this.ballPos.x - this.oppPos.x);
+      if (dist < 0.76) {
+        this.oppWillHitThisBall = false;
+        this.performOpponentHit();
+      }
+    }
+  }
+
+  /**
+   * Post-point sequence matching Reference 3:
+   * Opponent walks to the ball on the floor, bends down & looks at player,
+   * says a Turkish reaction line with subtitle bar, then returns to serve stance!
+   */
+  private stepOpponentPickup(dt: number): void {
+    const walkSpeed = 2.05;
+
+    if (this.oppState === 'to_ball') {
+      const targetX = this.floorBallPos.x < 0 ? this.floorBallPos.x + 0.18 : this.floorBallPos.x - 0.18;
+      const targetZ = this.floorBallPos.z - 0.22;
+      _v2.set(targetX - this.oppPos.x, 0, targetZ - this.oppPos.z);
+      const dist = _v2.length();
+
+      // Ball rolls gently to rest at floorBallPos
+      this.ballPos.lerp(this.floorBallPos, 1 - Math.exp(-5.5 * dt));
+
+      if (dist > 0.08) {
+        _v2.normalize();
+        this.oppPos.addScaledVector(_v2, Math.min(dist, walkSpeed * dt));
+        this.opponentChar.root.position.copy(this.oppPos);
+        const targetYaw = Math.atan2(_v2.x, _v2.z);
+        this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(
+          this.opponentChar.root.rotation.y,
+          targetYaw * 0.55,
+          dt * 6,
+        );
+        this.oppWalkPhase += dt * 9.5;
+        this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
+      } else {
+        this.oppState = 'bend_pickup';
+        this.oppBendTimer = 0;
+        this.triggerOpponentVoiceLine();
+      }
+      return;
+    }
+
+    if (this.oppState === 'bend_pickup') {
+      this.oppBendTimer += dt;
+      // Smoothly turn face toward player camera while bending down (Reference 3!)
+      this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(
+        this.opponentChar.root.rotation.y,
+        this.oppPos.x < 0 ? 0.36 : -0.36,
+        dt * 8,
+      );
+
+      let bendAmount = 0;
+      if (this.oppBendTimer < 0.6) {
+        bendAmount = this.oppBendTimer / 0.6;
+      } else if (this.oppBendTimer < 1.85) {
+        bendAmount = 1;
+        this.ballPickupHeld = true;
+      } else if (this.oppBendTimer < 2.45) {
+        bendAmount = 1 - (this.oppBendTimer - 1.85) / 0.6;
+      } else {
+        this.oppState = 'return_serve';
+        return;
+      }
+
+      this.opponentChar.setPoseBendPickup(bendAmount, bendAmount);
+      if (this.ballPickupHeld) {
+        this.ballPos.set(
+          this.oppPos.x + (this.oppPos.x < 0 ? -0.14 : 0.14),
+          THREE.MathUtils.lerp(BALL_RADIUS, 0.85, 1 - bendAmount),
+          this.oppPos.z + 0.18,
+        );
+      } else {
+        this.ballPos.copy(this.floorBallPos);
+      }
+      return;
+    }
+
+    if (this.oppState === 'return_serve') {
+      const targetX = 0;
+      const targetZ = -TABLE_HALF_L - 0.62;
+      _v2.set(targetX - this.oppPos.x, 0, targetZ - this.oppPos.z);
+      const dist = _v2.length();
+      if (dist > 0.08) {
+        _v2.normalize();
+        this.oppPos.addScaledVector(_v2, Math.min(dist, walkSpeed * 1.1 * dt));
+        this.opponentChar.root.position.copy(this.oppPos);
+        this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(
+          this.opponentChar.root.rotation.y,
+          0,
+          dt * 7,
+        );
+        this.oppWalkPhase += dt * 9.5;
+        this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
+        this.ballPos.set(this.oppPos.x + 0.14, 0.92, this.oppPos.z + 0.2);
+      } else {
+        this.oppState = 'play';
+        this.ballInFloorPickup = false;
+        this.ballPickupHeld = false;
+        this.matchPhase = 'servis';
+        this.oppServeTimer = 0.85;
+        this.placeBallForServe();
+        this.emitHud();
+      }
+    }
+  }
+
+  private updateBallVisual(): void {
+    this.ballMesh.position.copy(this.ballPos);
+    const overTable =
+      Math.abs(this.ballPos.x) <= TABLE_HALF_W + 0.04 &&
+      Math.abs(this.ballPos.z) <= TABLE_HALF_L + 0.04 &&
+      this.ballPos.y >= TABLE_HEIGHT;
+    const shadowY = overTable ? TABLE_HEIGHT + 0.004 : 0.006;
+    const heightAbove = Math.max(0, this.ballPos.y - shadowY);
+    this.ballShadow.position.set(this.ballPos.x, shadowY, this.ballPos.z);
+    const s = Math.max(0.45, 1.15 - heightAbove * 0.45);
+    this.ballShadow.scale.setScalar(s);
+    const mat = this.ballShadow.material as THREE.MeshBasicMaterial;
+    mat.opacity = this.ballInFloorPickup ? 0.35 : Math.max(0.14, 0.45 - heightAbove * 0.2);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    this.unbindEvents();
+    this.audio.dispose();
+    this.room.dispose();
+    this.opponentChar.dispose();
+    this.editorChar.dispose();
+    this.fpRacket.dispose();
+    this.textures.dispose();
+    this.ballMesh.geometry.dispose();
+    (this.ballMesh.material as THREE.Material).dispose();
+    this.ballShadow.geometry.dispose();
+    (this.ballShadow.material as THREE.Material).dispose();
+    if (this.particles.length > 0) {
+      this.particles[0].mesh.geometry.dispose();
+      (this.particles[0].mesh.material as THREE.Material).dispose();
+    }
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

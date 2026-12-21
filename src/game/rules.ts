@@ -1,0 +1,140 @@
+import type { Side } from './types';
+
+// Standard ITTF table dimensions (meters)
+export const TABLE_WIDTH = 1.525;
+export const TABLE_LENGTH = 2.74;
+export const TABLE_HALF_W = TABLE_WIDTH * 0.5;
+export const TABLE_HALF_L = TABLE_LENGTH * 0.5;
+export const TABLE_HEIGHT = 0.76;
+export const TABLE_THICKNESS = 0.048;
+export const NET_HEIGHT = 0.1525;
+export const BALL_RADIUS = 0.024; // slightly enlarged for crisp first-person readability
+export const GRAVITY = -9.81;
+
+export const FLOOR_Y = 0;
+
+export interface WinCheckParams {
+  playerScore: number;
+  opponentScore: number;
+  targetScore: number;
+  twoPointLead: boolean;
+}
+
+export function checkMatchWinner({
+  playerScore,
+  opponentScore,
+  targetScore,
+  twoPointLead,
+}: WinCheckParams): Side | null {
+  const safeTarget = Math.max(1, Math.floor(targetScore));
+  const minLead = twoPointLead ? 2 : 1;
+
+  if (playerScore >= safeTarget && playerScore - opponentScore >= minLead) {
+    return 'player';
+  }
+  if (opponentScore >= safeTarget && opponentScore - playerScore >= minLead) {
+    return 'opponent';
+  }
+  return null;
+}
+
+/**
+ * Standard table tennis serve rotation:
+ * Switches every 2 points, or every 1 point in deuce (>= target - 1 each).
+ */
+export function computeServer(
+  playerScore: number,
+  opponentScore: number,
+  targetScore: number,
+  initialServer: Side = 'player',
+): Side {
+  const totalPoints = Math.max(0, playerScore + opponentScore);
+  const deuceThreshold = Math.max(1, targetScore - 1);
+  const isDeuce = playerScore >= deuceThreshold && opponentScore >= deuceThreshold;
+
+  const swapCount = isDeuce
+    ? deuceThreshold * 2 / 2 + (totalPoints - deuceThreshold * 2)
+    : Math.floor(totalPoints / 2);
+
+  const flip = Math.floor(swapCount) % 2 === 1;
+  if (!flip) return initialServer;
+  return initialServer === 'player' ? 'opponent' : 'player';
+}
+
+/**
+ * Non-repeating random line picker (mirrors Godot RakipSesYoneticisi logic).
+ */
+export function pickNonRepeatingIndex(
+  length: number,
+  lastIndex: number,
+  rng: () => number = Math.random,
+): number {
+  if (length <= 1) return 0;
+  let idx = Math.floor(rng() * length);
+  if (idx >= length) idx = length - 1;
+  if (idx === lastIndex) {
+    idx = (idx + 1 + Math.floor(rng() * (length - 1))) % length;
+  }
+  return idx;
+}
+
+/**
+ * Determines which half of the table a point (x, z) lies on.
+ * Player side is +Z (0 < z <= TABLE_HALF_L), Opponent side is -Z (-TABLE_HALF_L <= z < 0).
+ */
+export function getTableSideAt(x: number, z: number): Side | null {
+  const margin = BALL_RADIUS * 0.7;
+  if (Math.abs(x) > TABLE_HALF_W + margin || Math.abs(z) > TABLE_HALF_L + margin) {
+    return null;
+  }
+  return z >= 0 ? 'player' : 'opponent';
+}
+
+/**
+ * Solves initial velocity (vx, vy, vz) for a ball starting at (sx, sy, sz)
+ * to land at (tx, ty, tz) in flightTime seconds under gravity.
+ */
+export function solveBallisticVelocity(
+  sx: number,
+  sy: number,
+  sz: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  flightTime: number,
+  gravity: number = GRAVITY,
+): { vx: number; vy: number; vz: number } {
+  const t = Math.max(0.18, flightTime);
+  return {
+    vx: (tx - sx) / t,
+    vy: (ty - sy - 0.5 * gravity * t * t) / t,
+    vz: (tz - sz) / t,
+  };
+}
+
+export function clampTargetScore(value: number): number {
+  if (!Number.isFinite(value)) return 11;
+  return Math.max(1, Math.min(99, Math.round(value)));
+}
+
+/**
+ * Resolves rally point winner when ball hits the floor or goes out after last hit.
+ * - lastHitter: who hit the ball last
+ * - bouncedOnSide: side where ball bounced after last hit (null if never bounced on table)
+ * - bouncesOnSide: how many times it bounced on the opponent's table side
+ */
+export function resolveOutOrFloorWinner(
+  lastHitter: Side,
+  lastBounceSide: Side | null,
+  opponentBounceCount: number,
+  hitNetAndFailed: boolean,
+): Side {
+  const other: Side = lastHitter === 'player' ? 'opponent' : 'player';
+  if (hitNetAndFailed) return other;
+  if (opponentBounceCount >= 1 && lastBounceSide === other) {
+    // Landed in legally on opponent's side and opponent failed to return
+    return lastHitter;
+  }
+  // Never reached opponent's side legally -> fault by last hitter
+  return other;
+}
