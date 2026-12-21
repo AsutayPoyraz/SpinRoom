@@ -1,7 +1,4 @@
-<<<<<<< HEAD
 import { racketStats } from '../game/equipment';
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 import { useState } from 'react';
 import {
   ChevronLeft,
@@ -363,11 +360,7 @@ export function CharacterEditorOverlay({
           {(activeTab === 'raket' || activeTab === 'kiyafet') && (
             renderSelector(
               'Raket',
-<<<<<<< HEAD
               `${CHARACTER_OPTIONS.raket_stilleri[data.raket_stili]} · hız ${Math.round(racketStats(data.raket_stili).speed * 100)} spin ${Math.round(racketStats(data.raket_stili).spin * 100)} kontrol ${Math.round(racketStats(data.raket_stili).control * 100)}`,
-=======
-              CHARACTER_OPTIONS.raket_stilleri[data.raket_stili],
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
               () =>
                 update(
                   'raket_stili',

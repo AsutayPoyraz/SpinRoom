@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { optionalAssetExists, reportAssetError } from './assetErrors';
 
 export interface LoadedModel {
   scene: THREE.Group;
@@ -9,18 +10,6 @@ export interface LoadedModel {
 }
 
 const loader = new GLTFLoader();
-
-async function assetExists(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { method: 'HEAD' });
-    if (!res.ok) return false;
-    const contentType = res.headers.get('content-type') || '';
-    if (contentType.toLowerCase().includes('text/html')) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function prepareGltfScene(
   gltf: GLTF,
@@ -61,15 +50,30 @@ export async function loadOptionalGlb(
   url: string,
   options: { castShadow?: boolean; receiveShadow?: boolean } = {},
 ): Promise<LoadedModel | null> {
-  const exists = await assetExists(url);
-  if (!exists) return null;
+  if (!(await optionalAssetExists('modelLoader', 'model', url))) return null;
+  return loadModel(url, url, options);
+}
 
+function loadModel(
+  url: string,
+  label: string,
+  options: { castShadow?: boolean; receiveShadow?: boolean },
+): Promise<LoadedModel | null> {
   return new Promise((resolve) => {
+    const fail = (reason: unknown) => {
+      clearTimeout(timer);
+      reportAssetError('modelLoader', 'model', label, reason);
+      resolve(null);
+    };
+    const timer = setTimeout(() => fail('zaman aşımı (20 sn)'), 20000);
     loader.load(
       url,
-      (gltf) => resolve(prepareGltfScene(gltf, options)),
+      (gltf) => {
+        clearTimeout(timer);
+        try { resolve(prepareGltfScene(gltf, options)); } catch (e) { fail(e); }
+      },
       undefined,
-      () => resolve(null),
+      fail,
     );
   });
 }
@@ -80,14 +84,7 @@ export async function loadGlbFromBlob(
 ): Promise<LoadedModel | null> {
   const url = URL.createObjectURL(blob);
   try {
-    return await new Promise<LoadedModel | null>((resolve) => {
-      loader.load(
-        url,
-        (gltf) => resolve(prepareGltfScene(gltf, options)),
-        undefined,
-        () => resolve(null),
-      );
-    });
+    return await loadModel(url, 'yüklenen model', options);
   } finally {
     URL.revokeObjectURL(url);
   }

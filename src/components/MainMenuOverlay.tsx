@@ -11,10 +11,8 @@ interface MainMenuOverlayProps {
   onStartMatch: () => void;
   onOpenEditor: () => void;
   onOpenSettings: () => void;
-<<<<<<< HEAD
   onReplayIntro: () => void;
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
+  onStartTournament: () => void;
 }
 
 const SCORE_PRESETS = [5, 11, 21];
@@ -27,10 +25,8 @@ export function MainMenuOverlay({
   onStartMatch,
   onOpenEditor,
   onOpenSettings,
-<<<<<<< HEAD
   onReplayIntro,
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
+  onStartTournament,
 }: MainMenuOverlayProps) {
   return (
     <div
@@ -42,12 +38,12 @@ export function MainMenuOverlay({
     >
       {/* Top Right Utility Icons ONLY (no "< ANA MENÜ" on top-left per user instruction) */}
       <div className="w-full flex items-center justify-end gap-2.5 pointer-events-auto">
-<<<<<<< HEAD
+        <button type="button" onClick={onStartTournament} className="h-10 px-3 rounded-lg bg-amber-400 text-sm font-bold text-black cursor-pointer">
+          Turnuva
+        </button>
         <button type="button" onClick={onReplayIntro} className="h-10 px-3 rounded-lg bg-black/50 text-sm text-white cursor-pointer">
           Hikayeyi İzle
         </button>
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
         <button
           type="button"
           onClick={onOpenSettings}

@@ -18,12 +18,11 @@ import {
 } from './game/data';
 import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
-<<<<<<< HEAD
+import { nextRound, tournamentStep } from './game/tournament';
+import { AssetWarning } from './components/AssetWarning';
 import { MatchStatsPanel } from './components/MatchStatsPanel';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 import type {
   CharacterData,
   CharacterKey,
@@ -64,17 +63,15 @@ export default function App() {
   const engineRef = useRef<TableTennisEngine | null>(null);
 
   const [mode, setMode] = useState<ScreenMode>('title');
-<<<<<<< HEAD
   const [intro, setIntro] = useState(
     () => !hasSeenIntro() && new URLSearchParams(window.location.search).get('autostart') !== '1',
   );
+  const [round, setRound] = useState<number | null>(null); // null: turnuva yok
   const finishIntro = useCallback(() => {
     markIntroSeen();
     engineRef.current?.endIntro();
     setIntro(false);
   }, []);
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   const [selectedOpponent, setSelectedOpponent] = useState<OpponentProfile>(OPPONENTS[1]); // Deniz default
   const [targetScore, setTargetScore] = useState<number>(11);
   const [character, setCharacter] = useState<CharacterData>(() => loadCharacterData());
@@ -229,20 +226,40 @@ export default function App() {
     }
   }, []);
 
+  const startRound = useCallback((r: number) => {
+    const opp = OPPONENTS[r];
+    setRound(r);
+    handleSelectOpponent(opp);
+    engineRef.current?.unlockAudio();
+    engineRef.current?.setTargetScore(targetScore);
+    engineRef.current?.resetMatch();
+    engineRef.current?.setMode('playing');
+    setMode('playing');
+  }, [handleSelectOpponent, targetScore]);
+
+  const step = round !== null && hud.kazanan
+    ? tournamentStep(round, OPPONENTS.length, hud.kazanan === 'player')
+    : null;
+
   const handleRestartMatch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    if (round !== null && step) {
+      startRound(nextRound(round, step));
+      return;
+    }
     engineRef.current?.resetMatch();
     engineRef.current?.setMode('playing');
     setMode('playing');
-  }, []);
+  }, [round, step, startRound]);
 
   const handleReturnMenu = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setSettingsOpen(false);
+    setRound(null);
     engineRef.current?.setMode('title');
     setMode('title');
   }, []);
@@ -288,6 +305,8 @@ export default function App() {
 
       const cur = modeRef.current;
       if (cur === 'title') {
+        // Hikaye kendi tuşlarını yönetir; odaktaki buton kendi Enter/Space'ini alır
+        if (intro || e.repeat || (e.target as HTMLElement | null)?.closest('button')) return;
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           handleStartMatch();
@@ -309,7 +328,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [
+  }, [intro, 
     settingsOpen,
     handleStartMatch,
     handleTogglePause,
@@ -326,9 +345,10 @@ export default function App() {
         className="absolute inset-0 w-full h-full touch-none"
       />
 
+      <AssetWarning />
+
       {/* Screen Overlays */}
       {mode === 'title' && (
-<<<<<<< HEAD
         intro ? (
         <IntroCutsceneOverlay
           onStart={() => { engineRef.current?.unlockAudio(); engineRef.current?.startIntro(); }}
@@ -336,8 +356,6 @@ export default function App() {
           onFinish={finishIntro}
         />
         ) : (
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
         <MainMenuOverlay
           selectedOpponent={selectedOpponent}
           targetScore={targetScore}
@@ -346,16 +364,12 @@ export default function App() {
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
-<<<<<<< HEAD
           onReplayIntro={() => setIntro(true)}
+          onStartTournament={() => startRound(0)}
         />
         )      )}
 
       {mode === 'gameover' && engineRef.current && <MatchStatsPanel stats={engineRef.current.getMatchStats()} />}
-=======
-        />
-      )}
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 
       {(mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
@@ -369,6 +383,11 @@ export default function App() {
           onChangeSettings={handleSettingsChange}
           onTogglePause={handleTogglePause}
           onRestart={handleRestartMatch}
+          tournamentNote={round === null ? undefined
+            : step === 'champion' ? 'Şampiyon oldun! Kupa senin.'
+            : step === 'eliminated' ? 'Turnuvadan elendin.'
+            : `Turnuva: ${round + 1}. tur / ${OPPONENTS.length}`}
+          restartLabel={step === 'next' ? 'Sonraki Rakip' : step ? 'Yeni Turnuva' : undefined}
           onReturnMenu={handleReturnMenu}
           onServeNow={handleServeNow}
           onOpenSettings={() => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { INTRO_END, INTRO_LINES, introStateAt } from '../game/cutsceneController';
+import { Subtitle } from './Subtitle';
 
 interface Props {
   onStart: () => void;
@@ -50,12 +51,7 @@ export function IntroCutsceneOverlay({ onStart, onCue, onFinish }: Props) {
     <div className="absolute inset-0 z-30 text-white">
       <div className={`${bar} top-0 ${out ? '-translate-y-full' : ''}`} />
       <div className={`${bar} bottom-0 ${out ? 'translate-y-full' : ''}`} />
-      {line && (
-        <div className="absolute bottom-[12vh] inset-x-4 text-center drop-shadow-lg" aria-live="polite">
-          <div className="text-amber-300 font-bold">{line.name}</div>
-          <div className="text-lg">{line.text}</div>
-        </div>
-      )}
+      {line && <Subtitle speaker={line.name} text={line.text} bottom="12vh" />}
       {!started && (
         <button
           type="button"

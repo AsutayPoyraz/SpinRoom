@@ -18,6 +18,7 @@ import {
   updateStoredVoiceSubtitle,
   type StoredVoiceClip,
 } from './storageDb';
+import { fetchAsset, optionalAssetExists, reportAssetError } from './assetErrors';
 import type { CustomSfxKey, CustomVoiceMeta, SpeechMode } from './types';
 
 export interface VoiceOptionInfo {
@@ -65,17 +66,7 @@ function scoreVoice(v: SpeechSynthesisVoice): number {
   return score;
 }
 
-async function audioFileExists(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { method: 'HEAD' });
-    if (!res.ok) return false;
-    const ct = (res.headers.get('content-type') || '').toLowerCase();
-    if (ct.includes('text/html')) return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
+const audioFileExists = (url: string) => optionalAssetExists('audio', 'ses', url);
 
 function makeClipId(): string {
   return `vc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -442,7 +433,8 @@ export class TableTennisAudio {
       entry.buffer = await this.ctx.decodeAudioData(ab);
       entry.meta.duration = entry.buffer.duration;
       return entry.buffer;
-    } catch {
+    } catch (e) {
+      reportAssetError('audio', 'ses', entry.meta.fileName, e);
       return null;
     }
   }
@@ -461,8 +453,8 @@ export class TableTennisAudio {
         try {
           const ab = await item.blob.arrayBuffer();
           this.sfxBuffers[key] = await this.ctx.decodeAudioData(ab);
-        } catch {
-          // ignore
+        } catch (e) {
+          reportAssetError('audio', 'ses', item.name, e);
         }
       }
     }
@@ -573,11 +565,9 @@ export class TableTennisAudio {
       const url = `/audio/sfx/${key}.wav`;
       if (await audioFileExists(url)) {
         try {
-          const resp = await fetch(url);
-          const arr = await resp.arrayBuffer();
-          this.sfxBuffers[key] = await this.ctx.decodeAudioData(arr);
-        } catch {
-          // keep acoustic fallback
+          this.sfxBuffers[key] = await this.ctx.decodeAudioData(await fetchAsset(url));
+        } catch (e) {
+          reportAssetError('audio', 'ses', url, e); // sentetik sese düşülür
         }
       }
     }
@@ -585,9 +575,9 @@ export class TableTennisAudio {
 
   public async preloadOpponentVoices(opponentId: string): Promise<void> {
     if (this.folderVoiceBuffers.has(opponentId)) return;
-    this.folderVoiceBuffers.set(opponentId, []);
     const ctx = this.ctx;
     if (!ctx) return;
+    this.folderVoiceBuffers.set(opponentId, []);
 
     const loaded: AudioBuffer[] = [];
     for (let i = 1; i <= 10; i++) {
@@ -600,13 +590,11 @@ export class TableTennisAudio {
       for (const url of candidates) {
         if (await audioFileExists(url)) {
           try {
-            const resp = await fetch(url);
-            const arr = await resp.arrayBuffer();
-            const buf = await ctx.decodeAudioData(arr);
+            const buf = await ctx.decodeAudioData(await fetchAsset(url));
             loaded.push(buf);
             break;
-          } catch {
-            // skip invalid audio
+          } catch (e) {
+            reportAssetError('audio', 'ses', url, e);
           }
         }
       }
@@ -733,14 +721,11 @@ export class TableTennisAudio {
     }
   }
 
-<<<<<<< HEAD
   public playWhoosh(): void {
     if (!this.getCtx()) return;
     this.fireFilteredBurst(600, 0.7, 0.35, 0.06, 'bandpass', false);
   }
 
-=======
->>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   public playNetTouch(): void {
     const ctx = this.getCtx();
     if (!ctx) return;
@@ -1005,6 +990,9 @@ export class TableTennisAudio {
     this.clearSfxTimers();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.boundVoicesChanged) {
       window.speechSynthesis.removeEventListener?.('voiceschanged', this.boundVoicesChanged);
+      if (window.speechSynthesis.onvoiceschanged === this.boundVoicesChanged) {
+        window.speechSynthesis.onvoiceschanged = null;
+      }
     }
     this.onVoicesListeners.clear();
     this.onClipsListeners.clear();

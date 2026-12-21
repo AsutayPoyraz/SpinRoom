@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { HelpCircle, Pause, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { Subtitle } from './Subtitle';
 import type {
   CharacterData,
   GameSettings,
@@ -20,6 +21,8 @@ interface MatchHudOverlayProps {
   onChangeSettings: (next: GameSettings) => void;
   onTogglePause: () => void;
   onRestart: () => void;
+  tournamentNote?: string;
+  restartLabel?: string;
   onReturnMenu: () => void;
   onServeNow: () => void;
   onOpenSettings: () => void;
@@ -73,6 +76,8 @@ export function MatchHudOverlay({
   onChangeSettings,
   onTogglePause,
   onRestart,
+  tournamentNote,
+  restartLabel,
   onReturnMenu,
   onServeNow,
   onOpenSettings,
@@ -269,23 +274,7 @@ export function MatchHudOverlay({
         )}
 
       {/* Post-Point Speaker Subtitle Bar (Responsive wrap, zero horizontal overflow) */}
-      {hud.altyazi?.active && (
-        <div
-          className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2.5 sm:gap-3 px-4 sm:px-5 py-2 rounded-lg max-w-[90vw]"
-          role="status"
-          aria-live="polite"
-          style={{
-            background: 'rgba(24, 27, 32, 0.86)',
-            border: '1px solid rgba(255, 255, 255, 0.16)',
-            boxShadow: '0 10px 24px rgba(0, 0, 0, 0.4)',
-          }}
-        >
-          <Volume2 className="w-4 h-4 sm:w-5 sm:h-5 text-white/90 shrink-0" />
-          <span className="text-xs sm:text-base font-medium text-white tracking-wide break-words leading-snug text-center">
-            {hud.altyazi.speaker}: &ldquo;{hud.altyazi.text}&rdquo;
-          </span>
-        </div>
-      )}
+      {hud.altyazi?.active && <Subtitle speaker={hud.altyazi.speaker} text={hud.altyazi.text} />}
 
       {/* Quiet flat control hint tucked cleanly in BOTTOM-LEFT corner */}
       {mode === 'playing' && (
@@ -467,6 +456,7 @@ export function MatchHudOverlay({
             <p className="mt-1 text-sm text-white/75">
               {opponent.ad} ({opponent.seviye}) karşısında maç sona erdi.
             </p>
+            {tournamentNote && <p className="mt-2 font-bold text-amber-300">{tournamentNote}</p>}
 
             <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">
@@ -517,7 +507,7 @@ export function MatchHudOverlay({
                   border: '1px solid rgba(147, 197, 253, 0.8)',
                 }}
               >
-                Tekrar Oyna
+                {restartLabel ?? 'Tekrar Oyna'}
               </button>
             </div>
           </div>
