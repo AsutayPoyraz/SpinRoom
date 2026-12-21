@@ -3,11 +3,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CharacterEditorOverlay } from './components/CharacterEditorOverlay';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MainMenuOverlay } from './components/MainMenuOverlay';
 import { MatchHudOverlay } from './components/MatchHudOverlay';
-import { SettingsModal } from './components/SettingsModal';
+
+const CharacterEditorOverlay = lazy(() =>
+  import('./components/CharacterEditorOverlay').then((m) => ({
+    default: m.CharacterEditorOverlay,
+  })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
 import {
   DEFAULT_CHARACTER,
   OPPONENTS,
@@ -47,6 +56,7 @@ const INITIAL_HUD: MatchHudSnapshot = {
   altyazi: null,
   son_puan_kazanan: null,
   puan_mesaji: '',
+  vurus_geri_bildirimi: null,
 };
 
 const EMPTY_GLB_NAMES: Record<CharacterKey, string> = { can: '', deniz: '', kerem: '', player: '' };
@@ -399,71 +409,75 @@ export default function App() {
       )}
 
       {mode === 'editor' && (
-        <CharacterEditorOverlay
-          data={draftCharacter}
-          onChange={handleDraftChange}
-          onReset={handleResetCharacter}
-          onSaveAndReturn={handleSaveCharacterAndReturn}
-          onCancelReturn={handleCancelEditorReturn}
-          onRotate={handleRotateEditor}
-        />
+        <Suspense fallback={null}>
+          <CharacterEditorOverlay
+            data={draftCharacter}
+            onChange={handleDraftChange}
+            onReset={handleResetCharacter}
+            onSaveAndReturn={handleSaveCharacterAndReturn}
+            onCancelReturn={handleCancelEditorReturn}
+            onRotate={handleRotateEditor}
+          />
+        </Suspense>
       )}
 
       {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          opponent={selectedOpponent}
-          voices={availableVoices}
-          glbNames={glbNames}
-          voiceClips={voiceClips}
-          customSfxNames={customSfxNames}
-          onChange={handleSettingsChange}
-          onTestVoice={() => engineRef.current?.testOpponentVoice() ?? 'none'}
-          onUploadVoices={async (oppId, files) => {
-            const added = (await engineRef.current?.uploadOpponentVoices(oppId, files)) ?? 0;
-            syncEngineAssets();
-            return added;
-          }}
-          onClearVoices={async (oppId) => {
-            await engineRef.current?.clearCustomVoices(oppId);
-            syncEngineAssets();
-          }}
-          onPreviewClip={async (oppId, clipId) =>
-            (await engineRef.current?.previewVoiceClip(oppId, clipId)) ?? false
-          }
-          onUpdateClipSubtitle={async (oppId, clipId, subtitle) => {
-            await engineRef.current?.updateVoiceClipSubtitle(oppId, clipId, subtitle);
-            syncEngineAssets();
-          }}
-          onDeleteClip={async (oppId, clipId) => {
-            await engineRef.current?.deleteVoiceClip(oppId, clipId);
-            syncEngineAssets();
-          }}
-          onUploadGlb={async (key, file) => {
-            const ok = (await engineRef.current?.uploadCharacterGlb(key, file)) ?? false;
-            syncEngineAssets();
-            return ok;
-          }}
-          onClearGlb={async (key) => {
-            await engineRef.current?.clearCharacterGlb(key);
-            syncEngineAssets();
-          }}
-          onUploadSfx={async (key, file) => {
-            const ok = (await engineRef.current?.uploadCustomSfx(key, file)) ?? false;
-            syncEngineAssets();
-            return ok;
-          }}
-          onClearSfx={async (key) => {
-            await engineRef.current?.clearCustomSfx(key);
-            syncEngineAssets();
-          }}
-          onClose={() => {
-            if (document.activeElement instanceof HTMLElement) {
-              document.activeElement.blur();
+        <Suspense fallback={null}>
+          <SettingsModal
+            settings={settings}
+            opponent={selectedOpponent}
+            voices={availableVoices}
+            glbNames={glbNames}
+            voiceClips={voiceClips}
+            customSfxNames={customSfxNames}
+            onChange={handleSettingsChange}
+            onTestVoice={() => engineRef.current?.testOpponentVoice() ?? 'none'}
+            onUploadVoices={async (oppId, files) => {
+              const added = (await engineRef.current?.uploadOpponentVoices(oppId, files)) ?? 0;
+              syncEngineAssets();
+              return added;
+            }}
+            onClearVoices={async (oppId) => {
+              await engineRef.current?.clearCustomVoices(oppId);
+              syncEngineAssets();
+            }}
+            onPreviewClip={async (oppId, clipId) =>
+              (await engineRef.current?.previewVoiceClip(oppId, clipId)) ?? false
             }
-            setSettingsOpen(false);
-          }}
-        />
+            onUpdateClipSubtitle={async (oppId, clipId, subtitle) => {
+              await engineRef.current?.updateVoiceClipSubtitle(oppId, clipId, subtitle);
+              syncEngineAssets();
+            }}
+            onDeleteClip={async (oppId, clipId) => {
+              await engineRef.current?.deleteVoiceClip(oppId, clipId);
+              syncEngineAssets();
+            }}
+            onUploadGlb={async (key, file) => {
+              const ok = (await engineRef.current?.uploadCharacterGlb(key, file)) ?? false;
+              syncEngineAssets();
+              return ok;
+            }}
+            onClearGlb={async (key) => {
+              await engineRef.current?.clearCharacterGlb(key);
+              syncEngineAssets();
+            }}
+            onUploadSfx={async (key, file) => {
+              const ok = (await engineRef.current?.uploadCustomSfx(key, file)) ?? false;
+              syncEngineAssets();
+              return ok;
+            }}
+            onClearSfx={async (key) => {
+              await engineRef.current?.clearCustomSfx(key);
+              syncEngineAssets();
+            }}
+            onClose={() => {
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+              setSettingsOpen(false);
+            }}
+          />
+        </Suspense>
       )}
     </main>
   );

@@ -250,6 +250,29 @@ export function MatchHudOverlay({
         </div>
       )}
 
+      {/* Manual Mode Timing Feedback Badge */}
+      {mode === 'playing' && hud.vurus_geri_bildirimi && (
+        <div
+          key={hud.vurus_geri_bildirimi.seq}
+          className="absolute bottom-24 sm:bottom-14 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg text-xs sm:text-sm font-extrabold tracking-wide uppercase pointer-events-none"
+          style={{
+            background:
+              hud.vurus_geri_bildirimi.label === 'Kusursuz'
+                ? 'rgba(16, 185, 129, 0.9)'
+                : hud.vurus_geri_bildirimi.label === 'Erken'
+                  ? 'rgba(245, 158, 11, 0.9)'
+                  : 'rgba(59, 130, 246, 0.9)',
+            color: '#ffffff',
+            border: '1px solid rgba(255, 255, 255, 0.35)',
+            boxShadow: '0 6px 18px rgba(0, 0, 0, 0.36)',
+          }}
+        >
+          {hud.vurus_geri_bildirimi.label === 'Kusursuz'
+            ? 'Kusursuz!'
+            : hud.vurus_geri_bildirimi.label}
+        </div>
+      )}
+
       {/* Subtle, small translucent serve hint (NO big blocking button over racket!) */}
       {mode === 'playing' &&
         hud.faz === 'servis' &&
@@ -262,7 +285,7 @@ export function MatchHudOverlay({
               e.currentTarget.blur();
               onServeNow();
             }}
-            className="absolute bottom-5 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium text-white/92 cursor-pointer transition-opacity hover:opacity-100 pointer-events-auto whitespace-nowrap"
+            className="hidden sm:block absolute bottom-5 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium text-white/92 cursor-pointer transition-opacity hover:opacity-100 pointer-events-auto whitespace-nowrap"
             style={{
               background: 'rgba(20, 24, 30, 0.62)',
               border: '1px solid rgba(255, 255, 255, 0.24)',
@@ -275,6 +298,41 @@ export function MatchHudOverlay({
 
       {/* Post-Point Speaker Subtitle Bar (Responsive wrap, zero horizontal overflow) */}
       {hud.altyazi?.active && <Subtitle speaker={hud.altyazi.speaker} text={hud.altyazi.text} />}
+
+      {/* Mobile Touch Hit/Serve Button + Drag Hint (sm:hidden so desktop layout stays clean) */}
+      {mode === 'playing' && (
+        <>
+          <div
+            className="sm:hidden absolute bottom-4 left-3 px-2.5 py-1 rounded-md text-[11px] font-medium text-white/85 pointer-events-none"
+            style={{
+              background: 'rgba(18, 22, 28, 0.72)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+            }}
+          >
+            Parmağını sürükle: Raket
+          </div>
+          <button
+            type="button"
+            data-ui-interactive="true"
+            tabIndex={-1}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onServeNow();
+            }}
+            className="sm:hidden absolute bottom-4 right-4 w-20 h-16 rounded-2xl flex items-center justify-center text-sm font-extrabold tracking-wide text-white active:scale-95 pointer-events-auto select-none touch-none"
+            style={{
+              background:
+                hud.faz === 'servis' && hud.servis_kimde === 'player'
+                  ? 'linear-gradient(180deg, #10b981 0%, #059669 100%)'
+                  : 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)',
+              border: '1px solid rgba(255, 255, 255, 0.35)',
+              boxShadow: '0 8px 22px rgba(0, 0, 0, 0.42)',
+            }}
+          >
+            {hud.faz === 'servis' && hud.servis_kimde === 'player' ? 'SERVİS' : 'VUR'}
+          </button>
+        </>
+      )}
 
       {/* Quiet flat control hint tucked cleanly in BOTTOM-LEFT corner */}
       {mode === 'playing' && (

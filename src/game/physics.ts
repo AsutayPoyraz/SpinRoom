@@ -6,7 +6,7 @@ export interface Vec3 { x: number; y: number; z: number }
 export function integrateBall(pos: Vec3, vel: Vec3, spinZ: number, dt: number): void {
   vel.y += GRAVITY * dt;
   vel.x += spinZ * dt * 0.55;
-  const drag = 1 - dt * 0.08;
+  const drag = Math.exp(-0.08 * dt);
   vel.x *= drag; vel.y *= drag; vel.z *= drag;
   pos.x += vel.x * dt; pos.y += vel.y * dt; pos.z += vel.z * dt;
 }

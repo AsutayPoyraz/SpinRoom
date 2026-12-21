@@ -1,11 +1,54 @@
-export interface Profile { wins: number; losses: number; streak: number; bestStreak: number }
-const KEY = 'spinroom.profile';
-const EMPTY: Profile = { wins: 0, losses: 0, streak: 0, bestStreak: 0 };
+export type OpponentId = 'can' | 'deniz' | 'kerem';
 
-export function applyResult(p: Profile, won: boolean): Profile {
-  const streak = won ? p.streak + 1 : 0;
-  return { wins: p.wins + (won ? 1 : 0), losses: p.losses + (won ? 0 : 1), streak, bestStreak: Math.max(p.bestStreak, streak) };
+export interface OpponentRecord {
+  wins: number;
+  losses: number;
 }
+
+export interface Profile {
+  wins: number;
+  losses: number;
+  streak: number;
+  bestStreak: number;
+  opponents: Record<OpponentId, OpponentRecord>;
+}
+
+const KEY = 'spinroom.profile';
+
+function emptyOpponents(): Record<OpponentId, OpponentRecord> {
+  return {
+    can: { wins: 0, losses: 0 },
+    deniz: { wins: 0, losses: 0 },
+    kerem: { wins: 0, losses: 0 },
+  };
+}
+
+function createEmptyProfile(): Profile {
+  return { wins: 0, losses: 0, streak: 0, bestStreak: 0, opponents: emptyOpponents() };
+}
+
+export function applyResult(p: Profile, won: boolean, opponentId?: OpponentId): Profile {
+  const streak = won ? p.streak + 1 : 0;
+  const opponents: Record<OpponentId, OpponentRecord> = {
+    can: { ...p.opponents.can },
+    deniz: { ...p.opponents.deniz },
+    kerem: { ...p.opponents.kerem },
+  };
+  if (opponentId && opponentId in opponents) {
+    opponents[opponentId] = {
+      wins: opponents[opponentId].wins + (won ? 1 : 0),
+      losses: opponents[opponentId].losses + (won ? 0 : 1),
+    };
+  }
+  return {
+    wins: p.wins + (won ? 1 : 0),
+    losses: p.losses + (won ? 0 : 1),
+    streak,
+    bestStreak: Math.max(p.bestStreak, streak),
+    opponents,
+  };
+}
+
 export const badges = (p: Profile): string[] =>
   [p.wins >= 1 && 'İlk Galibiyet', p.bestStreak >= 3 && '3 Maçlık Seri', p.wins >= 10 && '10 Galibiyet'].filter(Boolean) as string[];
 
@@ -17,11 +60,25 @@ export function sanitizeProfile(raw: unknown): Profile {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const streak = nonNegInt(src.streak);
   const bestStreak = Math.max(streak, nonNegInt(src.bestStreak));
+  const rawOpp = src.opponents && typeof src.opponents === 'object'
+    ? (src.opponents as Record<string, unknown>)
+    : {};
+  const opponents = emptyOpponents();
+  for (const id of ['can', 'deniz', 'kerem'] as const) {
+    const rec = rawOpp[id] && typeof rawOpp[id] === 'object'
+      ? (rawOpp[id] as Record<string, unknown>)
+      : {};
+    opponents[id] = {
+      wins: nonNegInt(rec.wins),
+      losses: nonNegInt(rec.losses),
+    };
+  }
   return {
     wins: nonNegInt(src.wins),
     losses: nonNegInt(src.losses),
     streak,
     bestStreak,
+    opponents,
   };
 }
 
@@ -29,9 +86,14 @@ export function loadProfile(): Profile {
   try {
     return sanitizeProfile(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
   } catch {
-    return { ...EMPTY };
+    return createEmptyProfile();
   }
 }
-export function recordMatch(won: boolean): void {
-  try { localStorage.setItem(KEY, JSON.stringify(applyResult(loadProfile(), won))); } catch { /* depolama kapalı */ }
+
+export function recordMatch(won: boolean, opponentId?: OpponentId): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(applyResult(loadProfile(), won, opponentId)));
+  } catch {
+    /* depolama kapalı */
+  }
 }

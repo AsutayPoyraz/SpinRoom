@@ -601,6 +601,19 @@ export function buildModernRoom(
   freezeStatic(tvFrame);
   group.add(tvFrame);
 
+  const tvScreenMesh = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(1.46, 0.81)),
+    trackMat(
+      new THREE.MeshBasicMaterial({
+        map: tex.tvScreenMap,
+        toneMapped: false,
+      }),
+    ),
+  );
+  tvScreenMesh.position.set(0, 1.25, -5.722);
+  freezeStatic(tvScreenMesh);
+  group.add(tvScreenMesh);
+
   // Subtle decorative framed art on rear-left wall next to bookshelf
   const rearArtFrame = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.68, 0.88, 0.036)),

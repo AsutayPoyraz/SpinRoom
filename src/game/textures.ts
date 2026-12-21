@@ -62,7 +62,140 @@ export interface ProceduralTexturePack {
   walnutWoodMap: THREE.CanvasTexture;
   hairStrandBump: THREE.CanvasTexture;
   leafCardMap: THREE.CanvasTexture;
+  ballMap: THREE.CanvasTexture;
+  tvScreenCanvas: HTMLCanvasElement;
+  tvScreenMap: THREE.CanvasTexture;
   dispose: () => void;
+}
+
+export interface TvScoreboardData {
+  opponentName: string;
+  opponentLevel: string;
+  opponentColor: string;
+  opponentScore: number;
+  playerScore: number;
+  targetScore: number;
+  server: 'player' | 'opponent';
+  phase: 'servis' | 'ralli' | 'top_alma' | 'bitti';
+  winner: 'player' | 'opponent' | null;
+  mode: 'title' | 'playing' | 'paused' | 'gameover' | 'editor';
+}
+
+export function updateTvScoreboard(
+  canvas: HTMLCanvasElement,
+  tex: THREE.CanvasTexture,
+  data: TvScoreboardData,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Crisp broadcast scoreboard backdrop
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#0a111d');
+  bg.addColorStop(1, '#131f33');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Top header bar
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fillRect(0, 0, w, 46);
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.fillRect(0, 46, w, 2);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = '700 18px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SPINROOM ARENA', 22, 24);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 16px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(`HEDEF ${data.targetScore}`, w - 22, 24);
+
+  const phaseText =
+    data.mode === 'title'
+      ? 'HAZIR'
+      : data.mode === 'paused'
+        ? 'DURAKLATILDI'
+        : data.phase === 'bitti'
+          ? data.winner === 'player'
+            ? 'KAZANDIN!'
+            : `${data.opponentName.toUpperCase()} KAZANDI`
+          : data.phase === 'ralli'
+            ? 'CANLI RALLİ'
+            : data.phase === 'top_alma'
+              ? 'TOP ALINIYOR'
+              : data.server === 'player'
+                ? 'SERVİS: SİZ'
+                : `SERVİS: ${data.opponentName.toUpperCase()}`;
+
+  // Opponent Panel (left)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(22, 66, 206, 152);
+  ctx.fillStyle = data.opponentColor;
+  ctx.fillRect(22, 66, 6, 152);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(data.opponentName.toUpperCase(), 128, 94);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+  ctx.fillText(data.opponentLevel.toUpperCase(), 128, 115);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 70px system-ui, -apple-system, sans-serif';
+  ctx.fillText(String(data.opponentScore), 128, 174);
+
+  if (data.mode !== 'title' && data.server === 'opponent' && data.phase !== 'bitti') {
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(208, 86, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Player Panel (right)
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(w - 228, 66, 206, 152);
+  ctx.fillStyle = '#3b82f6';
+  ctx.fillRect(w - 28, 66, 6, 152);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText('SİZ', w - 125, 94);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+  ctx.fillText('OYUNCU', w - 125, 115);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 70px system-ui, -apple-system, sans-serif';
+  ctx.fillText(String(data.playerScore), w - 125, 174);
+
+  if (data.mode !== 'title' && data.server === 'player' && data.phase !== 'bitti') {
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(w - 208, 86, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Center VS divider
+  ctx.fillStyle = '#64748b';
+  ctx.font = '800 24px system-ui, -apple-system, sans-serif';
+  ctx.fillText(':', w / 2, 166);
+
+  // Bottom status bar
+  ctx.fillStyle = data.phase === 'bitti' ? 'rgba(37, 99, 235, 0.35)' : 'rgba(255, 255, 255, 0.05)';
+  ctx.fillRect(22, 234, w - 44, 34);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '700 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText(phaseText, w / 2, 252);
+
+  tex.needsUpdate = true;
 }
 
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTexturePack {
@@ -534,6 +667,47 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const hairStrandBump = track(createHairStrandBumpTexture(maxAniso));
   const leafCardMap = track(createLeafCardTexture(maxAniso));
 
+  // 11) Ping-Pong Ball Equator Stripe + Spin Mark (makes spin readable in flight)
+  const [bCanvas, bCtx] = makeCanvas(512, 256);
+  bCtx.fillStyle = '#fafbfc';
+  bCtx.fillRect(0, 0, 512, 256);
+  // Subtle equator band + parallel hairline
+  bCtx.fillStyle = '#e11d48';
+  bCtx.fillRect(0, 123, 512, 10);
+  bCtx.fillStyle = '#1e293b';
+  bCtx.fillRect(0, 118, 512, 2);
+  bCtx.fillRect(0, 136, 512, 2);
+  // Clean 3-star emblem stamps on opposite sides
+  bCtx.fillStyle = '#1e293b';
+  bCtx.font = '700 18px system-ui, sans-serif';
+  bCtx.textAlign = 'center';
+  bCtx.textBaseline = 'middle';
+  bCtx.fillText('★★★', 128, 92);
+  bCtx.fillText('★★★', 384, 92);
+  const ballMap = track(configureTexture(new THREE.CanvasTexture(bCanvas), maxAniso, true, 1, 1));
+  ballMap.wrapS = THREE.RepeatWrapping;
+  ballMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 12) Live Rear-Wall TV Scoreboard CanvasTexture (redrawn only on state change)
+  const [tvScreenCanvas, _tvCtx] = makeCanvas(512, 288);
+  const tvScreenMap = track(
+    configureTexture(new THREE.CanvasTexture(tvScreenCanvas), maxAniso, true, 1, 1),
+  );
+  tvScreenMap.wrapS = THREE.ClampToEdgeWrapping;
+  tvScreenMap.wrapT = THREE.ClampToEdgeWrapping;
+  updateTvScoreboard(tvScreenCanvas, tvScreenMap, {
+    opponentName: 'Deniz',
+    opponentLevel: 'Orta',
+    opponentColor: '#f59e0b',
+    opponentScore: 0,
+    playerScore: 0,
+    targetScore: 11,
+    server: 'player',
+    phase: 'servis',
+    winner: null,
+    mode: 'title',
+  });
+
   return {
     parquetMap,
     parquetBump,
@@ -559,6 +733,9 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     walnutWoodMap,
     hairStrandBump,
     leafCardMap,
+    ballMap,
+    tvScreenCanvas,
+    tvScreenMap,
     dispose: () => {
       created.forEach((t) => t.dispose());
     },

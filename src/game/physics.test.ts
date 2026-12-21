@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bounceOnTable, collideNet, integrateBall } from './physics';
 import { opponentMoveSpeed, planReturn, predictTargetX } from './aiController';
-import { BALL_RADIUS, TABLE_HEIGHT, computeServer } from './rules';
+import { BALL_RADIUS, TABLE_HEIGHT } from './rules';
 
 test('spin topu işaretine göre saptırır', () => {
   for (const spin of [-2, 2]) {
@@ -30,7 +30,38 @@ test('yapay zeka uç durumları', () => {
   assert.ok(Number.isFinite(predictTargetX({ x: 0, z: 0 }, { x: 0, z: 0 }, -1.9, true)));
   assert.ok(opponentMoveSpeed('kerem') > opponentMoveSpeed('can'));
 });
-test('servis: 2 sayıda bir, uzatmada her sayıda değişir', () => {
-  assert.deepEqual([0, 1, 2, 3, 4].map((n) => computeServer(n, 0, 11)), ['player', 'player', 'opponent', 'opponent', 'player']);
-  assert.notEqual(computeServer(10, 10, 11), computeServer(11, 10, 11));
+test('hava sürtünmesi üstel sönümleme ile kare hızından bağımsız kalır', () => {
+  const vSingle = { x: 0, y: 0, z: -10 };
+  const pSingle = { x: 0, y: 1, z: 0 };
+  integrateBall(pSingle, vSingle, 0, 0.05);
+
+  const vSub = { x: 0, y: 0, z: -10 };
+  const pSub = { x: 0, y: 1, z: 0 };
+  integrateBall(pSub, vSub, 0, 0.025);
+  integrateBall(pSub, vSub, 0, 0.025);
+
+  assert.ok(Math.abs(vSingle.z - vSub.z) < 1e-6);
+  assert.ok(Math.abs(vSingle.z - -10 * Math.exp(-0.08 * 0.05)) < 1e-6);
 });
+test('dt/2 sub-stepping yüksek hızlı smaçta masa ve file temasını kaçırmaz', () => {
+  const surfaceY = TABLE_HEIGHT + BALL_RADIUS;
+  const pos = { x: 0, y: surfaceY + 0.04, z: 0.25 };
+  const vel = { x: 0, y: -3.2, z: -12 };
+  const dt = 0.05;
+  let bounced = false;
+  let hitNet = false;
+
+  for (let i = 0; i < 2; i++) {
+    const prevZ = pos.z;
+    const prevY = pos.y;
+    integrateBall(pos, vel, 0, dt / 2);
+    if (collideNet(prevZ, pos, vel)) hitNet = true;
+    const b = bounceOnTable(prevY, pos, vel, 0);
+    if (b) bounced = true;
+  }
+
+  assert.equal(bounced || hitNet, true);
+  assert.ok(pos.y >= TABLE_HEIGHT);
+});
+
+

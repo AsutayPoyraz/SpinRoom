@@ -23,6 +23,10 @@ export type CharacterRenderMode = 'articulated_3d' | 'glb';
 
 export type SpeechMode = 'auto_tts' | 'uploaded_only' | 'subtitle_only';
 
+export type HitControlMode = 'yardimli' | 'manuel';
+
+export type TimingQuality = 'Erken' | 'Kusursuz' | 'Geç';
+
 export type CustomSfxKey = 'table_hit' | 'paddle_hit' | 'net_hit' | 'floor_bounce';
 
 export interface CustomVoiceMeta {
@@ -98,6 +102,7 @@ export interface GameSettings {
   sesli_replik: boolean;
   secili_ses_uri: string;
   iki_fark_sarti: boolean;
+  vurus_modu: HitControlMode;
 }
 
 export interface SubtitleState {
@@ -120,4 +125,5 @@ export interface MatchHudSnapshot {
   altyazi: SubtitleState | null;
   son_puan_kazanan: Side | null;
   puan_mesaji: string;
+  vurus_geri_bildirimi: { label: TimingQuality; seq: number } | null;
 }

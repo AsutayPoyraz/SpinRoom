@@ -38,4 +38,5 @@ git clone https://github.com/AsutayPoyraz/SpinRoom.git
 cd SpinRoom
 bun install
 bun run dev
+bun run test
 ```

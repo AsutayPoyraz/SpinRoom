@@ -1,4 +1,4 @@
-import type { CharacterData, GameSettings, GraphicsQuality, OpponentProfile } from './types';
+import type { CharacterData, GameSettings, GraphicsQuality, HitControlMode, OpponentProfile } from './types';
 
 export const STORAGE_KEY_CHARACTER = 'masa_tenisi_karakter_v1';
 export const STORAGE_KEY_SETTINGS = 'masa_tenisi_ayarlar_v1';
@@ -163,6 +163,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   sesli_replik: true,
   secili_ses_uri: '',
   iki_fark_sarti: false,
+  vurus_modu: 'yardimli',
 };
 
 export const GRAPHICS_PRESETS: Record<
@@ -247,6 +248,10 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     src.konusma_modu === 'subtitle_only'
       ? src.konusma_modu
       : DEFAULT_SETTINGS.konusma_modu;
+  const validHitMode: HitControlMode =
+    src.vurus_modu === 'yardimli' || src.vurus_modu === 'manuel'
+      ? src.vurus_modu
+      : DEFAULT_SETTINGS.vurus_modu;
   return {
     grafik_kalitesi: validQuality,
     karakter_modu: validMode,
@@ -257,6 +262,7 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     sesli_replik: typeof src.sesli_replik === 'boolean' ? src.sesli_replik : DEFAULT_SETTINGS.sesli_replik,
     secili_ses_uri: typeof src.secili_ses_uri === 'string' ? src.secili_ses_uri : DEFAULT_SETTINGS.secili_ses_uri,
     iki_fark_sarti: typeof src.iki_fark_sarti === 'boolean' ? src.iki_fark_sarti : DEFAULT_SETTINGS.iki_fark_sarti,
+    vurus_modu: validHitMode,
   };
 }
 

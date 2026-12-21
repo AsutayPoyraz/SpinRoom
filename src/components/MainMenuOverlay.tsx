@@ -1,5 +1,6 @@
 import { Play, Settings, Shirt, User } from 'lucide-react';
 import { OPPONENTS } from '../game/data';
+import { loadProfile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
 import type { OpponentProfile } from '../game/types';
 
@@ -28,6 +29,8 @@ export function MainMenuOverlay({
   onReplayIntro,
   onStartTournament,
 }: MainMenuOverlayProps) {
+  const profile = loadProfile();
+
   return (
     <div
       className="fixed inset-0 z-20 flex flex-col items-center justify-between gap-4 overflow-y-auto px-3.5 py-4 sm:px-8 sm:py-6 pointer-events-none"
@@ -181,6 +184,12 @@ export function MainMenuOverlay({
                     <div className="flex items-center justify-between text-white/80">
                       <span>Stil:</span>
                       <span className="font-semibold text-white">{opp.oyun_stili}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-white/75 pt-0.5 border-t border-white/10">
+                      <span>Kayıt:</span>
+                      <span className="font-semibold text-white tabular-nums">
+                        {profile.opponents[opp.id].wins}G / {profile.opponents[opp.id].losses}M
+                      </span>
                     </div>
                   </div>
                 </div>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { optionalAssetExists, reportAssetError } from './assetErrors';
 
 export interface LoadedModel {
@@ -9,7 +9,16 @@ export interface LoadedModel {
   activeClipName: string;
 }
 
-const loader = new GLTFLoader();
+let loaderPromise: Promise<GLTFLoader> | null = null;
+
+function getGltfLoader(): Promise<GLTFLoader> {
+  if (!loaderPromise) {
+    loaderPromise = import('three/examples/jsm/loaders/GLTFLoader.js').then(
+      ({ GLTFLoader: Loader }) => new Loader(),
+    );
+  }
+  return loaderPromise;
+}
 
 function prepareGltfScene(
   gltf: GLTF,
@@ -60,21 +69,31 @@ function loadModel(
   options: { castShadow?: boolean; receiveShadow?: boolean },
 ): Promise<LoadedModel | null> {
   return new Promise((resolve) => {
+    let settled = false;
     const fail = (reason: unknown) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       reportAssetError('modelLoader', 'model', label, reason);
       resolve(null);
     };
     const timer = setTimeout(() => fail('zaman aşımı (20 sn)'), 20000);
-    loader.load(
-      url,
-      (gltf) => {
-        clearTimeout(timer);
-        try { resolve(prepareGltfScene(gltf, options)); } catch (e) { fail(e); }
-      },
-      undefined,
-      fail,
-    );
+    getGltfLoader()
+      .then((loader) => {
+        if (settled) return;
+        loader.load(
+          url,
+          (gltf) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try { resolve(prepareGltfScene(gltf, options)); } catch (e) { fail(e); }
+          },
+          undefined,
+          fail,
+        );
+      })
+      .catch(fail);
   });
 }
 

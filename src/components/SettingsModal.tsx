@@ -8,6 +8,7 @@ import type {
   CustomVoiceMeta,
   GameSettings,
   GraphicsQuality,
+  HitControlMode,
   OpponentProfile,
   SpeechMode,
 } from '../game/types';
@@ -50,6 +51,11 @@ const SPEECH_MODES: Array<{ id: SpeechMode; label: string; hint: string }> = [
   { id: 'auto_tts', label: 'Yüklenen Ses + Yedek TTS', hint: 'Kayıt varsa onu, yoksa Türkçe sesi çal' },
   { id: 'uploaded_only', label: 'Sadece Yüklenen Ses + Altyazı', hint: 'TTS kapalı, yalnızca kendi kayıtlarınız' },
   { id: 'subtitle_only', label: 'Sessiz (Sadece Altyazı)', hint: 'Konuşma sesi tamamen kapalı' },
+];
+
+const HIT_MODES: Array<{ id: HitControlMode; label: string; hint: string }> = [
+  { id: 'yardimli', label: 'Yardımlı (Varsayılan)', hint: 'Raket topa yakınsa otomatik karşılar; tıkla sert vur' },
+  { id: 'manuel', label: 'Manuel Zamanlama', hint: 'Yalnızca Tık / Space / Vur zamanlamasıyla topa vur' },
 ];
 
 const CHARACTER_LIST: Array<{ key: CharacterKey; label: string }> = [
@@ -213,7 +219,7 @@ export function SettingsModal({
             [
               { id: 'gorunum', label: 'Görünüm Modu', icon: UserCheck },
               { id: 'ses', label: 'Ses & Replikler', icon: Volume2 },
-              { id: 'grafik', label: 'Grafik Kalitesi', icon: Sliders },
+              { id: 'grafik', label: 'Grafik & Oynanış', icon: Sliders },
             ] as const
           ).map(({ id, label, icon: Icon }) => {
             const active = tab === id;
@@ -635,6 +641,35 @@ export function SettingsModal({
                         }}
                       >
                         {q}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <span className="block text-sm font-medium text-white/85">
+                  Vuruş Kontrolü
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {HIT_MODES.map((m) => {
+                    const active = settings.vurus_modu === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onChange({ ...settings, vurus_modu: m.id })}
+                        aria-pressed={active}
+                        className="text-left p-2.5 rounded-xl cursor-pointer transition-colors"
+                        style={{
+                          background: active ? 'rgba(37, 99, 235, 0.28)' : 'rgba(255,255,255,0.05)',
+                          border: active
+                            ? '1px solid rgba(96, 165, 250, 0.85)'
+                            : '1px solid rgba(255,255,255,0.12)',
+                        }}
+                      >
+                        <div className="text-xs font-bold text-white leading-snug">{m.label}</div>
+                        <div className="text-[11px] text-white/60 mt-0.5">{m.hint}</div>
                       </button>
                     );
                   })}
