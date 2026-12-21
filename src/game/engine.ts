@@ -8,12 +8,15 @@ import {
   type ArticulatedCharacter,
 } from './characterBuilder';
 import { GRAPHICS_PRESETS, OPPONENTS } from './data';
+<<<<<<< HEAD
 import { racketStats } from './equipment';
 import { MatchStats } from './matchStats';
 import { recordMatch } from './profile';
 import { CutsceneStage } from './cutsceneController';
 import { bounceOnTable, collideNet, integrateBall } from './physics';
 import { opponentMoveSpeed, planReturn, predictTargetX } from './aiController';
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 import {
   loadGlbFromBlob,
   loadOptionalGlb,
@@ -25,6 +28,10 @@ import { buildModernRoom, type RoomBuildResult } from './roomBuilder';
 import {
   BALL_RADIUS,
   GRAVITY,
+<<<<<<< HEAD
+=======
+  NET_HEIGHT,
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   OPPONENT_SAFE_BACK_Z,
   OPPONENT_SAFE_SIDE_X,
   PHASE_TIMEOUTS,
@@ -32,12 +39,20 @@ import {
   TABLE_HALF_W,
   TABLE_HEIGHT,
   TABLE_WIDTH,
+<<<<<<< HEAD
+=======
+  applySpinOnBounce,
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   checkMatchWinner,
   clampOpponentPosition,
   clampSafePickupTarget,
   computeOpponentAiShot,
   computeServer,
   computeSideCorridorWaypoint,
+<<<<<<< HEAD
+=======
+  getTableSideAt,
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   isBallStalledOrInvalid,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
@@ -108,9 +123,12 @@ export class TableTennisEngine {
 
   private opponentChar: ArticulatedCharacter;
   private editorChar: ArticulatedCharacter;
+<<<<<<< HEAD
   private stage!: CutsceneStage;
   private stats = new MatchStats();
   public getMatchStats(): MatchStats { return this.stats; }
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   private fpRacket: ReturnType<typeof buildFirstPersonRacket>;
   private externalHandGlb: LoadedModel | null = null;
 
@@ -347,10 +365,13 @@ export class TableTennisEngine {
     this.editorChar.root.visible = false;
     this.scene.add(this.editorChar.root);
 
+<<<<<<< HEAD
     this.stage = new CutsceneStage(this.textures, this.characterData);
     this.stage.select(this.selectedOpponent.id);
     this.scene.add(this.stage.group);
 
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     // First-person foreground player racket + right hand
     this.fpRacket = buildFirstPersonRacket(
       this.textures,
@@ -553,8 +574,11 @@ export class TableTennisEngine {
   }
 
   private syncCharacterVisibility(): void {
+<<<<<<< HEAD
     const onStage = this.mode === 'title';
     if (this.stage) this.stage.group.visible = onStage;
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     const inEditor = this.mode === 'editor';
     const renderMode = this.settings.karakter_modu;
 
@@ -579,11 +603,14 @@ export class TableTennisEngine {
         this.glbModels[oppKey]!.scene.visible = true;
       }
       this.opponentChar.root.visible = !useGlb;
+<<<<<<< HEAD
       if (onStage) {
         this.opponentChar.root.visible = false;
         const glb = this.glbModels[oppKey];
         if (glb) glb.scene.visible = false;
       }
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     }
   }
 
@@ -813,6 +840,7 @@ export class TableTennisEngine {
     }
   }
 
+<<<<<<< HEAD
   public startIntro(): void {
     this.stage.startIntro();
     // kamera köşeden başlasın
@@ -831,6 +859,9 @@ export class TableTennisEngine {
 
   public setOpponent(opp: OpponentProfile): void {
     this.stage.select(opp.id);
+=======
+  public setOpponent(opp: OpponentProfile): void {
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.selectedOpponent = opp;
     this.opponentChar.applyAppearance(opponentToCharacterData(opp));
     this.syncCharacterVisibility();
@@ -844,7 +875,10 @@ export class TableTennisEngine {
   }
 
   public setCharacterData(data: CharacterData): void {
+<<<<<<< HEAD
     this.stage.setPlayer(data);
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.characterData = { ...data };
     this.editorChar.applyAppearance(this.characterData);
     this.fpRacket.setStyle(
@@ -996,7 +1030,10 @@ export class TableTennisEngine {
   }
 
   public resetMatch(): void {
+<<<<<<< HEAD
     this.stats = new MatchStats();
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.clearDialogueAndTimers(false);
     this.hasSpokenThisPoint = false;
     this.playerScore = 0;
@@ -1118,15 +1155,24 @@ export class TableTennisEngine {
     if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
 
     const swingBonus = isActiveSwing ? 1.18 : 0.96;
+<<<<<<< HEAD
     const racket = racketStats(this.characterData.raket_stili);
     const lateralAim = THREE.MathUtils.clamp(
       this.pointerNDC.x * 0.8 + (this.pointerVel.x * 0.16) / racket.control,
+=======
+    const lateralAim = THREE.MathUtils.clamp(
+      this.pointerNDC.x * 0.8 + this.pointerVel.x * 0.16,
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
       -TABLE_HALF_W + 0.14,
       TABLE_HALF_W - 0.14,
     );
     const depth = THREE.MathUtils.clamp(0.45 + (isActiveSwing ? 0.34 : 0.22), 0.35, 0.84);
     const targetZ = -TABLE_HALF_L * depth;
+<<<<<<< HEAD
     const flight = THREE.MathUtils.clamp(0.56 / (swingBonus * racket.speed), 0.38, 0.66);
+=======
+    const flight = THREE.MathUtils.clamp(0.56 / swingBonus, 0.41, 0.62);
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 
     const v = solveBallisticVelocity(
       this.ballPos.x,
@@ -1138,8 +1184,12 @@ export class TableTennisEngine {
       flight,
     );
     this.ballVel.set(v.vx, Math.max(v.vy, 1.55), v.vz);
+<<<<<<< HEAD
     this.ballSpinZ = THREE.MathUtils.clamp(this.pointerVel.x * 0.6 * racket.spin, -2.5, 2.5);
     this.stats.hit(this.ballVel.length());
+=======
+    this.ballSpinZ = THREE.MathUtils.clamp(this.pointerVel.x * 0.6, -2.5, 2.5);
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 
     this.playerSwingTimer = 0.22;
     this.playerRecoil = isActiveSwing ? 1.0 : 0.55;
@@ -1154,7 +1204,12 @@ export class TableTennisEngine {
 
   private planOpponentReturn(): void {
     // Occasional error based on opponent profile & rising rally fatigue
+<<<<<<< HEAD
     this.oppPlannedError = planReturn(this.selectedOpponent.hata_orani, this.rallyCount);
+=======
+    const fatigueBoost = Math.min(0.18, this.rallyCount * 0.014);
+    this.oppPlannedError = Math.random() < this.selectedOpponent.hata_orani + fatigueBoost;
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.oppWillHitThisBall = !this.oppPlannedError;
     this.oppTargetHitTime = this.simTime + this.selectedOpponent.tepki_gecikmesi;
   }
@@ -1179,7 +1234,10 @@ export class TableTennisEngine {
     );
     this.ballVel.set(v.vx, Math.max(v.vy, shot.minVy), v.vz);
     this.ballSpinZ = shot.spinZ;
+<<<<<<< HEAD
     this.stats.hit(this.ballVel.length());
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.oppSwingTimer = 0.28;
     this.oppForehand = this.ballPos.x >= this.oppPos.x;
     this.audio.playRacketHit(shot.hitIntensity, true, shot.spinZ);
@@ -1197,7 +1255,10 @@ export class TableTennisEngine {
       return;
     }
     this.lastPointWinner = pointWinner;
+<<<<<<< HEAD
     this.stats.point(pointWinner, this.server);
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.totalRallies += Math.max(1, this.rallyCount);
     if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
 
@@ -1217,7 +1278,10 @@ export class TableTennisEngine {
       targetScore: this.targetScore,
       twoPointLead: this.settings.iki_fark_sarti,
     });
+<<<<<<< HEAD
     if (maybeWinner) recordMatch(maybeWinner === 'player');
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 
     if (maybeWinner) {
       this.winner = maybeWinner;
@@ -1503,10 +1567,13 @@ export class TableTennisEngine {
       }
     }
 
+<<<<<<< HEAD
     if (this.mode === 'title') {
       this.stage.update(dt, this.simTime, this.desiredCamPos, this.desiredCamLook);
     }
 
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     // Smooth particles
     for (let i = 0; i < this.particles.length; i++) {
       const p = this.particles[i];
@@ -1673,7 +1740,15 @@ export class TableTennisEngine {
     const prevZ = this.ballPos.z;
     const prevY = this.ballPos.y;
 
+<<<<<<< HEAD
     integrateBall(this.ballPos, this.ballVel, this.ballSpinZ, dt);
+=======
+    this.ballVel.y += GRAVITY * dt;
+    this.ballVel.x += this.ballSpinZ * dt * 0.55;
+    // Slight air drag
+    this.ballVel.multiplyScalar(1 - dt * 0.08);
+    this.ballPos.addScaledVector(this.ballVel, dt);
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 
     // Emit stylized speed trail node behind fast shots
     this.trailEmitTimer += dt;
@@ -1686,6 +1761,7 @@ export class TableTennisEngine {
       tn.mesh.position.copy(this.ballPos);
       tn.mesh.scale.setScalar(0.95);
       tn.mat.opacity = 0.32;
+<<<<<<< HEAD
       // yan spin yönü: turuncu sağa, mavi sola, beyaz düz
       tn.mat.color.set(this.ballSpinZ > 0.3 ? 0xff8a2a : this.ballSpinZ < -0.3 ? 0x38a8ff : 0xffffff);
       tn.life = 0;
@@ -1703,6 +1779,36 @@ export class TableTennisEngine {
         this.stats.bounce(this.ballPos.x, this.ballPos.z);
         this.ballSpinZ = bounce.spinZ;
         this.audio.playTableBounce(THREE.MathUtils.clamp(bounce.impact / 5, 0.25, 0.95), this.ballSpinZ);
+=======
+      tn.life = 0;
+    }
+
+    // Net collision (crossing z = 0 below top of net)
+    if (prevZ * this.ballPos.z <= 0 && Math.abs(this.ballPos.x) < TABLE_HALF_W + 0.12) {
+      const topOfNet = TABLE_HEIGHT + NET_HEIGHT;
+      if (this.ballPos.y < topOfNet + BALL_RADIUS * 0.45) {
+        // Clip the net: drop softly back down
+        this.ballPos.z = prevZ > 0 ? 0.03 : -0.03;
+        this.ballVel.z *= -0.18;
+        this.ballVel.x *= 0.4;
+        this.ballVel.y = Math.min(this.ballVel.y, 0.35);
+        this.hitNetAndFailed = true;
+        this.audio.playNetTouch();
+      }
+    }
+
+    // Table surface bounce
+    const surfaceY = TABLE_HEIGHT + BALL_RADIUS;
+    if (prevY >= surfaceY && this.ballPos.y < surfaceY && this.ballVel.y < 0) {
+      const side = getTableSideAt(this.ballPos.x, this.ballPos.z);
+      if (side) {
+        this.ballPos.y = surfaceY;
+        const speed = Math.abs(this.ballVel.y);
+        this.ballVel.y = speed * 0.82;
+        this.ballVel.x = applySpinOnBounce(this.ballVel.x, this.ballSpinZ);
+        this.ballSpinZ *= 0.65;
+        this.audio.playTableBounce(THREE.MathUtils.clamp(speed / 5, 0.25, 0.95), this.ballSpinZ);
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
         this.spawnBurst(this.ballPos.x, TABLE_HEIGHT + 0.01, this.ballPos.z, 4);
         this.spawnBounceRing(this.ballPos.x, this.ballPos.z);
 
@@ -1716,6 +1822,10 @@ export class TableTennisEngine {
             return;
           }
         }
+<<<<<<< HEAD
+=======
+      }
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     }
 
     // Automatic approachable return if player's paddle is well-positioned as ball arrives
@@ -1789,7 +1899,14 @@ export class TableTennisEngine {
   private stepOpponentPlay(dt: number): void {
     // Track predicted ball X position smoothly (Kerem starts early anticipatory tracking)
     if (this.lastHitter === 'player' && this.ballVel.z < 0 && this.simTime >= this.oppTargetHitTime) {
+<<<<<<< HEAD
       this.oppTargetX = predictTargetX(this.ballPos, this.ballVel, this.oppPos.z, this.oppPlannedError);
+=======
+      const timeToOpp = Math.max(0.05, (this.oppPos.z - this.ballPos.z) / Math.min(-0.2, this.ballVel.z));
+      const predX = this.ballPos.x + this.ballVel.x * Math.min(0.65, timeToOpp);
+      const errOffset = this.oppPlannedError ? (predX > 0 ? -0.78 : 0.78) : 0;
+      this.oppTargetX = THREE.MathUtils.clamp(predX + errOffset, -1.25, 1.25);
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     } else if (this.lastHitter === 'player' && this.selectedOpponent.id === 'kerem' && this.ballVel.z < 0) {
       this.oppTargetX = THREE.MathUtils.lerp(this.oppTargetX, THREE.MathUtils.clamp(this.ballPos.x * 0.6, -1.1, 1.1), dt * 3.5);
     } else if (this.lastHitter === 'opponent') {
@@ -1798,7 +1915,16 @@ export class TableTennisEngine {
     }
 
     const prevX = this.oppPos.x;
+<<<<<<< HEAD
     const speed = opponentMoveSpeed(this.selectedOpponent.id);
+=======
+    const speed =
+      this.selectedOpponent.id === 'can'
+        ? 2.55
+        : this.selectedOpponent.id === 'kerem'
+          ? 4.25
+          : 3.25;
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     const diff = this.oppTargetX - this.oppPos.x;
     const step = THREE.MathUtils.clamp(diff, -speed * dt, speed * dt);
     this.oppPos.x += step;
@@ -2022,7 +2148,10 @@ export class TableTennisEngine {
   }
 
   public dispose(): void {
+<<<<<<< HEAD
     this.stage.dispose();
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
     this.disposed = true;
     this.cancelScheduledFrame();
     this.clearDialogueAndTimers(false);

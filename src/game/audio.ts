@@ -733,11 +733,14 @@ export class TableTennisAudio {
     }
   }
 
+<<<<<<< HEAD
   public playWhoosh(): void {
     if (!this.getCtx()) return;
     this.fireFilteredBurst(600, 0.7, 0.35, 0.06, 'bandpass', false);
   }
 
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   public playNetTouch(): void {
     const ctx = this.getCtx();
     if (!ctx) return;

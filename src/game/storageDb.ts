@@ -176,6 +176,7 @@ export async function saveStoredSfx(record: StoredSfxClip): Promise<boolean> {
 export async function deleteStoredSfx(key: CustomSfxKey): Promise<void> {
   await runTx(STORE_SFX, 'readwrite', (s) => s.delete(key));
 }
+<<<<<<< HEAD
 
 const INTRO_KEY = 'spinroom.hasSeenIntro';
 export function hasSeenIntro(): boolean {
@@ -184,3 +185,5 @@ export function hasSeenIntro(): boolean {
 export function markIntroSeen(): void {
   try { localStorage.setItem(INTRO_KEY, '1'); } catch { /* depolama kapalı */ }
 }
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f

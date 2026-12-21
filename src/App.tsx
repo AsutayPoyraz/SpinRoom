@@ -18,9 +18,12 @@ import {
 } from './game/data';
 import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
+<<<<<<< HEAD
 import { MatchStatsPanel } from './components/MatchStatsPanel';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 import type {
   CharacterData,
   CharacterKey,
@@ -61,6 +64,7 @@ export default function App() {
   const engineRef = useRef<TableTennisEngine | null>(null);
 
   const [mode, setMode] = useState<ScreenMode>('title');
+<<<<<<< HEAD
   const [intro, setIntro] = useState(
     () => !hasSeenIntro() && new URLSearchParams(window.location.search).get('autostart') !== '1',
   );
@@ -69,6 +73,8 @@ export default function App() {
     engineRef.current?.endIntro();
     setIntro(false);
   }, []);
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
   const [selectedOpponent, setSelectedOpponent] = useState<OpponentProfile>(OPPONENTS[1]); // Deniz default
   const [targetScore, setTargetScore] = useState<number>(11);
   const [character, setCharacter] = useState<CharacterData>(() => loadCharacterData());
@@ -322,6 +328,7 @@ export default function App() {
 
       {/* Screen Overlays */}
       {mode === 'title' && (
+<<<<<<< HEAD
         intro ? (
         <IntroCutsceneOverlay
           onStart={() => { engineRef.current?.unlockAudio(); engineRef.current?.startIntro(); }}
@@ -329,6 +336,8 @@ export default function App() {
           onFinish={finishIntro}
         />
         ) : (
+=======
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
         <MainMenuOverlay
           selectedOpponent={selectedOpponent}
           targetScore={targetScore}
@@ -337,11 +346,16 @@ export default function App() {
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
+<<<<<<< HEAD
           onReplayIntro={() => setIntro(true)}
         />
         )      )}
 
       {mode === 'gameover' && engineRef.current && <MatchStatsPanel stats={engineRef.current.getMatchStats()} />}
+=======
+        />
+      )}
+>>>>>>> c49023af65de82dad634980c27288590f6c1c02f
 
       {(mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
