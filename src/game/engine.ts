@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { TableTennisAudio } from './audio';
+import { TableTennisAudio, type VoiceOptionInfo } from './audio';
 import {
   buildFirstPersonRacket,
   createArticulatedCharacter,
@@ -8,25 +8,44 @@ import {
   type ArticulatedCharacter,
 } from './characterBuilder';
 import { GRAPHICS_PRESETS, OPPONENTS } from './data';
+import {
+  loadGlbFromBlob,
+  loadOptionalGlb,
+  normalizeHumanoidGlb,
+  playMatchingGlbClip,
+  type LoadedModel,
+} from './modelLoader';
 import { buildModernRoom, type RoomBuildResult } from './roomBuilder';
 import {
   BALL_RADIUS,
   GRAVITY,
   NET_HEIGHT,
+  OPPONENT_SAFE_BACK_Z,
+  OPPONENT_SAFE_SIDE_X,
   TABLE_HALF_L,
   TABLE_HALF_W,
   TABLE_HEIGHT,
   TABLE_WIDTH,
   checkMatchWinner,
+  clampOpponentPosition,
   computeServer,
+  computeSideCorridorWaypoint,
   getTableSideAt,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
   solveBallisticVelocity,
 } from './rules';
+import {
+  deleteStoredCharacterGlb,
+  getStoredCharacterGlb,
+  saveStoredCharacterGlb,
+} from './storageDb';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 import type {
   CharacterData,
+  CharacterKey,
+  CustomSfxKey,
+  CustomVoiceMeta,
   GameSettings,
   MatchHudSnapshot,
   OpponentProfile,
@@ -67,6 +86,13 @@ export class TableTennisEngine {
   private opponentChar: ArticulatedCharacter;
   private editorChar: ArticulatedCharacter;
   private fpRacket: ReturnType<typeof buildFirstPersonRacket>;
+  private externalHandGlb: LoadedModel | null = null;
+
+  // Optional custom .GLB models (IndexedDB + /models/)
+  private glbModels: Partial<Record<CharacterKey, LoadedModel>> = {};
+  private glbNames: Record<CharacterKey, string> = { can: '', deniz: '', kerem: '', player: '' };
+  private assetListeners = new Set<() => void>();
+  private oppAnimKind: 'idle' | 'walk' | 'pickup' | 'hit' = 'idle';
 
   private ballMesh: THREE.Mesh;
   private ballShadow: THREE.Mesh;
@@ -105,11 +131,11 @@ export class TableTennisEngine {
   private hitNetAndFailed = false;
   private ballInFloorPickup = false;
   private ballPickupHeld = false;
-  private floorBallPos = new THREE.Vector3(-0.95, BALL_RADIUS, -0.55);
+  private floorBallPos = new THREE.Vector3(-(OPPONENT_SAFE_SIDE_X + 0.08), BALL_RADIUS, -0.75);
 
   // Opponent AI state machine
   private oppState: OpponentState = 'play';
-  private oppPos = new THREE.Vector3(0, 0, -TABLE_HALF_L - 0.62);
+  private oppPos = new THREE.Vector3(0, 0, OPPONENT_SAFE_BACK_Z);
   private oppTargetX = 0;
   private oppSwingTimer = 0;
   private oppForehand = true;
@@ -123,13 +149,14 @@ export class TableTennisEngine {
   private lastLineLoseIdx = -1;
   private subtitle: SubtitleState | null = null;
   private subtitleTimer = 0;
+  private opponentTalking = false;
 
   // Player paddle / input state
-  private pointerNDC = new THREE.Vector2(0.28, -0.25);
-  private prevPointerNDC = new THREE.Vector2(0.28, -0.25);
+  private pointerNDC = new THREE.Vector2(0.38, 0.64);
+  private prevPointerNDC = new THREE.Vector2(0.38, 0.64);
   private pointerVel = new THREE.Vector2();
-  private racketTargetPos = new THREE.Vector3(0.26, TABLE_HEIGHT + 0.2, TABLE_HALF_L + 0.22);
-  private racketPos = new THREE.Vector3(0.26, TABLE_HEIGHT + 0.2, TABLE_HALF_L + 0.22);
+  private racketTargetPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
+  private racketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
   private playerSwingTimer = 0;
   private playerSwingPower = 0;
   private playerSwingCooldown = 0;
@@ -169,6 +196,8 @@ export class TableTennisEngine {
 
     this.audio.setEnabled(initialSettings.ses_acik);
     this.audio.setVoiceEnabled(initialSettings.sesli_replik);
+    this.audio.setSpeechMode(initialSettings.konusma_modu);
+    this.audio.setPreferredVoiceURI(initialSettings.secili_ses_uri || '');
 
     // Detect software WebGL (SwiftShader / llvmpipe / WARP)
     this.isSoftwareGl = (() => {
@@ -185,14 +214,15 @@ export class TableTennisEngine {
       }
     })();
 
-    // Renderer
+    // Renderer (crisp AA, high-perf GPU, preserveDrawingBuffer false)
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 1.08;
     const preset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap),
@@ -206,62 +236,67 @@ export class TableTennisEngine {
 
     // Scene + warm interior horizon fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9e9284);
-    this.scene.fog = new THREE.FogExp2(0x9e9284, preset.fogDensity);
+    this.scene.background = new THREE.Color(0x9b8f80);
+    this.scene.fog = new THREE.FogExp2(0x9b8f80, preset.fogDensity);
 
-    // Studio RoomEnvironment reflections (calibrated subtle indoor sheen)
+    // Studio RoomEnvironment IBL reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = 0.55;
     pmrem.dispose();
 
-    // Camera
+    // Camera (natural 44° first-person FOV reduces edge distortion)
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, rect.width || window.innerWidth);
     const h = Math.max(1, rect.height || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.08, 45);
+    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.08, 45);
     this.renderer.setSize(w, h, false);
 
-    // Lighting rig (warm golden afternoon sunlight from left windows + cozy fill)
-    const hemi = new THREE.HemisphereLight(0xdfe8f2, 0x6f5133, 0.62);
+    // Lighting rig: warm golden afternoon sunlight from left windows + cool-sky/warm-wood hemi
+    const hemi = new THREE.HemisphereLight(0xdce6f2, 0x735234, 0.72);
     this.scene.add(hemi);
 
-    this.keyLight = new THREE.DirectionalLight(0xffdfb0, 2.25);
-    this.keyLight.position.set(-5.6, 4.1, 1.9);
+    this.keyLight = new THREE.DirectionalLight(0xffe0b2, 2.5);
+    this.keyLight.position.set(-6.2, 4.0, 1.4);
     this.keyLight.castShadow = !this.isSoftwareGl && preset.shadows;
     this.keyLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
-    this.keyLight.shadow.camera.left = -4.2;
-    this.keyLight.shadow.camera.right = 4.2;
-    this.keyLight.shadow.camera.top = 3.8;
-    this.keyLight.shadow.camera.bottom = -3.8;
+    this.keyLight.shadow.camera.left = -4.0;
+    this.keyLight.shadow.camera.right = 4.0;
+    this.keyLight.shadow.camera.top = 3.4;
+    this.keyLight.shadow.camera.bottom = -3.4;
     this.keyLight.shadow.camera.near = 1;
-    this.keyLight.shadow.camera.far = 16;
-    this.keyLight.shadow.bias = -0.0006;
-    this.keyLight.shadow.normalBias = 0.025;
+    this.keyLight.shadow.camera.far = 15;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xc2d4e8, 0.36);
+    const fillLight = new THREE.DirectionalLight(0xc2d5ea, 0.34);
     fillLight.position.set(4.0, 2.6, 3.2);
     this.scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight(0xffebd0, 0.34);
+    const rimLight = new THREE.DirectionalLight(0xffebd0, 0.32);
     rimLight.position.set(0.5, 2.9, -5.2);
     this.scene.add(rimLight);
 
+    // Warm small floor lamp accent light in rear-right lounge corner
+    const lampLight = new THREE.PointLight(0xffc97a, 1.45, 5.5, 2);
+    lampLight.position.set(1.52, 1.48, -5.05);
+    this.scene.add(lampLight);
+
     // Build textures & room
     this.textures = createProceduralTextures(this.renderer);
-    this.room = buildModernRoom(this.textures, preset.dustCount);
+    this.room = buildModernRoom(this.textures, preset.dustCount, preset.lightShafts);
     this.scene.add(this.room.group);
 
-    // Opponent articulated character
+    // True hierarchical articulated 3D characters (DEFAULT mode!)
     this.opponentChar = createArticulatedCharacter(
       this.textures,
       opponentToCharacterData(this.selectedOpponent),
     );
     this.opponentChar.root.position.copy(this.oppPos);
+    this.opponentChar.root.visible = true;
     this.scene.add(this.opponentChar.root);
 
-    // Player editable character (shown on Character Editor turntable)
     this.editorChar = createArticulatedCharacter(this.textures, this.characterData);
     this.editorChar.root.position.set(-0.78, 0, 1.35);
     this.editorChar.root.rotation.y = this.editorRotY;
@@ -340,9 +375,118 @@ export class TableTennisEngine {
       this.renderer.compile(this.scene, this.camera);
     }
 
+    // Load persisted audio & optional custom .glb models asynchronously
+    this.audio.subscribeClipChanges(() => this.notifyAssetsChanged());
+    void this.loadAllCharacterAssets();
+    void this.audio.loadPersistedAssets();
+    this.loadOptionalExternalAssets();
+
     this.lastTime = performance.now();
     this.emitHud();
     this.scheduleNextFrame();
+  }
+
+  private notifyAssetsChanged(): void {
+    this.assetListeners.forEach((cb) => cb());
+  }
+
+  public subscribeAssetChanges(cb: () => void): () => void {
+    this.assetListeners.add(cb);
+    return () => {
+      this.assetListeners.delete(cb);
+    };
+  }
+
+  private async loadOptionalExternalAssets(): Promise<void> {
+    const [handModel, roomModel] = await Promise.all([
+      loadOptionalGlb('/models/player_hand.glb', { castShadow: true, receiveShadow: false }),
+      loadOptionalGlb('/models/room.glb', { castShadow: false, receiveShadow: true }),
+    ]);
+    if (this.disposed) return;
+
+    if (roomModel) {
+      this.scene.add(roomModel.scene);
+    }
+    if (handModel) {
+      this.externalHandGlb = handModel;
+      handModel.scene.visible = this.fpRacket.group.visible;
+      this.scene.add(handModel.scene);
+      this.fpRacket.group.visible = false;
+    }
+  }
+
+  private async loadAllCharacterAssets(): Promise<void> {
+    const keys: CharacterKey[] = ['deniz', 'can', 'kerem', 'player'];
+    await Promise.all(keys.map((key) => this.loadCharacterGlbForKey(key)));
+    if (!this.disposed) {
+      this.syncCharacterVisibility();
+      this.notifyAssetsChanged();
+    }
+  }
+
+  private async loadCharacterGlbForKey(key: CharacterKey): Promise<void> {
+    const stored = await getStoredCharacterGlb(key);
+    if (stored) {
+      const model = await loadGlbFromBlob(stored.blob, { castShadow: true, receiveShadow: true });
+      if (model && !this.disposed) {
+        this.registerGlbModel(key, model, stored.fileName);
+        return;
+      }
+    }
+    const staticUrl = `/models/${key}.glb`;
+    const staticModel = await loadOptionalGlb(staticUrl, { castShadow: true, receiveShadow: true });
+    if (staticModel && !this.disposed) {
+      this.registerGlbModel(key, staticModel, `${key}.glb`);
+    }
+  }
+
+  private registerGlbModel(key: CharacterKey, model: LoadedModel, fileName: string): void {
+    const prev = this.glbModels[key];
+    if (prev) this.scene.remove(prev.scene);
+
+    normalizeHumanoidGlb(model.scene, 1.76);
+    model.scene.userData.baseY = model.scene.position.y;
+    if (key === 'player') {
+      model.scene.position.x = -0.78;
+      model.scene.position.z = 1.35;
+      model.scene.rotation.y = this.editorRotY;
+    } else {
+      model.scene.position.x = this.oppPos.x;
+      model.scene.position.z = this.oppPos.z;
+    }
+    model.scene.visible = false;
+    playMatchingGlbClip(model, 'idle');
+    this.scene.add(model.scene);
+    this.glbModels[key] = model;
+    this.glbNames[key] = fileName;
+  }
+
+  private syncCharacterVisibility(): void {
+    const inEditor = this.mode === 'editor';
+    const renderMode = this.settings.karakter_modu;
+
+    // Hide all GLB models first
+    (['can', 'deniz', 'kerem', 'player'] as CharacterKey[]).forEach((k) => {
+      const m = this.glbModels[k];
+      if (m) m.scene.visible = false;
+    });
+
+    if (inEditor) {
+      this.opponentChar.root.visible = false;
+      const useGlb = renderMode === 'glb' && Boolean(this.glbModels.player);
+      if (useGlb && this.glbModels.player) {
+        this.glbModels.player.scene.visible = true;
+      }
+      this.editorChar.root.visible = !useGlb;
+    } else {
+      this.editorChar.root.visible = false;
+      const oppKey = this.selectedOpponent.id;
+      const useGlb = renderMode === 'glb' && Boolean(this.glbModels[oppKey]);
+      if (useGlb && this.glbModels[oppKey]) {
+        this.glbModels[oppKey]!.scene.visible = true;
+      }
+      this.opponentChar.root.visible = !useGlb;
+    }
   }
 
   private bindEvents(): void {
@@ -466,9 +610,12 @@ export class TableTennisEngine {
 
     const inEditor = next === 'editor';
     this.room.turntableGroup.visible = inEditor;
-    this.editorChar.root.visible = inEditor;
-    this.opponentChar.root.visible = !inEditor;
-    this.fpRacket.group.visible = next === 'playing' || next === 'paused' || next === 'gameover';
+    this.syncCharacterVisibility();
+    const showHand = next === 'playing' || next === 'paused' || next === 'gameover';
+    this.fpRacket.group.visible = showHand && !this.externalHandGlb;
+    if (this.externalHandGlb) {
+      this.externalHandGlb.scene.visible = showHand;
+    }
     this.ballMesh.visible = !inEditor;
     this.ballShadow.visible = !inEditor;
 
@@ -485,14 +632,15 @@ export class TableTennisEngine {
     if (next === 'title') {
       this.audio.stopSpeech();
       this.subtitle = null;
-      this.oppPos.set(0, 0, -TABLE_HALF_L - 0.62);
-      this.opponentChar.root.position.copy(this.oppPos);
-      this.opponentChar.root.rotation.y = 0;
+      this.oppPos.set(0, 0, OPPONENT_SAFE_BACK_Z);
+      this.syncOpponentTransform(0);
       this.ballPos.set(0.28, TABLE_HEIGHT + 0.16, 0.25);
       this.ballVel.set(0, 0, 0);
     }
 
     if (next === 'playing' && (prev === 'title' || prev === 'editor')) {
+      this.audio.unlock();
+      this.audio.preloadOpponentVoices(this.selectedOpponent.id);
       this.resetMatch();
     }
 
@@ -500,9 +648,25 @@ export class TableTennisEngine {
     this.emitHud();
   }
 
+  private syncOpponentTransform(rotY: number): void {
+    const safe = clampOpponentPosition(this.oppPos.x, this.oppPos.z);
+    this.oppPos.set(safe.x, 0, safe.z);
+    this.opponentChar.root.position.set(safe.x, 0, safe.z);
+    this.opponentChar.root.rotation.set(0, rotY, 0);
+    const glb = this.glbModels[this.selectedOpponent.id];
+    if (glb) {
+      glb.scene.position.x = safe.x;
+      glb.scene.position.z = safe.z;
+      glb.scene.rotation.x = 0;
+      glb.scene.rotation.y = rotY;
+    }
+  }
+
   public setOpponent(opp: OpponentProfile): void {
     this.selectedOpponent = opp;
     this.opponentChar.applyAppearance(opponentToCharacterData(opp));
+    this.syncCharacterVisibility();
+    this.audio.preloadOpponentVoices(opp.id);
     this.emitHud();
   }
 
@@ -518,9 +682,12 @@ export class TableTennisEngine {
   }
 
   public setSettings(settings: GameSettings): void {
+    const prevMode = this.settings.karakter_modu;
     this.settings = { ...settings };
     this.audio.setEnabled(settings.ses_acik);
     this.audio.setVoiceEnabled(settings.sesli_replik);
+    this.audio.setSpeechMode(settings.konusma_modu);
+    this.audio.setPreferredVoiceURI(settings.secili_ses_uri || '');
     const preset = GRAPHICS_PRESETS[settings.grafik_kalitesi];
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap),
@@ -528,11 +695,130 @@ export class TableTennisEngine {
     const shadowsOn = !this.isSoftwareGl && preset.shadows;
     this.renderer.shadowMap.enabled = shadowsOn;
     this.keyLight.castShadow = shadowsOn;
+    if (this.keyLight.shadow.mapSize.x !== preset.shadowSize) {
+      this.keyLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+      this.keyLight.shadow.map?.dispose();
+      this.keyLight.shadow.map = null;
+    }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = preset.fogDensity;
     }
+    this.room.lightShaftsGroup.visible = preset.lightShafts;
     const dustMat = this.room.dustPoints.material as THREE.PointsMaterial;
-    dustMat.opacity = preset.dustCount > 0 ? 0.34 : 0;
+    dustMat.opacity = preset.dustCount > 0 ? 0.24 : 0;
+
+    if (settings.karakter_modu !== prevMode) {
+      this.syncCharacterVisibility();
+    }
+  }
+
+  public unlockAudio(): void {
+    this.audio.unlock();
+  }
+
+  public subscribeVoices(cb: (voices: VoiceOptionInfo[]) => void): () => void {
+    return this.audio.subscribeVoices(cb);
+  }
+
+  public testOpponentVoice(): 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none' {
+    const opp = this.selectedOpponent;
+    this.opponentTalking = true;
+    return this.audio.testVoice(opp.id, opp.ad, {
+      onStart: () => {
+        this.opponentTalking = true;
+      },
+      onEnd: () => {
+        this.opponentTalking = false;
+      },
+    });
+  }
+
+  public getGlbNames(): Record<CharacterKey, string> {
+    return { ...this.glbNames };
+  }
+
+  public async uploadCharacterGlb(key: CharacterKey, file: File): Promise<boolean> {
+    const loaded = await loadGlbFromBlob(file, { castShadow: true, receiveShadow: true });
+    if (!loaded || this.disposed) return false;
+    await saveStoredCharacterGlb({ key, fileName: file.name, blob: file, updatedAt: Date.now() });
+    this.registerGlbModel(key, loaded, file.name);
+    this.syncCharacterVisibility();
+    this.notifyAssetsChanged();
+    return true;
+  }
+
+  public async clearCharacterGlb(key: CharacterKey): Promise<void> {
+    await deleteStoredCharacterGlb(key);
+    const prev = this.glbModels[key];
+    if (prev) {
+      this.scene.remove(prev.scene);
+      delete this.glbModels[key];
+    }
+    this.glbNames[key] = '';
+    this.syncCharacterVisibility();
+    this.notifyAssetsChanged();
+  }
+
+  public async uploadOpponentVoices(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    files: FileList | File[],
+  ): Promise<number> {
+    const count = await this.audio.addCustomVoiceFiles(opponentId, files);
+    this.notifyAssetsChanged();
+    return count;
+  }
+
+  public getVoiceClipsMeta(opponentId: 'can' | 'deniz' | 'kerem'): CustomVoiceMeta[] {
+    return this.audio.getVoiceClipsMeta(opponentId);
+  }
+
+  public async previewVoiceClip(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    clipId: string,
+  ): Promise<boolean> {
+    return this.audio.previewVoiceClip(opponentId, clipId, {
+      onStart: () => {
+        this.opponentTalking = true;
+      },
+      onEnd: () => {
+        this.opponentTalking = false;
+      },
+    });
+  }
+
+  public async updateVoiceClipSubtitle(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    clipId: string,
+    subtitle: string,
+  ): Promise<void> {
+    await this.audio.updateVoiceClipSubtitle(opponentId, clipId, subtitle);
+  }
+
+  public async deleteVoiceClip(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    clipId: string,
+  ): Promise<void> {
+    await this.audio.deleteVoiceClip(opponentId, clipId);
+  }
+
+  public getCustomVoiceCount(opponentId?: 'can' | 'deniz' | 'kerem'): number {
+    return this.audio.getCustomVoiceCount(opponentId ?? this.selectedOpponent.id);
+  }
+
+  public async clearCustomVoices(opponentId?: 'can' | 'deniz' | 'kerem'): Promise<void> {
+    await this.audio.clearCustomVoices(opponentId ?? this.selectedOpponent.id);
+  }
+
+  public getCustomSfxNames(): Record<CustomSfxKey, string> {
+    return this.audio.getCustomSfxNames();
+  }
+
+  public async uploadCustomSfx(key: CustomSfxKey, file: File): Promise<boolean> {
+    return this.audio.setCustomSfx(key, file);
+  }
+
+  public async clearCustomSfx(key: CustomSfxKey): Promise<void> {
+    await this.audio.clearCustomSfx(key);
   }
 
   public resetMatch(): void {
@@ -551,7 +837,8 @@ export class TableTennisEngine {
     this.subtitle = null;
     this.subtitleTimer = 0;
     this.oppState = 'play';
-    this.oppPos.set(0, 0, -TABLE_HALF_L - 0.62);
+    this.oppPos.set(0, 0, OPPONENT_SAFE_BACK_Z);
+    this.syncOpponentTransform(0);
     this.oppTargetX = 0;
     this.oppServeTimer = 0.9;
     this.ballPickupHeld = false;
@@ -748,9 +1035,10 @@ export class TableTennisEngine {
     this.matchPhase = 'top_alma';
     this.ballInFloorPickup = true;
     this.ballPickupHeld = false;
-    // Choose a clearly visible side spot near the left side of the table (matches Reference 3!)
-    const sideX = this.ballPos.x > 0.3 ? 1.12 : -1.08;
-    const clampedZ = THREE.MathUtils.clamp(this.ballPos.z, -1.65, -0.45);
+    // Place floor pickup ball cleanly in the open side corridor (never under the table!)
+    const sideSign = this.ballPos.x >= 0 ? 1 : -1;
+    const sideX = sideSign * (OPPONENT_SAFE_SIDE_X + 0.08);
+    const clampedZ = THREE.MathUtils.clamp(this.ballPos.z, -1.65, -0.58);
     this.floorBallPos.set(sideX, BALL_RADIUS, clampedZ);
     this.oppState = 'to_ball';
     this.oppBendTimer = 0;
@@ -767,12 +1055,25 @@ export class TableTennisEngine {
     if (this.lastPointWinner === 'player') this.lastLineWinIdx = idx;
     else this.lastLineLoseIdx = idx;
 
-    const text = pool[idx];
+    const fallbackText = pool[idx];
+    const spoken = this.audio.speakOpponentLine(opp.id, fallbackText, {
+      onStart: () => {
+        this.opponentTalking = true;
+      },
+      onEnd: () => {
+        this.opponentTalking = false;
+        if (this.subtitle && this.subtitleTimer > 0.4) {
+          this.subtitleTimer = 0.4;
+        }
+      },
+    });
     if (this.settings.altyazi_acik) {
-      this.subtitle = { speaker: opp.ad, text, active: true };
-      this.subtitleTimer = 2.8;
+      this.subtitle = { speaker: opp.ad, text: spoken.text, active: true };
+      this.subtitleTimer = Math.max(3.2, spoken.text.length * 0.085 + 1.4);
     }
-    this.audio.speakTurkishLine(text);
+    if (spoken.mode === 'none' || spoken.mode === 'subtitle_only') {
+      this.opponentTalking = false;
+    }
     this.emitHud();
   }
 
@@ -798,8 +1099,8 @@ export class TableTennisEngine {
       this.desiredCamPos.set(0, 1.5, 2.72);
       this.desiredCamLook.set(0, 0.96, -0.45);
     } else if (this.mode === 'editor') {
-      this.desiredCamPos.set(0.18, 1.32, 4.35);
-      this.desiredCamLook.set(0.05, 0.98, 1.1);
+      this.desiredCamPos.set(0.24, 1.18, 5.48);
+      this.desiredCamLook.set(0.22, 0.88, 1.15);
     } else {
       // First-person match camera closely matching References 2 & 3
       this.desiredCamPos.set(0, 1.44, 2.28);
@@ -888,9 +1189,37 @@ export class TableTennisEngine {
     // Subtle dust motes drift
     this.room.dustPoints.position.y = Math.sin(this.simTime * 0.45) * 0.06;
 
+    // Step active GLB animation mixers (or gentle breathing bob when clip-less)
+    const activeOppGlb = this.glbModels[this.selectedOpponent.id];
+    if (activeOppGlb?.scene.visible) {
+      if (activeOppGlb.mixer && activeOppGlb.animations.length > 0) {
+        activeOppGlb.mixer.update(dt);
+      } else {
+        const baseY = Number(activeOppGlb.scene.userData.baseY ?? 0);
+        activeOppGlb.scene.position.y = baseY + Math.sin(this.simTime * 2.1) * 0.008;
+      }
+    }
+    const playerGlb = this.glbModels.player;
+    if (playerGlb?.scene.visible) {
+      if (playerGlb.mixer && playerGlb.animations.length > 0) {
+        playerGlb.mixer.update(dt);
+      } else {
+        const baseY = Number(playerGlb.scene.userData.baseY ?? 0);
+        playerGlb.scene.position.y = baseY + Math.sin(this.simTime * 2.1) * 0.008;
+      }
+    }
+    if (this.externalHandGlb?.mixer) {
+      this.externalHandGlb.mixer.update(dt);
+    }
+
     // Mode-specific updates
     if (this.mode === 'title') {
+      this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, dt * 6);
       this.opponentChar.setPoseIdle(this.simTime, true);
+      if (this.oppAnimKind !== 'idle') {
+        this.oppAnimKind = 'idle';
+        playMatchingGlbClip(activeOppGlb ?? null, 'idle');
+      }
       // Gentle cinematic sway on the Title Screen camera
       this.desiredCamPos.set(Math.sin(this.simTime * 0.25) * 0.16, 1.5, 2.72);
       this.desiredCamLook.set(0, 0.96, -0.45);
@@ -909,12 +1238,16 @@ export class TableTennisEngine {
       if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) {
         this.editorRotY += dt * 1.9;
       }
-      this.editorChar.root.rotation.y = THREE.MathUtils.damp(
+      const nextRot = THREE.MathUtils.damp(
         this.editorChar.root.rotation.y,
         this.editorRotY,
         9,
         dt,
       );
+      this.editorChar.root.rotation.set(0, nextRot, 0);
+      if (playerGlb) {
+        playerGlb.scene.rotation.set(0, nextRot, 0);
+      }
       this.editorChar.setPoseIdle(this.simTime, false);
       this.room.turntableRingMesh.rotation.z = this.simTime * 0.12;
     } else if (this.mode === 'playing') {
@@ -985,7 +1318,7 @@ export class TableTennisEngine {
 
     // Update foreground player racket smoothly
     const rx = THREE.MathUtils.clamp(this.pointerNDC.x * 0.92, -0.95, 0.95);
-    const ry = THREE.MathUtils.clamp(TABLE_HEIGHT + 0.14 + this.pointerNDC.y * 0.34, TABLE_HEIGHT + 0.04, TABLE_HEIGHT + 0.56);
+    const ry = THREE.MathUtils.clamp(TABLE_HEIGHT + 0.21 + this.pointerNDC.y * 0.28, TABLE_HEIGHT + 0.04, TABLE_HEIGHT + 0.56);
     const rz = TABLE_HALF_L + 0.24 - (this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) * 0.22 : 0);
     this.racketTargetPos.set(rx, ry, rz);
     this.racketPos.lerp(this.racketTargetPos, 1 - Math.exp(-18 * dt));
@@ -1143,19 +1476,36 @@ export class TableTennisEngine {
     const diff = this.oppTargetX - this.oppPos.x;
     const step = THREE.MathUtils.clamp(diff, -speed * dt, speed * dt);
     this.oppPos.x += step;
-    this.oppPos.z = THREE.MathUtils.lerp(this.oppPos.z, -TABLE_HALF_L - 0.62, dt * 4);
-    this.opponentChar.root.position.copy(this.oppPos);
-    this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 8);
+    this.oppPos.z = THREE.MathUtils.lerp(this.oppPos.z, OPPONENT_SAFE_BACK_Z, dt * 4);
+    const nextYaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 8);
+    this.syncOpponentTransform(nextYaw);
 
+    this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, Math.min(1, dt * 10));
     const movedSpeed = Math.abs(this.oppPos.x - prevX) / Math.max(0.001, dt);
+    const activeOppGlb = this.glbModels[this.selectedOpponent.id] ?? null;
     if (this.oppSwingTimer > 0) {
-      this.opponentChar.setPoseSwing(1 - this.oppSwingTimer / 0.28, this.oppForehand);
+      const swingAmt = 1 - this.oppSwingTimer / 0.28;
+      this.opponentChar.setPoseSwing(swingAmt, this.oppForehand);
+      if (this.oppAnimKind !== 'hit') {
+        this.oppAnimKind = 'hit';
+        playMatchingGlbClip(activeOppGlb, 'hit');
+      }
     } else if (movedSpeed > 0.25) {
       this.oppWalkPhase += dt * (movedSpeed * 4.5);
-      this.opponentChar.setPoseWalk(this.oppWalkPhase, Math.min(1, movedSpeed / 2.2));
+      const ratio = Math.min(1, movedSpeed / 2.2);
+      this.opponentChar.setPoseWalk(this.oppWalkPhase, ratio);
+      if (this.oppAnimKind !== 'walk') {
+        this.oppAnimKind = 'walk';
+        playMatchingGlbClip(activeOppGlb, 'walk');
+      }
     } else {
       this.opponentChar.setPoseIdle(this.simTime, true);
+      if (this.oppAnimKind !== 'idle') {
+        this.oppAnimKind = 'idle';
+        playMatchingGlbClip(activeOppGlb, 'idle');
+      }
     }
+    this.opponentChar.setTalking(this.opponentTalking, this.simTime);
 
     // Opponent strikes the ball cleanly when it arrives near opponent side
     if (
@@ -1182,9 +1532,15 @@ export class TableTennisEngine {
     const walkSpeed = 2.05;
 
     if (this.oppState === 'to_ball') {
-      const targetX = this.floorBallPos.x < 0 ? this.floorBallPos.x + 0.18 : this.floorBallPos.x - 0.18;
-      const targetZ = this.floorBallPos.z - 0.22;
-      _v2.set(targetX - this.oppPos.x, 0, targetZ - this.oppPos.z);
+      const rawTargetX = this.floorBallPos.x;
+      const rawTargetZ = this.floorBallPos.z - 0.16;
+      const waypoint = computeSideCorridorWaypoint(
+        this.oppPos.x,
+        this.oppPos.z,
+        rawTargetX,
+        rawTargetZ,
+      );
+      _v2.set(waypoint.x - this.oppPos.x, 0, waypoint.z - this.oppPos.z);
       const dist = _v2.length();
 
       // Ball rolls gently to rest at floorBallPos
@@ -1193,16 +1549,18 @@ export class TableTennisEngine {
       if (dist > 0.08) {
         _v2.normalize();
         this.oppPos.addScaledVector(_v2, Math.min(dist, walkSpeed * dt));
-        this.opponentChar.root.position.copy(this.oppPos);
         const targetYaw = Math.atan2(_v2.x, _v2.z);
-        this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(
-          this.opponentChar.root.rotation.y,
-          targetYaw * 0.55,
-          dt * 6,
-        );
+        const yaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, targetYaw * 0.55, dt * 6);
+        this.syncOpponentTransform(yaw);
         this.oppWalkPhase += dt * 9.5;
         this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
-      } else {
+        if (this.oppAnimKind !== 'walk') {
+          this.oppAnimKind = 'walk';
+          playMatchingGlbClip(this.glbModels[this.selectedOpponent.id] ?? null, 'walk');
+        }
+      } else if (
+        Math.hypot(this.oppPos.x - rawTargetX, this.oppPos.z - rawTargetZ) <= 0.25
+      ) {
         this.oppState = 'bend_pickup';
         this.oppBendTimer = 0;
         this.triggerOpponentVoiceLine();
@@ -1212,12 +1570,13 @@ export class TableTennisEngine {
 
     if (this.oppState === 'bend_pickup') {
       this.oppBendTimer += dt;
-      // Smoothly turn face toward player camera while bending down (Reference 3!)
-      this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(
+      // Smoothly turn face toward player camera while squatting with knees bent
+      const yaw = THREE.MathUtils.lerp(
         this.opponentChar.root.rotation.y,
         this.oppPos.x < 0 ? 0.36 : -0.36,
         dt * 8,
       );
+      this.syncOpponentTransform(yaw);
 
       let bendAmount = 0;
       if (this.oppBendTimer < 0.6) {
@@ -1233,6 +1592,11 @@ export class TableTennisEngine {
       }
 
       this.opponentChar.setPoseBendPickup(bendAmount, bendAmount);
+      this.opponentChar.setTalking(this.opponentTalking, this.simTime);
+      if (this.oppAnimKind !== 'pickup') {
+        this.oppAnimKind = 'pickup';
+        playMatchingGlbClip(this.glbModels[this.selectedOpponent.id] ?? null, 'pickup');
+      }
       if (this.ballPickupHeld) {
         this.ballPos.set(
           this.oppPos.x + (this.oppPos.x < 0 ? -0.14 : 0.14),
@@ -1247,22 +1611,20 @@ export class TableTennisEngine {
 
     if (this.oppState === 'return_serve') {
       const targetX = 0;
-      const targetZ = -TABLE_HALF_L - 0.62;
-      _v2.set(targetX - this.oppPos.x, 0, targetZ - this.oppPos.z);
+      const targetZ = OPPONENT_SAFE_BACK_Z;
+      const waypoint = computeSideCorridorWaypoint(this.oppPos.x, this.oppPos.z, targetX, targetZ);
+      _v2.set(waypoint.x - this.oppPos.x, 0, waypoint.z - this.oppPos.z);
       const dist = _v2.length();
       if (dist > 0.08) {
         _v2.normalize();
         this.oppPos.addScaledVector(_v2, Math.min(dist, walkSpeed * 1.1 * dt));
-        this.opponentChar.root.position.copy(this.oppPos);
-        this.opponentChar.root.rotation.y = THREE.MathUtils.lerp(
-          this.opponentChar.root.rotation.y,
-          0,
-          dt * 7,
-        );
+        const yaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 7);
+        this.syncOpponentTransform(yaw);
         this.oppWalkPhase += dt * 9.5;
         this.opponentChar.setPoseWalk(this.oppWalkPhase, 0.9);
+        this.opponentChar.setTalking(this.opponentTalking, this.simTime);
         this.ballPos.set(this.oppPos.x + 0.14, 0.92, this.oppPos.z + 0.2);
-      } else {
+      } else if (Math.hypot(this.oppPos.x - targetX, this.oppPos.z - targetZ) <= 0.16) {
         this.oppState = 'play';
         this.ballInFloorPickup = false;
         this.ballPickupHeld = false;
@@ -1297,6 +1659,7 @@ export class TableTennisEngine {
     this.unbindEvents();
     this.audio.dispose();
     this.room.dispose();
+    this.assetListeners.clear();
     this.opponentChar.dispose();
     this.editorChar.dispose();
     this.fpRacket.dispose();

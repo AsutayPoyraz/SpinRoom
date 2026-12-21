@@ -16,9 +16,13 @@ import {
   saveCharacterData,
   saveGameSettings,
 } from './game/data';
+import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
 import type {
   CharacterData,
+  CharacterKey,
+  CustomSfxKey,
+  CustomVoiceMeta,
   GameSettings,
   MatchHudSnapshot,
   OpponentProfile,
@@ -40,6 +44,14 @@ const INITIAL_HUD: MatchHudSnapshot = {
   puan_mesaji: '',
 };
 
+const EMPTY_GLB_NAMES: Record<CharacterKey, string> = { can: '', deniz: '', kerem: '', player: '' };
+const EMPTY_SFX_NAMES: Record<CustomSfxKey, string> = {
+  table_hit: '',
+  paddle_hit: '',
+  net_hit: '',
+  floor_bounce: '',
+};
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<TableTennisEngine | null>(null);
@@ -52,6 +64,26 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [hud, setHud] = useState<MatchHudSnapshot>(INITIAL_HUD);
+  const [availableVoices, setAvailableVoices] = useState<VoiceOptionInfo[]>([]);
+  const [glbNames, setGlbNames] = useState<Record<CharacterKey, string>>(EMPTY_GLB_NAMES);
+  const [voiceClips, setVoiceClips] = useState<Record<'can' | 'deniz' | 'kerem', CustomVoiceMeta[]>>({
+    can: [],
+    deniz: [],
+    kerem: [],
+  });
+  const [customSfxNames, setCustomSfxNames] = useState<Record<CustomSfxKey, string>>(EMPTY_SFX_NAMES);
+
+  const syncEngineAssets = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setGlbNames(eng.getGlbNames());
+    setVoiceClips({
+      can: eng.getVoiceClipsMeta('can'),
+      deniz: eng.getVoiceClipsMeta('deniz'),
+      kerem: eng.getVoiceClipsMeta('kerem'),
+    });
+    setCustomSfxNames(eng.getCustomSfxNames());
+  }, []);
 
   const modeRef = useRef<ScreenMode>(mode);
   const draftRef = useRef<CharacterData>(draftCharacter);
@@ -82,6 +114,14 @@ export default function App() {
     });
     engineRef.current = engine;
 
+    const unsubVoices = engine.subscribeVoices((list) => {
+      setAvailableVoices(list);
+    });
+    const unsubAssets = engine.subscribeAssetChanges(() => {
+      syncEngineAssets();
+    });
+    syncEngineAssets();
+
     // Support ?autostart=1 to jump directly into the match
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
@@ -90,10 +130,12 @@ export default function App() {
     }
 
     return () => {
+      unsubVoices();
+      unsubAssets();
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [syncEngineAssets]);
 
   const handleSelectOpponent = useCallback((opp: OpponentProfile) => {
     setSelectedOpponent(opp);
@@ -110,6 +152,7 @@ export default function App() {
       document.activeElement.blur();
     }
     setSettingsOpen(false);
+    engineRef.current?.unlockAudio();
     engineRef.current?.setTargetScore(targetScore);
     engineRef.current?.setOpponent(selectedOpponent);
     engineRef.current?.setMode('playing');
@@ -283,6 +326,10 @@ export default function App() {
           onRestart={handleRestartMatch}
           onReturnMenu={handleReturnMenu}
           onServeNow={handleServeNow}
+          onOpenSettings={() => {
+            syncEngineAssets();
+            setSettingsOpen(true);
+          }}
         />
       )}
 
@@ -300,7 +347,51 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          opponent={selectedOpponent}
+          voices={availableVoices}
+          glbNames={glbNames}
+          voiceClips={voiceClips}
+          customSfxNames={customSfxNames}
           onChange={handleSettingsChange}
+          onTestVoice={() => engineRef.current?.testOpponentVoice() ?? 'none'}
+          onUploadVoices={async (oppId, files) => {
+            const added = (await engineRef.current?.uploadOpponentVoices(oppId, files)) ?? 0;
+            syncEngineAssets();
+            return added;
+          }}
+          onClearVoices={async (oppId) => {
+            await engineRef.current?.clearCustomVoices(oppId);
+            syncEngineAssets();
+          }}
+          onPreviewClip={async (oppId, clipId) =>
+            (await engineRef.current?.previewVoiceClip(oppId, clipId)) ?? false
+          }
+          onUpdateClipSubtitle={async (oppId, clipId, subtitle) => {
+            await engineRef.current?.updateVoiceClipSubtitle(oppId, clipId, subtitle);
+            syncEngineAssets();
+          }}
+          onDeleteClip={async (oppId, clipId) => {
+            await engineRef.current?.deleteVoiceClip(oppId, clipId);
+            syncEngineAssets();
+          }}
+          onUploadGlb={async (key, file) => {
+            const ok = (await engineRef.current?.uploadCharacterGlb(key, file)) ?? false;
+            syncEngineAssets();
+            return ok;
+          }}
+          onClearGlb={async (key) => {
+            await engineRef.current?.clearCharacterGlb(key);
+            syncEngineAssets();
+          }}
+          onUploadSfx={async (key, file) => {
+            const ok = (await engineRef.current?.uploadCustomSfx(key, file)) ?? false;
+            syncEngineAssets();
+            return ok;
+          }}
+          onClearSfx={async (key) => {
+            await engineRef.current?.clearCustomSfx(key);
+            syncEngineAssets();
+          }}
           onClose={() => setSettingsOpen(false)}
         />
       )}

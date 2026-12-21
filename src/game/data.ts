@@ -18,23 +18,26 @@ export const OPPONENTS: OpponentProfile[] = [
     rozet_text: '#dcfce7',
     portre: '/assets/portraits/can.jpg',
     replikler_oyuncu_kazandi: [
-      'Harika vuruş, yakalayamadım!',
-      'Bu tur çok iyiydin!',
-      'Tebrikler, güzel sayı!',
-      'Böyle devam edersen işim zor.',
+      'Harika vuruş... gerçekten yakalayamadım!',
+      'Bu tur... çok iyiydin!',
+      'Güzel sayı, tebrikler.',
+      'Böyle devam edersen işim zor... hazır olayım.',
     ],
     replikler_rakip_kazandi: [
-      'Güzel ralli oldu!',
-      'Bir sayı daha kaptım.',
+      'Güzel ralli oldu, keyifliydi!',
+      'Bir sayı daha kaptım... devam!',
       'Sabırlı oynamak işe yarıyor.',
-      'Hazır mısın? Top bende.',
+      'Hazır mısın? Şimdi benim sıram.',
     ],
     skinHex: '#e6bfa3',
-    hairHex: '#6c4d35',
+    hairHex: '#7a5638',
     hairStyle: 1,
-    shirtHex: '#3f7648',
-    shirtAccentHex: '#315d39',
-    shortsHex: '#1f2329',
+    shirtHex: '#3f7c48',
+    shirtAccentHex: '#326339',
+    shortsHex: '#30353d',
+    sockHex: '#f1f3f6',
+    shoeUpperHex: '#f2f4f7',
+    shoeAccentHex: '#cfd4dc',
     eyeHex: '#5b87a4',
   },
   {
@@ -51,23 +54,26 @@ export const OPPONENTS: OpponentProfile[] = [
     rozet_text: '#fef3c7',
     portre: '/assets/portraits/deniz.jpg',
     replikler_oyuncu_kazandi: [
-      'Bu tur iyiydin!',
-      'İyi vuruş!',
-      'Keskin köşe, helal olsun.',
-      'Tam zamanında karşıladın!',
+      'Bu tur... gerçekten iyiydin!',
+      'İyi vuruş, hakkını vereyim.',
+      'Keskin köşe... helal olsun.',
+      'Tam zamanında karşıladın, tebrikler.',
     ],
     replikler_rakip_kazandi: [
       'Dengeli oyun kazandırır.',
-      'Fena değildi, bir daha deneyelim.',
+      'Fena değildi... bir daha deneyelim.',
       'Ritim bende şimdi.',
-      'İyi mücadele, devam!',
+      'İyi mücadele... hadi devam!',
     ],
     skinHex: '#d9b091',
-    hairHex: '#2f2017',
+    hairHex: '#2b1e16',
     hairStyle: 0,
-    shirtHex: '#1e505e',
-    shirtAccentHex: '#183f4b',
-    shortsHex: '#181b20',
+    shirtHex: '#1d5663',
+    shirtAccentHex: '#17434e',
+    shortsHex: '#191c22',
+    sockHex: '#f0f2f5',
+    shoeUpperHex: '#f2f4f7',
+    shoeAccentHex: '#1e3557',
     eyeHex: '#4f3524',
   },
   {
@@ -84,23 +90,26 @@ export const OPPONENTS: OpponentProfile[] = [
     rozet_text: '#fee2e2',
     portre: '/assets/portraits/kerem.jpg',
     replikler_oyuncu_kazandi: [
-      'Vay be, bunu nasıl çıkardın?',
+      'Vay be... bunu nasıl çıkardın?',
       'Şimdi ciddileşiyorum!',
       'Sağlam refleks, tebrikler.',
-      'Bir dahaki sefere o top geçmez!',
+      'Bir dahaki sefere... o top geçmez!',
     ],
     replikler_rakip_kazandi: [
       'Hızımı yakalaman lazım!',
-      'Sert smaç, temiz sayı.',
+      'Sert smaç... temiz sayı.',
       'Tempo yükseliyor, hazır ol!',
-      'İşte bu! Devam edelim.',
+      'İşte bu. Şimdi benim sıram.',
     ],
     skinHex: '#8d5b3e',
-    hairHex: '#181412',
+    hairHex: '#151210',
     hairStyle: 2,
-    shirtHex: '#9f2a2b',
-    shirtAccentHex: '#222428',
-    shortsHex: '#17191d',
+    shirtHex: '#1f2228',
+    shirtAccentHex: '#b2292d',
+    shortsHex: '#17191e',
+    sockHex: '#181b20',
+    shoeUpperHex: '#1c1f24',
+    shoeAccentHex: '#363b42',
     eyeHex: '#281b14',
   },
 ];
@@ -146,20 +155,30 @@ export const CHARACTER_OPTIONS = {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   grafik_kalitesi: 'Yüksek',
+  karakter_modu: 'articulated_3d',
+  konusma_modu: 'auto_tts',
   ses_acik: true,
   altyazi_acik: true,
   sesli_replik: true,
+  secili_ses_uri: '',
   iki_fark_sarti: false,
 };
 
 export const GRAPHICS_PRESETS: Record<
   GraphicsQuality,
-  { pixelRatioCap: number; shadows: boolean; shadowSize: number; fogDensity: number; dustCount: number }
+  {
+    pixelRatioCap: number;
+    shadows: boolean;
+    shadowSize: number;
+    fogDensity: number;
+    dustCount: number;
+    lightShafts: boolean;
+  }
 > = {
-  'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, fogDensity: 0.015, dustCount: 0 },
-  'Orta': { pixelRatioCap: 1.25, shadows: true, shadowSize: 1024, fogDensity: 0.012, dustCount: 24 },
-  'Yüksek': { pixelRatioCap: 1.75, shadows: true, shadowSize: 1024, fogDensity: 0.01, dustCount: 42 },
-  'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, fogDensity: 0.008, dustCount: 64 },
+  'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, fogDensity: 0.014, dustCount: 0, lightShafts: false },
+  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, fogDensity: 0.011, dustCount: 24, lightShafts: false },
+  'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 1024, fogDensity: 0.0085, dustCount: 44, lightShafts: true },
+  'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
 };
 
 export function loadCharacterData(): CharacterData {
@@ -189,9 +208,21 @@ export function loadGameSettings(): GameSettings {
     const raw = window.localStorage.getItem(STORAGE_KEY_SETTINGS);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    const validMode =
+      parsed.karakter_modu === 'articulated_3d' || parsed.karakter_modu === 'glb'
+        ? parsed.karakter_modu
+        : DEFAULT_SETTINGS.karakter_modu;
+    const validSpeech =
+      parsed.konusma_modu === 'auto_tts' ||
+      parsed.konusma_modu === 'uploaded_only' ||
+      parsed.konusma_modu === 'subtitle_only'
+        ? parsed.konusma_modu
+        : DEFAULT_SETTINGS.konusma_modu;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      karakter_modu: validMode,
+      konusma_modu: validSpeech,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

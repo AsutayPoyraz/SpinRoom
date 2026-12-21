@@ -1,21 +1,455 @@
 /**
- * Procedural Web Audio synthesizer for realistic table tennis sounds
- * plus optional browser SpeechSynthesis for Turkish opponent voice lines.
+ * Physical-acoustic Table Tennis audio & natural Turkish voice manager.
+ *
+ * Speech Priority & 3-Mode Selector (`konusma_modu`):
+ *  - 'auto_tts'      : Uploaded IndexedDB clips -> /audio/voices/{id}/ -> Turkish Web Speech TTS
+ *  - 'uploaded_only' : Uploaded IndexedDB clips -> /audio/voices/{id}/ (TTS silenced; subtitles shown)
+ *  - 'subtitle_only' : All speech audio silenced (subtitles shown)
  */
+
+import {
+  clearOpponentStoredVoices,
+  deleteStoredSfx,
+  deleteStoredVoiceClip,
+  getAllStoredSfx,
+  getStoredVoiceClips,
+  saveStoredSfx,
+  saveStoredVoiceClip,
+  updateStoredVoiceSubtitle,
+  type StoredVoiceClip,
+} from './storageDb';
+import type { CustomSfxKey, CustomVoiceMeta, SpeechMode } from './types';
+
+export interface VoiceOptionInfo {
+  uri: string;
+  name: string;
+  lang: string;
+  isTurkish: boolean;
+  score: number;
+}
+
+export interface SpeechCallbacks {
+  onStart?: () => void;
+  onEnd?: () => void;
+}
+
+interface LoadedVoiceEntry {
+  meta: CustomVoiceMeta;
+  blob: Blob;
+  buffer: AudioBuffer | null;
+}
+
+const PERSONA_TUNING: Record<string, { pitch: number; rate: number }> = {
+  can: { pitch: 1.06, rate: 1.04 },
+  deniz: { pitch: 0.98, rate: 1.0 },
+  kerem: { pitch: 0.86, rate: 0.96 },
+};
+
+const NATURAL_VOICE_KEYWORDS = ['natural', 'neural', 'online', 'google', 'microsoft', 'emel', 'ahmet'];
+
+function scoreVoice(v: SpeechSynthesisVoice): number {
+  const lang = (v.lang || '').toLowerCase();
+  const name = (v.name || '').toLowerCase();
+  let score = 0;
+  if (lang === 'tr-tr') score += 100;
+  else if (lang.startsWith('tr')) score += 80;
+  else if (name.includes('turkish') || name.includes('türkçe')) score += 70;
+  else return -1;
+
+  for (let i = 0; i < NATURAL_VOICE_KEYWORDS.length; i++) {
+    if (name.includes(NATURAL_VOICE_KEYWORDS[i])) {
+      score += 30 - i * 2;
+    }
+  }
+  if (!v.localService) score += 6;
+  return score;
+}
+
+async function audioFileExists(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    if (!res.ok) return false;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function makeClipId(): string {
+  return `vc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function guessSubtitleFromFileName(fileName: string): string {
+  return fileName
+    .replace(/\.(mp3|wav|ogg|m4a)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+}
 
 export class TableTennisAudio {
   private ctx: AudioContext | null = null;
-  private enabled = true;
+  private masterGain: GainNode | null = null;
+  private reverbNode: ConvolverNode | null = null;
+  private reverbSend: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private sfxEnabled = true;
   private voiceEnabled = true;
+  private speechMode: SpeechMode = 'auto_tts';
+  private preferredVoiceURI = '';
+
+  private sfxBuffers: Partial<Record<CustomSfxKey, AudioBuffer>> = {};
+  private customSfxBlobs = new Map<CustomSfxKey, { name: string; blob: Blob }>();
+  private folderVoiceBuffers = new Map<string, AudioBuffer[]>();
+  private customVoiceEntries = new Map<string, LoadedVoiceEntry[]>();
+  private lastVoiceIdx = new Map<string, number>();
+  private assetsPreloaded = false;
+  private persistedLoaded = false;
+
+  private cachedVoices: SpeechSynthesisVoice[] = [];
+  private activeSpeechTimer: number | null = null;
+  private activeBufferSource: AudioBufferSourceNode | null = null;
+  private speechUnlocked = false;
+  private onVoicesListeners = new Set<(voices: VoiceOptionInfo[]) => void>();
+  private onClipsListeners = new Set<() => void>();
+  private boundVoicesChanged: (() => void) | null = null;
+
+  constructor() {
+    this.initSpeechVoicesListener();
+  }
+
+  private initSpeechVoicesListener(): void {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    const refresh = () => {
+      try {
+        const list = synth.getVoices();
+        if (list && list.length > 0) {
+          this.cachedVoices = list;
+          const formatted = this.getAvailableVoices();
+          this.onVoicesListeners.forEach((cb) => cb(formatted));
+        }
+      } catch {
+        // ignore browser quirks
+      }
+    };
+    refresh();
+    this.boundVoicesChanged = refresh;
+    synth.addEventListener?.('voiceschanged', refresh);
+    if ('onvoiceschanged' in synth && !synth.onvoiceschanged) {
+      synth.onvoiceschanged = refresh;
+    }
+  }
+
+  public subscribeVoices(cb: (voices: VoiceOptionInfo[]) => void): () => void {
+    this.onVoicesListeners.add(cb);
+    cb(this.getAvailableVoices());
+    return () => {
+      this.onVoicesListeners.delete(cb);
+    };
+  }
+
+  public subscribeClipChanges(cb: () => void): () => void {
+    this.onClipsListeners.add(cb);
+    return () => {
+      this.onClipsListeners.delete(cb);
+    };
+  }
+
+  private notifyClipsChanged(): void {
+    this.onClipsListeners.forEach((cb) => cb());
+  }
+
+  public async loadPersistedAssets(): Promise<void> {
+    if (this.persistedLoaded) return;
+    this.persistedLoaded = true;
+
+    // Restore persisted voice clips from IndexedDB (decode buffers lazily or now if ctx exists)
+    const clips = await getStoredVoiceClips();
+    for (const c of clips) {
+      const list = this.customVoiceEntries.get(c.opponentId) ?? [];
+      list.push({
+        meta: {
+          id: c.id,
+          opponentId: c.opponentId,
+          fileName: c.fileName,
+          subtitle: c.subtitle,
+          duration: c.duration,
+          createdAt: c.createdAt,
+        },
+        blob: c.blob,
+        buffer: null,
+      });
+      this.customVoiceEntries.set(c.opponentId, list);
+    }
+
+    // Restore persisted custom SFX
+    const sfxList = await getAllStoredSfx();
+    for (const s of sfxList) {
+      this.customSfxBlobs.set(s.key, { name: s.fileName, blob: s.blob });
+    }
+
+    this.notifyClipsChanged();
+  }
+
+  public getAvailableVoices(): VoiceOptionInfo[] {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
+    if (this.cachedVoices.length === 0) {
+      try {
+        this.cachedVoices = window.speechSynthesis.getVoices() || [];
+      } catch {
+        this.cachedVoices = [];
+      }
+    }
+    const items: VoiceOptionInfo[] = this.cachedVoices.map((v) => {
+      const s = scoreVoice(v);
+      return {
+        uri: v.voiceURI,
+        name: v.name,
+        lang: v.lang,
+        isTurkish: s >= 0,
+        score: s,
+      };
+    });
+    items.sort((a, b) => {
+      if (a.isTurkish !== b.isTurkish) return a.isTurkish ? -1 : 1;
+      if (b.score !== a.score) return b.score - a.score;
+      return a.name.localeCompare(b.name, 'tr');
+    });
+    return items;
+  }
+
+  private pickBestTurkishVoice(): SpeechSynthesisVoice | null {
+    if (this.cachedVoices.length === 0 && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        this.cachedVoices = window.speechSynthesis.getVoices() || [];
+      } catch {
+        this.cachedVoices = [];
+      }
+    }
+    if (this.cachedVoices.length === 0) return null;
+
+    if (this.preferredVoiceURI) {
+      const explicit = this.cachedVoices.find((v) => v.voiceURI === this.preferredVoiceURI);
+      if (explicit) return explicit;
+    }
+
+    let best: SpeechSynthesisVoice | null = null;
+    let bestScore = -1;
+    for (const v of this.cachedVoices) {
+      const sc = scoreVoice(v);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = v;
+      }
+    }
+    return best;
+  }
 
   public setEnabled(enabled: boolean): void {
-    this.enabled = enabled;
+    this.sfxEnabled = enabled;
     if (!enabled) this.stopSpeech();
   }
 
   public setVoiceEnabled(enabled: boolean): void {
     this.voiceEnabled = enabled;
     if (!enabled) this.stopSpeech();
+  }
+
+  public setSpeechMode(mode: SpeechMode): void {
+    this.speechMode = mode;
+    if (mode === 'subtitle_only') this.stopSpeech();
+  }
+
+  public setPreferredVoiceURI(uri: string): void {
+    this.preferredVoiceURI = uri;
+  }
+
+  public getCustomVoiceCount(opponentId: string): number {
+    return (this.customVoiceEntries.get(opponentId) ?? []).length;
+  }
+
+  public getVoiceClipsMeta(opponentId: 'can' | 'deniz' | 'kerem'): CustomVoiceMeta[] {
+    return (this.customVoiceEntries.get(opponentId) ?? []).map((e) => ({ ...e.meta }));
+  }
+
+  public getCustomSfxNames(): Record<CustomSfxKey, string> {
+    return {
+      table_hit: this.customSfxBlobs.get('table_hit')?.name ?? '',
+      paddle_hit: this.customSfxBlobs.get('paddle_hit')?.name ?? '',
+      net_hit: this.customSfxBlobs.get('net_hit')?.name ?? '',
+      floor_bounce: this.customSfxBlobs.get('floor_bounce')?.name ?? '',
+    };
+  }
+
+  public async setCustomSfx(key: CustomSfxKey, file: File): Promise<boolean> {
+    this.unlock();
+    if (!this.ctx) return false;
+    try {
+      const ab = await file.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(ab.slice(0));
+      this.sfxBuffers[key] = decoded;
+      this.customSfxBlobs.set(key, { name: file.name, blob: file });
+      await saveStoredSfx({ key, fileName: file.name, blob: file, updatedAt: Date.now() });
+      this.notifyClipsChanged();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async clearCustomSfx(key: CustomSfxKey): Promise<void> {
+    delete this.sfxBuffers[key];
+    this.customSfxBlobs.delete(key);
+    await deleteStoredSfx(key);
+    this.notifyClipsChanged();
+  }
+
+  public async clearCustomVoices(opponentId: 'can' | 'deniz' | 'kerem'): Promise<void> {
+    this.customVoiceEntries.delete(opponentId);
+    await clearOpponentStoredVoices(opponentId);
+    this.notifyClipsChanged();
+  }
+
+  public async deleteVoiceClip(opponentId: 'can' | 'deniz' | 'kerem', clipId: string): Promise<void> {
+    const existing = this.customVoiceEntries.get(opponentId) ?? [];
+    this.customVoiceEntries.set(
+      opponentId,
+      existing.filter((e) => e.meta.id !== clipId),
+    );
+    await deleteStoredVoiceClip(clipId);
+    this.notifyClipsChanged();
+  }
+
+  public async updateVoiceClipSubtitle(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    clipId: string,
+    subtitle: string,
+  ): Promise<void> {
+    const existing = this.customVoiceEntries.get(opponentId) ?? [];
+    const target = existing.find((e) => e.meta.id === clipId);
+    if (target) {
+      target.meta.subtitle = subtitle;
+    }
+    await updateStoredVoiceSubtitle(clipId, subtitle);
+    this.notifyClipsChanged();
+  }
+
+  /**
+   * Decodes user-selected .mp3/.wav/.ogg voice files, stores them in IndexedDB,
+   * and registers them in the Priority 1 voice pool.
+   */
+  public async addCustomVoiceFiles(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    files: FileList | File[],
+  ): Promise<number> {
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+
+    const existing = [...(this.customVoiceEntries.get(opponentId) ?? [])];
+    let added = 0;
+    const arrFiles = Array.from(files);
+
+    for (const f of arrFiles) {
+      try {
+        const ab = await f.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(ab.slice(0));
+        const record: StoredVoiceClip = {
+          id: makeClipId(),
+          opponentId,
+          fileName: f.name,
+          subtitle: guessSubtitleFromFileName(f.name) || 'Özel replik',
+          duration: decoded.duration,
+          blob: f,
+          createdAt: Date.now() + added,
+        };
+        await saveStoredVoiceClip(record);
+        existing.push({
+          meta: {
+            id: record.id,
+            opponentId: record.opponentId,
+            fileName: record.fileName,
+            subtitle: record.subtitle,
+            duration: record.duration,
+            createdAt: record.createdAt,
+          },
+          blob: f,
+          buffer: decoded,
+        });
+        added++;
+      } catch {
+        // skip unsupported or corrupt audio
+      }
+    }
+    this.customVoiceEntries.set(opponentId, existing);
+    if (added > 0) this.notifyClipsChanged();
+    return added;
+  }
+
+  private async ensureEntryDecoded(entry: LoadedVoiceEntry): Promise<AudioBuffer | null> {
+    if (entry.buffer) return entry.buffer;
+    if (!this.ctx) return null;
+    try {
+      const ab = await entry.blob.arrayBuffer();
+      entry.buffer = await this.ctx.decodeAudioData(ab);
+      entry.meta.duration = entry.buffer.duration;
+      return entry.buffer;
+    } catch {
+      return null;
+    }
+  }
+
+  private async decodePendingPersistedBuffers(): Promise<void> {
+    if (!this.ctx) return;
+    for (const [, list] of this.customVoiceEntries) {
+      for (const entry of list) {
+        if (!entry.buffer) {
+          await this.ensureEntryDecoded(entry);
+        }
+      }
+    }
+    for (const [key, item] of this.customSfxBlobs) {
+      if (!this.sfxBuffers[key]) {
+        try {
+          const ab = await item.blob.arrayBuffer();
+          this.sfxBuffers[key] = await this.ctx.decodeAudioData(ab);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  public async previewVoiceClip(
+    opponentId: 'can' | 'deniz' | 'kerem',
+    clipId: string,
+    callbacks: SpeechCallbacks = {},
+  ): Promise<boolean> {
+    this.unlock();
+    const list = this.customVoiceEntries.get(opponentId) ?? [];
+    const entry = list.find((e) => e.meta.id === clipId);
+    if (!entry || !this.ctx) return false;
+    const buf = await this.ensureEntryDecoded(entry);
+    if (!buf) return false;
+    this.stopSpeech();
+    const src = this.playBuffer(buf, 0.92, 1, true);
+    if (!src) return false;
+    this.activeBufferSource = src;
+    callbacks.onStart?.();
+    const finish = () => {
+      if (this.activeBufferSource === src) this.activeBufferSource = null;
+      if (this.activeSpeechTimer !== null) {
+        window.clearTimeout(this.activeSpeechTimer);
+        this.activeSpeechTimer = null;
+      }
+      callbacks.onEnd?.();
+    };
+    src.onended = finish;
+    this.activeSpeechTimer = window.setTimeout(finish, Math.max(1200, buf.duration * 1000 + 300));
+    return true;
   }
 
   public unlock(): void {
@@ -26,172 +460,270 @@ export class TableTennisAudio {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = 0.88;
+        this.masterGain.connect(this.ctx.destination);
+
+        this.reverbNode = this.ctx.createConvolver();
+        this.reverbNode.buffer = this.buildRoomImpulse(this.ctx, 0.24, 3.6);
+        this.reverbSend = this.ctx.createGain();
+        this.reverbSend.gain.value = 0.14;
+        this.reverbNode.connect(this.reverbSend);
+        this.reverbSend.connect(this.masterGain);
+
+        const len = Math.floor(this.ctx.sampleRate * 0.08);
+        this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const ch = this.noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+
+        if (!this.assetsPreloaded) {
+          this.assetsPreloaded = true;
+          this.preloadExternalSamples();
+          this.decodePendingPersistedBuffers();
+        }
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    if (this.ctx) {
+      this.decodePendingPersistedBuffers();
+    }
+
+    if (!this.speechUnlocked && 'speechSynthesis' in window) {
+      this.speechUnlocked = true;
+      try {
+        const synth = window.speechSynthesis;
+        if (synth.paused) synth.resume();
+        const warmup = new SpeechSynthesisUtterance('');
+        warmup.volume = 0;
+        warmup.lang = 'tr-TR';
+        synth.speak(warmup);
+        synth.cancel();
+      } catch {
+        // ignore if unavailable
+      }
+    }
+  }
+
+  private buildRoomImpulse(ctx: AudioContext, duration: number, decay: number): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * duration);
+    const buf = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const data = buf.getChannelData(c);
+      for (let i = 0; i < length; i++) {
+        const env = Math.pow(1 - i / length, decay);
+        data[i] = (Math.random() * 2 - 1) * env * 0.45;
+      }
+    }
+    return buf;
+  }
+
+  private async preloadExternalSamples(): Promise<void> {
+    if (!this.ctx) return;
+    const sfxList: CustomSfxKey[] = ['table_hit', 'paddle_hit', 'net_hit', 'floor_bounce'];
+    for (const key of sfxList) {
+      if (this.customSfxBlobs.has(key)) continue;
+      const url = `/audio/sfx/${key}.wav`;
+      if (await audioFileExists(url)) {
+        try {
+          const resp = await fetch(url);
+          const arr = await resp.arrayBuffer();
+          this.sfxBuffers[key] = await this.ctx.decodeAudioData(arr);
+        } catch {
+          // keep acoustic fallback
+        }
+      }
+    }
+  }
+
+  public async preloadOpponentVoices(opponentId: string): Promise<void> {
+    if (this.folderVoiceBuffers.has(opponentId)) return;
+    this.folderVoiceBuffers.set(opponentId, []);
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    const loaded: AudioBuffer[] = [];
+    for (let i = 1; i <= 10; i++) {
+      const num = String(i).padStart(2, '0');
+      const candidates = [
+        `/audio/voices/${opponentId}/${opponentId}_${num}.mp3`,
+        `/audio/voices/${opponentId}/${opponentId}_${num}.wav`,
+        `/audio/voices/${opponentId}/${opponentId}_${num}.ogg`,
+      ];
+      for (const url of candidates) {
+        if (await audioFileExists(url)) {
+          try {
+            const resp = await fetch(url);
+            const arr = await resp.arrayBuffer();
+            const buf = await ctx.decodeAudioData(arr);
+            loaded.push(buf);
+            break;
+          } catch {
+            // skip invalid audio
+          }
+        }
+      }
+    }
+    this.folderVoiceBuffers.set(opponentId, loaded);
   }
 
   private getCtx(): AudioContext | null {
-    if (!this.enabled) return null;
+    if (!this.sfxEnabled) return null;
     if (!this.ctx) this.unlock();
     return this.ctx;
   }
 
-  /** Wooden racket thwack + crisp rubber snap, scaled by impact speed */
-  public playRacketHit(intensity: number = 0.7, isOpponent: boolean = false): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
-
-    const now = ctx.currentTime;
-    const clamped = Math.max(0.25, Math.min(1.2, intensity));
-    const jitter = 0.92 + Math.random() * 0.16;
-
-    // Resonant wood body pop
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    const baseFreq = (isOpponent ? 410 : 490) * jitter * (0.9 + clamped * 0.25);
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(160, now + 0.055);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.24 * clamped, now + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.085);
-
-    // Crisp transient click
-    const bufferSize = Math.floor(ctx.sampleRate * 0.025);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.18));
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(2100 * jitter, now);
-    filter.Q.setValueAtTime(2.4, now);
-
-    const nGain = ctx.createGain();
-    nGain.gain.setValueAtTime(0.22 * clamped, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
-
-    noise.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(ctx.destination);
-    noise.start(now);
+  private playBuffer(
+    buf: AudioBuffer,
+    gainVal: number,
+    rate: number = 1,
+    useReverb = true,
+  ): AudioBufferSourceNode | null {
+    if (!this.ctx || !this.masterGain) return null;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const g = this.ctx.createGain();
+    g.gain.value = gainVal;
+    src.connect(g);
+    g.connect(this.masterGain);
+    if (useReverb && this.reverbNode) g.connect(this.reverbNode);
+    src.start();
+    return src;
   }
 
-  /** Hollow celluloid ping-pong bounce on the wooden/composite table */
-  public playTableBounce(intensity: number = 0.7): void {
+  private fireFilteredBurst(
+    freq: number,
+    q: number,
+    duration: number,
+    gainPeak: number,
+    filterType: BiquadFilterType,
+    useReverb: boolean,
+  ): void {
+    if (!this.ctx || !this.noiseBuffer || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freq, now);
+    filter.Q.setValueAtTime(q, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(gainPeak, now + 0.0016);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    if (useReverb && this.reverbNode) g.connect(this.reverbNode);
+
+    src.start(now);
+    src.stop(now + duration + 0.008);
+  }
+
+  public playRacketHit(intensity: number = 0.75, isOpponent: boolean = false): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
-    const now = ctx.currentTime;
-    const clamped = Math.max(0.15, Math.min(1.0, intensity));
+    const clamped = Math.max(0.28, Math.min(1.15, intensity));
     const jitter = 0.94 + Math.random() * 0.12;
+    const real = this.sfxBuffers.paddle_hit;
+    if (real) {
+      this.playBuffer(real, 0.55 * clamped, jitter * (isOpponent ? 0.96 : 1.0));
+      return;
+    }
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(1150 * jitter, now);
-    osc.frequency.exponentialRampToValueAtTime(620 * jitter, now + 0.032);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.19 * clamped, now + 0.002);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.055);
+    this.fireFilteredBurst((isOpponent ? 560 : 650) * jitter, 4.8, 0.036, 0.34 * clamped, 'bandpass', true);
+    this.fireFilteredBurst((isOpponent ? 1820 : 2100) * jitter, 3.2, 0.018, 0.28 * clamped, 'bandpass', true);
+    this.fireFilteredBurst(240 * jitter, 1.4, 0.04, 0.16 * clamped, 'lowpass', false);
   }
 
-  /** Softer hollow bounce on herringbone oak floor */
-  public playFloorBounce(intensity: number = 0.5): void {
+  public playTableBounce(intensity: number = 0.72): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
-    const now = ctx.currentTime;
-    const clamped = Math.max(0.1, Math.min(0.85, intensity));
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(640 + Math.random() * 120, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.038);
+    const clamped = Math.max(0.18, Math.min(1.0, intensity));
+    const jitter = 0.95 + Math.random() * 0.1;
+    const real = this.sfxBuffers.table_hit;
+    if (real) {
+      this.playBuffer(real, 0.5 * clamped, jitter);
+      return;
+    }
 
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.12 * clamped, now + 0.003);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.055);
+    this.fireFilteredBurst(1220 * jitter, 9.5, 0.022, 0.36 * clamped, 'bandpass', true);
+    this.fireFilteredBurst(2680 * jitter, 7.2, 0.014, 0.22 * clamped, 'bandpass', true);
+    this.fireFilteredBurst(4600 * jitter, 1.8, 0.008, 0.1 * clamped, 'highpass', false);
   }
 
-  /** Subtle fabric brush when hitting the net */
+  public playFloorBounce(intensity: number = 0.55): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+
+    const clamped = Math.max(0.15, Math.min(0.85, intensity));
+    const real = this.sfxBuffers.floor_bounce;
+    if (real) {
+      this.playBuffer(real, 0.45 * clamped, 0.95 + Math.random() * 0.1);
+      return;
+    }
+
+    const taps: Array<[number, number]> = [
+      [0, 1.0],
+      [0.18, 0.55],
+      [0.31, 0.3],
+    ];
+    for (const [delay, amp] of taps) {
+      window.setTimeout(() => {
+        if (!this.ctx || !this.sfxEnabled) return;
+        const j = 0.96 + Math.random() * 0.08;
+        this.fireFilteredBurst(740 * j, 5.2, 0.022, 0.22 * clamped * amp, 'bandpass', true);
+        this.fireFilteredBurst(1900 * j, 4.0, 0.012, 0.12 * clamped * amp, 'bandpass', true);
+      }, delay * 1000);
+    }
+  }
+
   public playNetTouch(): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
-    const now = ctx.currentTime;
-    const size = Math.floor(ctx.sampleRate * 0.06);
-    const buffer = ctx.createBuffer(1, size, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < size; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (size * 0.35));
+    const real = this.sfxBuffers.net_hit;
+    if (real) {
+      this.playBuffer(real, 0.45, 0.96 + Math.random() * 0.08);
+      return;
     }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(900, now);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    src.start(now);
+    this.fireFilteredBurst(920, 1.1, 0.055, 0.16, 'lowpass', false);
+    this.fireFilteredBurst(2400, 1.8, 0.032, 0.07, 'bandpass', false);
   }
 
   public playPointChime(playerWon: boolean): void {
     const ctx = this.getCtx();
-    if (!ctx) return;
-
+    if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
-    const freqs = playerWon ? [523.25, 659.25] : [349.23, 293.66];
-    freqs.forEach((f, idx) => {
+    const notes = playerWon ? [523.25, 659.25] : [329.63, 277.18];
+    notes.forEach((f, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, now + idx * 0.085);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.085);
-      gain.gain.linearRampToValueAtTime(0.11, now + idx * 0.085 + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.085 + 0.22);
+      osc.type = 'sine';
+      const t0 = now + idx * 0.095;
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(0.055, t0 + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
       osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.085);
-      osc.stop(now + idx * 0.085 + 0.24);
+      gain.connect(this.masterGain!);
+      if (this.reverbNode) gain.connect(this.reverbNode);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
     });
   }
 
   public playMatchEndFanfare(playerWon: boolean): void {
     const ctx = this.getCtx();
-    if (!ctx) return;
-
+    if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
     const notes = playerWon
       ? [523.25, 659.25, 783.99, 1046.5]
@@ -199,68 +731,216 @@ export class TableTennisAudio {
     notes.forEach((f, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
-      const t0 = now + i * 0.11;
+      osc.type = 'sine';
+      const t0 = now + i * 0.12;
       osc.frequency.setValueAtTime(f, t0);
-      gain.gain.setValueAtTime(0.001, t0);
-      gain.gain.linearRampToValueAtTime(0.13, t0 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.36);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(0.075, t0 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.36);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.masterGain!);
+      if (this.reverbNode) gain.connect(this.reverbNode);
       osc.start(t0);
-      osc.stop(t0 + 0.38);
+      osc.stop(t0 + 0.4);
     });
   }
 
-  public playUiClick(): void {
-    const ctx = this.getCtx();
-    if (!ctx) return;
+  /**
+   * Speaks opponent reaction line honoring the 3-mode selector (`konusma_modu`)
+   * and returns the active playback mode + matched subtitle text!
+   */
+  public speakOpponentLine(
+    opponentId: string,
+    fallbackText: string,
+    callbacks: SpeechCallbacks = {},
+    forceSpeak = false,
+  ): { mode: 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none'; text: string } {
+    if (!forceSpeak && (!this.voiceEnabled || this.speechMode === 'subtitle_only')) {
+      callbacks.onEnd?.();
+      return { mode: this.speechMode === 'subtitle_only' ? 'subtitle_only' : 'none', text: fallbackText };
+    }
+    this.stopSpeech();
 
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(760, now);
-    osc.frequency.exponentialRampToValueAtTime(480, now + 0.035);
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.045);
-  }
+    // Priority 1a: Persisted user-uploaded audio clips (with per-clip subtitle text!)
+    const customPool = this.customVoiceEntries.get(opponentId);
+    if (customPool && customPool.length > 0) {
+      this.unlock();
+      if (this.ctx) {
+        const key = `custom_${opponentId}`;
+        const prev = this.lastVoiceIdx.get(key) ?? -1;
+        let idx = Math.floor(Math.random() * customPool.length);
+        if (customPool.length > 1 && idx === prev) idx = (idx + 1) % customPool.length;
+        this.lastVoiceIdx.set(key, idx);
 
-  public speakTurkishLine(text: string): void {
-    if (!this.enabled || !this.voiceEnabled || typeof window === 'undefined') return;
+        const entry = customPool[idx];
+        const chosenText = entry.meta.subtitle.trim() || fallbackText;
+        if (entry.buffer) {
+          const src = this.playBuffer(entry.buffer, 0.92, 1, true);
+          if (src) {
+            this.activeBufferSource = src;
+            callbacks.onStart?.();
+            const finish = () => {
+              if (this.activeBufferSource === src) this.activeBufferSource = null;
+              if (this.activeSpeechTimer !== null) {
+                window.clearTimeout(this.activeSpeechTimer);
+                this.activeSpeechTimer = null;
+              }
+              callbacks.onEnd?.();
+            };
+            src.onended = finish;
+            this.activeSpeechTimer = window.setTimeout(
+              finish,
+              Math.max(1400, entry.buffer.duration * 1000 + 300),
+            );
+            return { mode: 'custom', text: chosenText };
+          }
+        } else {
+          // Decode lazily for next play
+          void this.ensureEntryDecoded(entry);
+        }
+      }
+    }
+
+    // Priority 1b: Preloaded /public/audio/voices/{id}/ clips
+    const folderPool = this.folderVoiceBuffers.get(opponentId);
+    if (folderPool && folderPool.length > 0) {
+      this.unlock();
+      if (this.ctx) {
+        const src = this.pickAndPlayPool(opponentId, folderPool, callbacks);
+        if (src) return { mode: 'folder', text: fallbackText };
+      }
+    }
+
+    // Respect 'uploaded_only': TTS is completely silenced!
+    if (!forceSpeak && this.speechMode === 'uploaded_only') {
+      callbacks.onEnd?.();
+      return { mode: 'subtitle_only', text: fallbackText };
+    }
+
+    // Priority 2: Turkish Web Speech synthesis
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      callbacks.onEnd?.();
+      return { mode: 'none', text: fallbackText };
+    }
+
     const synth = window.speechSynthesis;
-    if (!synth) return;
     try {
       synth.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
+      if (synth.paused) synth.resume();
+
+      const utter = new SpeechSynthesisUtterance(fallbackText);
       utter.lang = 'tr-TR';
-      utter.rate = 1.03;
-      utter.pitch = 0.96;
-      utter.volume = 0.72;
-      const voices = synth.getVoices();
-      const trVoice = voices.find((v) => v.lang.toLowerCase().startsWith('tr'));
-      if (trVoice) utter.voice = trVoice;
+
+      const tuning = PERSONA_TUNING[opponentId] ?? { pitch: 0.98, rate: 1.0 };
+      const pitchJitter = (Math.random() * 2 - 1) * 0.03;
+      const rateJitter = (Math.random() * 2 - 1) * 0.03;
+      utter.pitch = Math.max(0.5, Math.min(1.6, tuning.pitch + pitchJitter));
+      utter.rate = Math.max(0.7, Math.min(1.4, tuning.rate + rateJitter));
+      utter.volume = 0.92;
+
+      const bestVoice = this.pickBestTurkishVoice();
+      if (bestVoice) {
+        utter.voice = bestVoice;
+        utter.lang = bestVoice.lang || 'tr-TR';
+      }
+
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (this.activeSpeechTimer !== null) {
+          window.clearTimeout(this.activeSpeechTimer);
+          this.activeSpeechTimer = null;
+        }
+        callbacks.onEnd?.();
+      };
+
+      utter.onstart = () => callbacks.onStart?.();
+      utter.onend = finish;
+      utter.onerror = finish;
+
+      callbacks.onStart?.();
       synth.speak(utter);
+
+      const approxMs = Math.max(2200, fallbackText.length * 95 + 900);
+      this.activeSpeechTimer = window.setTimeout(finish, approxMs);
+      return { mode: 'tts', text: fallbackText };
     } catch {
-      // ignore if speech synthesis is unavailable
+      callbacks.onEnd?.();
+      return { mode: 'none', text: fallbackText };
     }
   }
 
+  private pickAndPlayPool(
+    opponentId: string,
+    pool: AudioBuffer[],
+    callbacks: SpeechCallbacks,
+  ): AudioBufferSourceNode | null {
+    const key = `pool_${opponentId}`;
+    const prev = this.lastVoiceIdx.get(key) ?? -1;
+    let idx = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && idx === prev) idx = (idx + 1) % pool.length;
+    this.lastVoiceIdx.set(key, idx);
+
+    const buf = pool[idx];
+    const src = this.playBuffer(buf, 0.9, 1, true);
+    if (!src) return null;
+
+    this.activeBufferSource = src;
+    callbacks.onStart?.();
+    const finish = () => {
+      if (this.activeBufferSource === src) this.activeBufferSource = null;
+      if (this.activeSpeechTimer !== null) {
+        window.clearTimeout(this.activeSpeechTimer);
+        this.activeSpeechTimer = null;
+      }
+      callbacks.onEnd?.();
+    };
+    src.onended = finish;
+    this.activeSpeechTimer = window.setTimeout(finish, Math.max(1500, buf.duration * 1000 + 300));
+    return src;
+  }
+
+  public testVoice(
+    opponentId: string,
+    opponentName: string,
+    callbacks: SpeechCallbacks = {},
+  ): 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none' {
+    this.unlock();
+    const line = `Merhaba! Ben ${opponentName}... hazır mısın? Güzel bir maç olsun.`;
+    const force = this.speechMode === 'auto_tts';
+    return this.speakOpponentLine(opponentId, line, callbacks, force).mode;
+  }
+
   public stopSpeech(): void {
-    if (typeof window === 'undefined' || !window.speechSynthesis) return;
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // ignore
+    if (this.activeSpeechTimer !== null) {
+      window.clearTimeout(this.activeSpeechTimer);
+      this.activeSpeechTimer = null;
+    }
+    if (this.activeBufferSource) {
+      try {
+        this.activeBufferSource.stop();
+      } catch {
+        // already stopped
+      }
+      this.activeBufferSource = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
     }
   }
 
   public dispose(): void {
     this.stopSpeech();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.boundVoicesChanged) {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', this.boundVoicesChanged);
+    }
+    this.onVoicesListeners.clear();
+    this.onClipsListeners.clear();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

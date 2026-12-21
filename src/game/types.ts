@@ -6,6 +6,23 @@ export type GraphicsQuality = 'Düşük' | 'Orta' | 'Yüksek' | 'Ultra';
 
 export type Side = 'player' | 'opponent';
 
+export type CharacterKey = 'can' | 'deniz' | 'kerem' | 'player';
+
+export type CharacterRenderMode = 'articulated_3d' | 'glb';
+
+export type SpeechMode = 'auto_tts' | 'uploaded_only' | 'subtitle_only';
+
+export type CustomSfxKey = 'table_hit' | 'paddle_hit' | 'net_hit' | 'floor_bounce';
+
+export interface CustomVoiceMeta {
+  id: string;
+  opponentId: 'can' | 'deniz' | 'kerem';
+  fileName: string;
+  subtitle: string;
+  duration: number;
+  createdAt: number;
+}
+
 export interface OpponentProfile {
   id: 'can' | 'deniz' | 'kerem';
   ad: string;
@@ -28,6 +45,9 @@ export interface OpponentProfile {
   shirtHex: string;
   shirtAccentHex: string;
   shortsHex: string;
+  sockHex: string;
+  shoeUpperHex: string;
+  shoeAccentHex: string;
   eyeHex: string;
 }
 
@@ -48,13 +68,23 @@ export interface CharacterData {
   aksesuar_stili: number; // 0..3
   gozluk_stili: number; // 0..100
   raket_stili: number; // 0..2
+  // Optional overrides for opponent palettes
+  sort_rengi?: string;
+  corap_rengi?: string;
+  ayakkabi_rengi?: string;
+  ayakkabi_aksan_rengi?: string;
+  yaka_aksan_rengi?: string;
+  gogus_yaka_paneli?: boolean;
 }
 
 export interface GameSettings {
   grafik_kalitesi: GraphicsQuality;
+  karakter_modu: CharacterRenderMode;
+  konusma_modu: SpeechMode;
   ses_acik: boolean;
   altyazi_acik: boolean;
   sesli_replik: boolean;
+  secili_ses_uri: string;
   iki_fark_sarti: boolean;
 }
 

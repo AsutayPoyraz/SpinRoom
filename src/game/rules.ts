@@ -138,3 +138,66 @@ export function resolveOutOrFloorWinner(
   // Never reached opponent's side legally -> fault by last hitter
   return other;
 }
+
+// Strict opponent collision clearance around the ping-pong table (meters)
+export const OPPONENT_BACK_CLEARANCE = 0.56; // >= 0.55m behind opponent edge (-TABLE_HALF_L)
+export const OPPONENT_SIDE_CLEARANCE = 0.44; // clearance along left/right corridors
+export const OPPONENT_SAFE_BACK_Z = -(TABLE_HALF_L + OPPONENT_BACK_CLEARANCE); // -1.93m
+export const OPPONENT_SAFE_SIDE_X = TABLE_HALF_W + OPPONENT_SIDE_CLEARANCE; // ~1.2025m
+
+/**
+ * Guarantees the opponent character NEVER intersects the table volume.
+ * - Behind the table (|x| < safeSideX): z is strictly clamped to <= -TABLE_HALF_L - 0.56m
+ * - Alongside the table (z > safeBackZ): pushed strictly outside |x| >= TABLE_HALF_W + 0.44m
+ */
+export function clampOpponentPosition(x: number, z: number): { x: number; z: number } {
+  const safeZ = Math.min(z, 0.25); // never wander past net into player half
+  const safeX = Math.max(-1.62, Math.min(1.62, x));
+
+  if (safeZ > OPPONENT_SAFE_BACK_Z && Math.abs(safeX) < OPPONENT_SAFE_SIDE_X) {
+    // Push out to nearest safe boundary (side corridor vs behind table)
+    const distBack = Math.abs(safeZ - OPPONENT_SAFE_BACK_Z);
+    const distSide = OPPONENT_SAFE_SIDE_X - Math.abs(safeX);
+    if (distBack <= distSide) {
+      return { x: safeX, z: OPPONENT_SAFE_BACK_Z };
+    }
+    return {
+      x: (safeX >= 0 ? 1 : -1) * OPPONENT_SAFE_SIDE_X,
+      z: safeZ,
+    };
+  }
+  return { x: safeX, z: safeZ };
+}
+
+/**
+ * Computes an intermediate collision-free waypoint when moving from (fromX, fromZ)
+ * toward a floor ball pickup spot (toX, toZ) around the outside of the table.
+ */
+export function computeSideCorridorWaypoint(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): { x: number; z: number } {
+  const clampedTarget = clampOpponentPosition(toX, toZ);
+  // If crossing from behind table to side of table, detour past the corner corridor first
+  if (
+    fromZ <= OPPONENT_SAFE_BACK_Z + 0.08 &&
+    clampedTarget.z > OPPONENT_SAFE_BACK_Z + 0.08 &&
+    Math.abs(fromX) < OPPONENT_SAFE_SIDE_X - 0.05
+  ) {
+    const sideSign = clampedTarget.x >= 0 ? 1 : -1;
+    return { x: sideSign * (OPPONENT_SAFE_SIDE_X + 0.06), z: OPPONENT_SAFE_BACK_Z - 0.02 };
+  }
+  // If returning from beside table to behind table, clear the back corner first
+  if (
+    fromZ > OPPONENT_SAFE_BACK_Z + 0.08 &&
+    clampedTarget.z <= OPPONENT_SAFE_BACK_Z + 0.08 &&
+    Math.abs(clampedTarget.x) < OPPONENT_SAFE_SIDE_X - 0.05
+  ) {
+    const sideSign = fromX >= 0 ? 1 : -1;
+    return { x: sideSign * (OPPONENT_SAFE_SIDE_X + 0.06), z: OPPONENT_SAFE_BACK_Z - 0.04 };
+  }
+  return clampedTarget;
+}
+

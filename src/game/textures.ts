@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  createFabricWeaveTextures,
+  createHairStrandBumpTexture,
+  createLeafCardTexture,
+  createWalnutWoodTexture,
+} from './characterTextures';
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -19,28 +25,43 @@ function configureTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = Math.min(8, maxAniso);
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = maxAniso;
   tex.needsUpdate = true;
   return tex;
 }
 
+/**
+ * Clean configuration interface so real external PBR textures placed in /public/textures/
+ * can be swapped directly into the room materials later if desired.
+ */
 export interface ProceduralTexturePack {
   parquetMap: THREE.CanvasTexture;
   parquetBump: THREE.CanvasTexture;
   parquetRough: THREE.CanvasTexture;
   plasterMap: THREE.CanvasTexture;
   plasterBump: THREE.CanvasTexture;
+  plasterRough: THREE.CanvasTexture;
   tableMap: THREE.CanvasTexture;
   tableRough: THREE.CanvasTexture;
   netMap: THREE.CanvasTexture;
   woodSlatMap: THREE.CanvasTexture;
+  woodSlatBump: THREE.CanvasTexture;
   rubberRedMap: THREE.CanvasTexture;
   rubberBlackMap: THREE.CanvasTexture;
   rubberBump: THREE.CanvasTexture;
   shadowDisc: THREE.CanvasTexture;
+  dustMoteMap: THREE.CanvasTexture;
   turntableRing: THREE.CanvasTexture;
   cityWindowMap: THREE.CanvasTexture;
   artFrameMap: THREE.CanvasTexture;
+  fabricBump: THREE.CanvasTexture;
+  fabricRough: THREE.CanvasTexture;
+  walnutWoodMap: THREE.CanvasTexture;
+  hairStrandBump: THREE.CanvasTexture;
+  leafCardMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -52,159 +73,252 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     return t;
   };
 
-  // 1) Herringbone oak parquet floor
-  const [pCanvas, pCtx] = makeCanvas(512, 512);
-  const [pbCanvas, pbCtx] = makeCanvas(512, 512);
-  const [prCanvas, prCtx] = makeCanvas(512, 512);
-
-  pCtx.fillStyle = '#9f764e';
-  pCtx.fillRect(0, 0, 512, 512);
-  pbCtx.fillStyle = '#909090';
-  pbCtx.fillRect(0, 0, 512, 512);
-  prCtx.fillStyle = '#7c7c7c';
-  prCtx.fillRect(0, 0, 512, 512);
-
-  const plankW = 64;
-  const plankH = 22;
-  const palette = ['#b58a5e', '#a97e53', '#9d7249', '#bc9266', '#946a42', '#b08456'];
-
-  // Deterministic pseudo-random helper
-  let seed = 1337;
+  let seed = 4242;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
 
+  // =========================================================================
+  // 1) 1024x1024 HERRINGBONE OAK PARQUET (Albedo + Bump + Roughness)
+  // =========================================================================
+  const pSize = 1024;
+  const [pCanvas, pCtx] = makeCanvas(pSize, pSize);
+  const [pbCanvas, pbCtx] = makeCanvas(pSize, pSize);
+  const [prCanvas, prCtx] = makeCanvas(pSize, pSize);
+
+  pCtx.fillStyle = '#8b633c';
+  pCtx.fillRect(0, 0, pSize, pSize);
+  pbCtx.fillStyle = '#606060';
+  pbCtx.fillRect(0, 0, pSize, pSize);
+  prCtx.fillStyle = '#8c8c8c';
+  prCtx.fillRect(0, 0, pSize, pSize);
+
+  const plankL = 128;
+  const plankW = 36;
+  const oakPalette = [
+    '#a67b50',
+    '#9a6e45',
+    '#8f643c',
+    '#b1865b',
+    '#865c36',
+    '#a27549',
+    '#956a41',
+    '#ad8256',
+  ];
+
+  const drawPlank = (x: number, y: number, w: number, h: number, horizontal: boolean) => {
+    const col = oakPalette[Math.floor(rand() * oakPalette.length)];
+    pCtx.fillStyle = col;
+    pCtx.fillRect(x, y, w - 2.2, h - 2.2);
+
+    // Subtle lengthwise brightness gradient per board
+    const grad = horizontal
+      ? pCtx.createLinearGradient(x, y, x + w, y)
+      : pCtx.createLinearGradient(x, y, x, y + h);
+    grad.addColorStop(0, 'rgba(255, 226, 185, 0.08)');
+    grad.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, 'rgba(42, 24, 10, 0.12)');
+    pCtx.fillStyle = grad;
+    pCtx.fillRect(x, y, w - 2.2, h - 2.2);
+
+    // Fine organic wood grain streaks
+    const lines = 7;
+    for (let g = 0; g < lines; g++) {
+      const dark = rand() > 0.35;
+      pCtx.strokeStyle = dark
+        ? `rgba(52, 31, 14, ${0.09 + rand() * 0.14})`
+        : `rgba(220, 184, 140, ${0.06 + rand() * 0.08})`;
+      pCtx.lineWidth = 0.8 + rand() * 1.4;
+      pCtx.beginPath();
+      if (horizontal) {
+        const gy = y + 3 + (g / lines) * (h - 6) + (rand() - 0.5) * 2.5;
+        pCtx.moveTo(x + 1, gy);
+        pCtx.bezierCurveTo(
+          x + w * 0.33,
+          gy + (rand() - 0.5) * 4,
+          x + w * 0.66,
+          gy + (rand() - 0.5) * 4,
+          x + w - 3,
+          gy + (rand() - 0.5) * 2,
+        );
+      } else {
+        const gx = x + 3 + (g / lines) * (w - 6) + (rand() - 0.5) * 2.5;
+        pCtx.moveTo(gx, y + 1);
+        pCtx.bezierCurveTo(
+          gx + (rand() - 0.5) * 4,
+          y + h * 0.33,
+          gx + (rand() - 0.5) * 4,
+          y + h * 0.66,
+          gx + (rand() - 0.5) * 2,
+          y + h - 3,
+        );
+      }
+      pCtx.stroke();
+    }
+
+    // Occasional subtle wood knot
+    if (rand() > 0.84) {
+      const kx = x + 12 + rand() * Math.max(8, w - 24);
+      const ky = y + 10 + rand() * Math.max(8, h - 20);
+      pCtx.fillStyle = 'rgba(48, 28, 12, 0.25)';
+      pCtx.beginPath();
+      pCtx.ellipse(kx, ky, horizontal ? 5 : 2.5, horizontal ? 2.5 : 5, 0, 0, Math.PI * 2);
+      pCtx.fill();
+    }
+
+    // Beveled joint groove in albedo & bump
+    pCtx.strokeStyle = 'rgba(38, 22, 10, 0.48)';
+    pCtx.lineWidth = 1.8;
+    pCtx.strokeRect(x, y, w - 1.5, h - 1.5);
+
+    const bBase = 148 + Math.floor(rand() * 32);
+    pbCtx.fillStyle = `rgb(${bBase},${bBase},${bBase})`;
+    pbCtx.fillRect(x + 1, y + 1, w - 3.5, h - 3.5);
+    pbCtx.strokeStyle = '#282828';
+    pbCtx.lineWidth = 2.4;
+    pbCtx.strokeRect(x, y, w - 1.5, h - 1.5);
+
+    // Satin oak roughness variation per plank
+    const rVal = 104 + Math.floor(rand() * 58);
+    prCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+    prCtx.fillRect(x, y, w - 2, h - 2);
+    prCtx.strokeStyle = '#c8c8c8';
+    prCtx.lineWidth = 2;
+    prCtx.strokeRect(x, y, w - 1.5, h - 1.5);
+  };
+
   pCtx.save();
   pbCtx.save();
   prCtx.save();
-  pCtx.translate(256, 256);
+  pCtx.translate(pSize / 2, pSize / 2);
   pCtx.rotate(Math.PI / 4);
-  pbCtx.translate(256, 256);
+  pbCtx.translate(pSize / 2, pSize / 2);
   pbCtx.rotate(Math.PI / 4);
-  prCtx.translate(256, 256);
+  prCtx.translate(pSize / 2, pSize / 2);
   prCtx.rotate(Math.PI / 4);
 
-  for (let row = -20; row < 20; row++) {
-    for (let col = -14; col < 14; col++) {
+  for (let row = -28; row < 28; row++) {
+    for (let col = -18; col < 18; col++) {
       const alt = (row + col) % 2 === 0;
-      const x = col * plankW;
-      const y = row * plankH;
-      const w = alt ? plankW : plankH;
-      const h = alt ? plankH : plankW;
-      const baseColor = palette[Math.floor(rand() * palette.length)];
-
-      pCtx.fillStyle = baseColor;
-      pCtx.fillRect(x, y, w - 1.5, h - 1.5);
-
-      // Subtle wood grain lines
-      pCtx.strokeStyle = 'rgba(70, 44, 20, 0.16)';
-      pCtx.lineWidth = 1;
-      for (let g = 0; g < 4; g++) {
-        pCtx.beginPath();
-        if (alt) {
-          const gy = y + 3 + g * 4.5 + rand() * 2;
-          pCtx.moveTo(x + 1, gy);
-          pCtx.lineTo(x + w - 2, gy);
-        } else {
-          const gx = x + 3 + g * 4.5 + rand() * 2;
-          pCtx.moveTo(gx, y + 1);
-          pCtx.lineTo(gx, y + h - 2);
-        }
-        pCtx.stroke();
-      }
-
-      // Groove in bump
-      pbCtx.fillStyle = `rgb(${140 + Math.floor(rand() * 30)},${140 + Math.floor(rand() * 30)},${140 + Math.floor(rand() * 30)})`;
-      pbCtx.fillRect(x, y, w - 2, h - 2);
-      pbCtx.strokeStyle = '#383838';
-      pbCtx.lineWidth = 1.6;
-      pbCtx.strokeRect(x, y, w - 1, h - 1);
-
-      // Roughness variation per plank (warm satin oak sheen)
-      const rVal = Math.floor(110 + rand() * 52);
-      prCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
-      prCtx.fillRect(x, y, w - 1.5, h - 1.5);
+      const x = col * plankL + (row % 2 === 0 ? 0 : plankW);
+      const y = row * plankW;
+      drawPlank(x, y, alt ? plankL : plankW, alt ? plankW : plankL, alt);
     }
   }
   pCtx.restore();
   pbCtx.restore();
   prCtx.restore();
 
-  const parquetMap = track(configureTexture(new THREE.CanvasTexture(pCanvas), maxAniso, true, 5, 6));
-  const parquetBump = track(configureTexture(new THREE.CanvasTexture(pbCanvas), maxAniso, false, 5, 6));
-  const parquetRough = track(configureTexture(new THREE.CanvasTexture(prCanvas), maxAniso, false, 5, 6));
+  const parquetMap = track(configureTexture(new THREE.CanvasTexture(pCanvas), maxAniso, true, 4.5, 5.5));
+  const parquetBump = track(configureTexture(new THREE.CanvasTexture(pbCanvas), maxAniso, false, 4.5, 5.5));
+  const parquetRough = track(configureTexture(new THREE.CanvasTexture(prCanvas), maxAniso, false, 4.5, 5.5));
 
-  // 2) Warm gray matte plaster wall (rich mid-warm tone matching references)
-  const [wCanvas, wCtx] = makeCanvas(256, 256);
-  const [wbCanvas, wbCtx] = makeCanvas(256, 256);
-  wCtx.fillStyle = '#8b8378';
-  wCtx.fillRect(0, 0, 256, 256);
+  // =========================================================================
+  // 2) 1024x1024 WARM GRAY / BEIGE MATTE PLASTER WALL (Albedo + Bump + Rough)
+  // =========================================================================
+  const [wCanvas, wCtx] = makeCanvas(1024, 1024);
+  const [wbCanvas, wbCtx] = makeCanvas(1024, 1024);
+  const [wrCanvas, wrCtx] = makeCanvas(1024, 1024);
+
+  wCtx.fillStyle = '#999186';
+  wCtx.fillRect(0, 0, 1024, 1024);
   wbCtx.fillStyle = '#808080';
-  wbCtx.fillRect(0, 0, 256, 256);
+  wbCtx.fillRect(0, 0, 1024, 1024);
+  wrCtx.fillStyle = '#dcdcdc';
+  wrCtx.fillRect(0, 0, 1024, 1024);
 
-  for (let i = 0; i < 420; i++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    const rad = 8 + rand() * 28;
-    const tone = 124 + Math.floor(rand() * 34);
-    const grad = wCtx.createRadialGradient(x, y, 0, x, y, rad);
-    grad.addColorStop(0, `rgba(${tone},${tone - 6},${tone - 13},0.2)`);
-    grad.addColorStop(1, 'rgba(139,131,120,0)');
-    wCtx.fillStyle = grad;
+  for (let i = 0; i < 950; i++) {
+    const x = rand() * 1024;
+    const y = rand() * 1024;
+    const rad = 22 + rand() * 78;
+    const tone = 136 + Math.floor(rand() * 34);
+    const g = wCtx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, `rgba(${tone},${tone - 6},${tone - 14},0.16)`);
+    g.addColorStop(1, 'rgba(153,145,134,0)');
+    wCtx.fillStyle = g;
     wCtx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
 
-    const bTone = 108 + Math.floor(rand() * 44);
-    wbCtx.fillStyle = `rgba(${bTone},${bTone},${bTone},0.18)`;
+    const bTone = 104 + Math.floor(rand() * 48);
+    wbCtx.fillStyle = `rgba(${bTone},${bTone},${bTone},0.16)`;
     wbCtx.beginPath();
-    wbCtx.arc(x, y, rad * 0.55, 0, Math.PI * 2);
+    wbCtx.arc(x, y, rad * 0.45, 0, Math.PI * 2);
     wbCtx.fill();
+
+    const rTone = 198 + Math.floor(rand() * 44);
+    wrCtx.fillStyle = `rgba(${rTone},${rTone},${rTone},0.22)`;
+    wrCtx.beginPath();
+    wrCtx.arc(x, y, rad * 0.55, 0, Math.PI * 2);
+    wrCtx.fill();
   }
+  // Fine plaster mineral micro-speckle
+  for (let i = 0; i < 4200; i++) {
+    const x = rand() * 1024;
+    const y = rand() * 1024;
+    const c = 110 + Math.floor(rand() * 70);
+    wbCtx.fillStyle = `rgb(${c},${c},${c})`;
+    wbCtx.fillRect(x, y, 2, 2);
+  }
+
   const plasterMap = track(configureTexture(new THREE.CanvasTexture(wCanvas), maxAniso, true, 2, 1));
   const plasterBump = track(configureTexture(new THREE.CanvasTexture(wbCanvas), maxAniso, false, 2, 1));
+  const plasterRough = track(configureTexture(new THREE.CanvasTexture(wrCanvas), maxAniso, false, 2, 1));
 
-  // 3) Navy matte table tennis surface with crisp white border & center line
-  const [tCanvas, tCtx] = makeCanvas(512, 1024);
-  const [trCanvas, trCtx] = makeCanvas(512, 1024);
+  // =========================================================================
+  // 3) 1024x1024 NAVY MATTE TABLE TENNIS SURFACE (Albedo + Roughness)
+  // =========================================================================
+  const [tCanvas, tCtx] = makeCanvas(1024, 1024);
+  const [trCanvas, trCtx] = makeCanvas(1024, 1024);
 
-  tCtx.fillStyle = '#1b3152';
-  tCtx.fillRect(0, 0, 512, 1024);
-  trCtx.fillStyle = '#6c6c6c';
-  trCtx.fillRect(0, 0, 512, 1024);
+  tCtx.fillStyle = '#1f3657';
+  tCtx.fillRect(0, 0, 1024, 1024);
+  trCtx.fillStyle = '#787878';
+  trCtx.fillRect(0, 0, 1024, 1024);
 
-  // Subtle surface variation & light ball marks for realism
-  for (let i = 0; i < 65; i++) {
-    const sx = rand() * 512;
+  // Subtle natural matte variation & faint play scuff marks
+  for (let i = 0; i < 160; i++) {
+    const sx = rand() * 1024;
     const sy = rand() * 1024;
-    const len = 18 + rand() * 85;
-    tCtx.strokeStyle = `rgba(215, 226, 244, ${0.02 + rand() * 0.035})`;
-    tCtx.lineWidth = 1.2 + rand() * 1.4;
+    const len = 24 + rand() * 130;
+    const ang = rand() * Math.PI * 2;
+    tCtx.strokeStyle = `rgba(218, 230, 248, ${0.015 + rand() * 0.032})`;
+    tCtx.lineWidth = 1.2 + rand() * 2.1;
     tCtx.beginPath();
     tCtx.moveTo(sx, sy);
-    tCtx.lineTo(sx + (rand() - 0.5) * len, sy + (rand() - 0.5) * len);
+    tCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
     tCtx.stroke();
 
-    trCtx.strokeStyle = `rgba(80, 80, 80, 0.25)`;
+    trCtx.strokeStyle = 'rgba(72, 72, 72, 0.25)';
+    trCtx.lineWidth = 2;
     trCtx.beginPath();
     trCtx.moveTo(sx, sy);
-    trCtx.lineTo(sx + (rand() - 0.5) * len * 0.6, sy + (rand() - 0.5) * len * 0.6);
+    trCtx.lineTo(sx + Math.cos(ang) * len * 0.65, sy + Math.sin(ang) * len * 0.65);
     trCtx.stroke();
   }
 
-  // Soft darker edge vignette
-  const tGrad = tCtx.createRadialGradient(256, 512, 120, 256, 512, 620);
-  tGrad.addColorStop(0, 'rgba(72, 108, 154, 0.16)');
-  tGrad.addColorStop(1, 'rgba(12, 22, 38, 0.22)');
+  // Subtle ball-impact dust rings near center service zones
+  for (let i = 0; i < 42; i++) {
+    const bx = 120 + rand() * 784;
+    const by = 120 + rand() * 784;
+    tCtx.fillStyle = `rgba(235, 242, 250, ${0.012 + rand() * 0.016})`;
+    tCtx.beginPath();
+    tCtx.arc(bx, by, 3 + rand() * 6, 0, Math.PI * 2);
+    tCtx.fill();
+  }
+
+  const tGrad = tCtx.createRadialGradient(512, 512, 160, 512, 512, 720);
+  tGrad.addColorStop(0, 'rgba(68, 108, 158, 0.14)');
+  tGrad.addColorStop(1, 'rgba(10, 18, 32, 0.24)');
   tCtx.fillStyle = tGrad;
-  tCtx.fillRect(0, 0, 512, 1024);
+  tCtx.fillRect(0, 0, 1024, 1024);
 
-  // Crisp ITTF white outer border & center service line
-  tCtx.strokeStyle = '#eef2f6';
-  tCtx.lineWidth = 10;
-  tCtx.strokeRect(5, 5, 502, 1014);
+  // Crisp ITTF white outer border & center line
+  tCtx.strokeStyle = '#f1f5f9';
+  tCtx.lineWidth = 16;
+  tCtx.strokeRect(8, 8, 1008, 1008);
 
-  tCtx.fillStyle = '#e8edf3';
-  tCtx.fillRect(254, 0, 4, 1024);
+  tCtx.fillStyle = '#ecf1f7';
+  tCtx.fillRect(509, 0, 6, 1024);
 
   const tableMap = track(configureTexture(new THREE.CanvasTexture(tCanvas), maxAniso, true, 1, 1));
   tableMap.wrapS = THREE.ClampToEdgeWrapping;
@@ -213,102 +327,132 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   tableRough.wrapS = THREE.ClampToEdgeWrapping;
   tableRough.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 4) Fine mesh net texture with white top tape
-  const [nCanvas, nCtx] = makeCanvas(512, 128);
-  nCtx.clearRect(0, 0, 512, 128);
-  nCtx.strokeStyle = 'rgba(22, 26, 32, 0.84)';
-  nCtx.lineWidth = 2;
-  for (let x = 0; x <= 512; x += 8) {
+  // =========================================================================
+  // 4) Fine Mesh Net Texture with White Top Tape
+  // =========================================================================
+  const [nCanvas, nCtx] = makeCanvas(1024, 256);
+  nCtx.clearRect(0, 0, 1024, 256);
+  nCtx.strokeStyle = 'rgba(20, 24, 30, 0.88)';
+  nCtx.lineWidth = 2.6;
+  for (let x = 0; x <= 1024; x += 12) {
     nCtx.beginPath();
-    nCtx.moveTo(x, 16);
-    nCtx.lineTo(x, 128);
+    nCtx.moveTo(x, 30);
+    nCtx.lineTo(x, 256);
     nCtx.stroke();
   }
-  for (let y = 16; y <= 128; y += 8) {
+  for (let y = 30; y <= 256; y += 12) {
     nCtx.beginPath();
     nCtx.moveTo(0, y);
-    nCtx.lineTo(512, y);
+    nCtx.lineTo(1024, y);
     nCtx.stroke();
   }
-  nCtx.fillStyle = '#f2f4f7';
-  nCtx.fillRect(0, 0, 512, 18);
-  nCtx.fillStyle = '#d8dee6';
-  nCtx.fillRect(0, 16, 512, 3);
+  nCtx.fillStyle = '#f4f6f9';
+  nCtx.fillRect(0, 0, 1024, 30);
+  nCtx.fillStyle = '#cbd5e1';
+  nCtx.fillRect(0, 28, 1024, 4);
   const netMap = track(configureTexture(new THREE.CanvasTexture(nCanvas), maxAniso, true, 1, 1));
   netMap.wrapS = THREE.ClampToEdgeWrapping;
   netMap.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 5) Vertical warm oak slat wood grain
-  const [wsCanvas, wsCtx] = makeCanvas(128, 512);
-  wsCtx.fillStyle = '#7e5637';
-  wsCtx.fillRect(0, 0, 128, 512);
-  for (let x = 0; x < 128; x += 3) {
-    const shade = 95 + Math.floor(rand() * 38);
-    wsCtx.fillStyle = `rgba(${shade},${Math.floor(shade * 0.67)},${Math.floor(shade * 0.41)},0.35)`;
-    wsCtx.fillRect(x, 0, 2, 512);
+  // =========================================================================
+  // 5) Vertical Warm Oak Wood Slat Texture + Bump
+  // =========================================================================
+  const [wsCanvas, wsCtx] = makeCanvas(256, 1024);
+  const [wsbCanvas, wsbCtx] = makeCanvas(256, 1024);
+  wsCtx.fillStyle = '#734d2e';
+  wsCtx.fillRect(0, 0, 256, 1024);
+  wsbCtx.fillStyle = '#808080';
+  wsbCtx.fillRect(0, 0, 256, 1024);
+  for (let x = 0; x < 256; x += 3) {
+    const shade = 82 + Math.floor(rand() * 44);
+    wsCtx.fillStyle = `rgba(${shade},${Math.floor(shade * 0.65)},${Math.floor(shade * 0.39)},0.42)`;
+    wsCtx.fillRect(x, 0, 2.2, 1024);
+    const bs = 105 + Math.floor(rand() * 48);
+    wsbCtx.fillStyle = `rgb(${bs},${bs},${bs})`;
+    wsbCtx.fillRect(x, 0, 2, 1024);
   }
   const woodSlatMap = track(configureTexture(new THREE.CanvasTexture(wsCanvas), maxAniso, true, 1, 1));
+  const woodSlatBump = track(configureTexture(new THREE.CanvasTexture(wsbCanvas), maxAniso, false, 1, 1));
 
-  // 6) Racket red & black fine rubber dimple texture
-  const [rrCanvas, rrCtx] = makeCanvas(256, 256);
-  const [rbCanvas, rbCtx] = makeCanvas(256, 256);
-  const [rbmCanvas, rbmCtx] = makeCanvas(256, 256);
-  rrCtx.fillStyle = '#bf3833';
-  rrCtx.fillRect(0, 0, 256, 256);
-  rbCtx.fillStyle = '#202226';
-  rbCtx.fillRect(0, 0, 256, 256);
-  rbmCtx.fillStyle = '#808080';
-  rbmCtx.fillRect(0, 0, 256, 256);
-  for (let y = 2; y < 256; y += 5) {
-    for (let x = 2; x < 256; x += 5) {
-      rrCtx.fillStyle = 'rgba(255, 110, 95, 0.14)';
-      rrCtx.fillRect(x, y, 2, 2);
-      rbCtx.fillStyle = 'rgba(90, 96, 108, 0.16)';
-      rbCtx.fillRect(x, y, 2, 2);
-      rbmCtx.fillStyle = '#a8a8a8';
-      rbmCtx.fillRect(x, y, 2, 2);
+  // =========================================================================
+  // 6) Racket Red & Black Fine Rubber Dimples
+  // =========================================================================
+  const [rrCanvas, rrCtx] = makeCanvas(512, 512);
+  const [rbCanvas, rbCtx] = makeCanvas(512, 512);
+  const [rbmCanvas, rbmCtx] = makeCanvas(512, 512);
+  rrCtx.fillStyle = '#be322e';
+  rrCtx.fillRect(0, 0, 512, 512);
+  rbCtx.fillStyle = '#1b1d21';
+  rbCtx.fillRect(0, 0, 512, 512);
+  rbmCtx.fillStyle = '#787878';
+  rbmCtx.fillRect(0, 0, 512, 512);
+  for (let y = 3; y < 512; y += 6) {
+    for (let x = 3; x < 512; x += 6) {
+      rrCtx.fillStyle = 'rgba(255, 118, 102, 0.14)';
+      rrCtx.beginPath();
+      rrCtx.arc(x, y, 1.5, 0, Math.PI * 2);
+      rrCtx.fill();
+
+      rbCtx.fillStyle = 'rgba(92, 98, 112, 0.16)';
+      rbCtx.beginPath();
+      rbCtx.arc(x, y, 1.5, 0, Math.PI * 2);
+      rbCtx.fill();
+
+      rbmCtx.fillStyle = '#b4b4b4';
+      rbmCtx.beginPath();
+      rbmCtx.arc(x, y, 1.6, 0, Math.PI * 2);
+      rbmCtx.fill();
     }
   }
   const rubberRedMap = track(configureTexture(new THREE.CanvasTexture(rrCanvas), maxAniso, true, 1, 1));
   const rubberBlackMap = track(configureTexture(new THREE.CanvasTexture(rbCanvas), maxAniso, true, 1, 1));
   const rubberBump = track(configureTexture(new THREE.CanvasTexture(rbmCanvas), maxAniso, false, 1, 1));
 
-  // 7) Soft radial contact shadow decal
-  const [sdCanvas, sdCtx] = makeCanvas(128, 128);
-  const sdGrad = sdCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
-  sdGrad.addColorStop(0, 'rgba(18, 14, 10, 0.56)');
-  sdGrad.addColorStop(0.55, 'rgba(18, 14, 10, 0.22)');
-  sdGrad.addColorStop(1, 'rgba(18, 14, 10, 0)');
+  // 7) Soft Radial Contact Shadow Decal
+  const [sdCanvas, sdCtx] = makeCanvas(256, 256);
+  const sdGrad = sdCtx.createRadialGradient(128, 128, 10, 128, 128, 124);
+  sdGrad.addColorStop(0, 'rgba(14, 11, 8, 0.62)');
+  sdGrad.addColorStop(0.5, 'rgba(14, 11, 8, 0.25)');
+  sdGrad.addColorStop(1, 'rgba(14, 11, 8, 0)');
   sdCtx.fillStyle = sdGrad;
-  sdCtx.fillRect(0, 0, 128, 128);
+  sdCtx.fillRect(0, 0, 256, 256);
   const shadowDisc = track(configureTexture(new THREE.CanvasTexture(sdCanvas), maxAniso, true, 1, 1));
   shadowDisc.wrapS = THREE.ClampToEdgeWrapping;
   shadowDisc.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 8) Glowing cyan turntable ring for Character Editor
+  // 7b) Soft Radial Dust Mote Sprite
+  const [dmCanvas, dmCtx] = makeCanvas(64, 64);
+  const dmGrad = dmCtx.createRadialGradient(32, 32, 1, 32, 32, 30);
+  dmGrad.addColorStop(0, 'rgba(255, 246, 224, 1)');
+  dmGrad.addColorStop(0.45, 'rgba(255, 242, 210, 0.55)');
+  dmGrad.addColorStop(1, 'rgba(255, 242, 210, 0)');
+  dmCtx.fillStyle = dmGrad;
+  dmCtx.fillRect(0, 0, 64, 64);
+  const dustMoteMap = track(configureTexture(new THREE.CanvasTexture(dmCanvas), maxAniso, true, 1, 1));
+  dustMoteMap.wrapS = THREE.ClampToEdgeWrapping;
+  dustMoteMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 8) Glowing Cyan Turntable Ring for Character Editor
   const [trngCanvas, trngCtx] = makeCanvas(512, 512);
   trngCtx.clearRect(0, 0, 512, 512);
   const cx = 256;
   const cy = 256;
-  // Soft inner glow
-  const rGlow = trngCtx.createRadialGradient(cx, cy, 135, cx, cy, 232);
+  const rGlow = trngCtx.createRadialGradient(cx, cy, 135, cx, cy, 234);
   rGlow.addColorStop(0, 'rgba(120, 220, 255, 0)');
-  rGlow.addColorStop(0.65, 'rgba(120, 220, 255, 0.16)');
-  rGlow.addColorStop(0.76, 'rgba(195, 240, 255, 0.55)');
-  rGlow.addColorStop(0.84, 'rgba(95, 200, 255, 0.18)');
+  rGlow.addColorStop(0.66, 'rgba(120, 220, 255, 0.16)');
+  rGlow.addColorStop(0.76, 'rgba(205, 242, 255, 0.62)');
+  rGlow.addColorStop(0.84, 'rgba(95, 200, 255, 0.2)');
   rGlow.addColorStop(1, 'rgba(95, 200, 255, 0)');
   trngCtx.fillStyle = rGlow;
   trngCtx.fillRect(0, 0, 512, 512);
 
-  // Crisp bright outer ring
-  trngCtx.strokeStyle = 'rgba(225, 248, 255, 0.92)';
+  trngCtx.strokeStyle = 'rgba(232, 250, 255, 0.94)';
   trngCtx.lineWidth = 4;
   trngCtx.beginPath();
   trngCtx.arc(cx, cy, 186, 0, Math.PI * 2);
   trngCtx.stroke();
 
-  // Subtle dashed tick ring
-  trngCtx.strokeStyle = 'rgba(170, 232, 255, 0.72)';
+  trngCtx.strokeStyle = 'rgba(180, 236, 255, 0.78)';
   trngCtx.lineWidth = 3;
   for (let a = 0; a < 72; a++) {
     const ang = (a / 72) * Math.PI * 2;
@@ -319,72 +463,76 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     trngCtx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
     trngCtx.stroke();
   }
-  // Curved rotation indicator arcs
-  trngCtx.strokeStyle = 'rgba(220, 245, 255, 0.85)';
-  trngCtx.lineWidth = 3.5;
-  trngCtx.beginPath();
-  trngCtx.arc(cx, cy, 208, -0.35, 0.35);
-  trngCtx.stroke();
-  trngCtx.beginPath();
-  trngCtx.arc(cx, cy, 208, Math.PI - 0.35, Math.PI + 0.35);
-  trngCtx.stroke();
-
   const turntableRing = track(configureTexture(new THREE.CanvasTexture(trngCanvas), maxAniso, true, 1, 1));
   turntableRing.wrapS = THREE.ClampToEdgeWrapping;
   turntableRing.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 9) Bright sunny afternoon European courtyard/street backdrop seen through left windows
-  const [cwCanvas, cwCtx] = makeCanvas(512, 256);
-  const skyGrad = cwCtx.createLinearGradient(0, 0, 0, 256);
-  skyGrad.addColorStop(0, '#eef5fb');
-  skyGrad.addColorStop(0.55, '#fdfaf1');
-  skyGrad.addColorStop(1, '#dce3d5');
+  // 9) Bright Sunlit Afternoon Courtyard View through Left Windows
+  const [cwCanvas, cwCtx] = makeCanvas(1024, 512);
+  const skyGrad = cwCtx.createLinearGradient(0, 0, 0, 512);
+  skyGrad.addColorStop(0, '#ddebf7');
+  skyGrad.addColorStop(0.45, '#f9f5eb');
+  skyGrad.addColorStop(1, '#d3dbc8');
   cwCtx.fillStyle = skyGrad;
-  cwCtx.fillRect(0, 0, 512, 256);
-  // Distant warm facades
-  cwCtx.fillStyle = '#e7dfd3';
-  cwCtx.fillRect(20, 72, 130, 140);
-  cwCtx.fillStyle = '#dfd7cb';
-  cwCtx.fillRect(190, 55, 160, 155);
-  cwCtx.fillStyle = '#ebe4d8';
-  cwCtx.fillRect(380, 65, 130, 145);
-  // Subtle sunlit foliage silhouettes
-  cwCtx.fillStyle = '#b4c58e';
-  for (let i = 0; i < 16; i++) {
+  cwCtx.fillRect(0, 0, 1024, 512);
+  // Distant sunlit European apartment facades
+  cwCtx.fillStyle = '#e5dcd0';
+  cwCtx.fillRect(40, 130, 250, 300);
+  cwCtx.fillStyle = '#dbd1c4';
+  cwCtx.fillRect(360, 100, 320, 330);
+  cwCtx.fillStyle = '#eae2d6';
+  cwCtx.fillRect(740, 125, 250, 305);
+  // Soft sunlit window details on distant buildings
+  cwCtx.fillStyle = 'rgba(255,255,255,0.45)';
+  for (let bx = 70; bx < 960; bx += 55) {
+    for (let by = 160; by < 320; by += 62) {
+      cwCtx.fillRect(bx, by, 26, 38);
+    }
+  }
+  // Layered sunlit green trees
+  cwCtx.fillStyle = '#9bb375';
+  for (let i = 0; i < 20; i++) {
     cwCtx.beginPath();
-    cwCtx.arc(i * 36 + 10, 205 - Math.sin(i * 1.4) * 28, 32 + (i % 3) * 10, 0, Math.PI * 2);
+    cwCtx.arc(i * 58 + 20, 395 - Math.sin(i * 1.4) * 52, 58 + (i % 3) * 18, 0, Math.PI * 2);
     cwCtx.fill();
   }
-  cwCtx.fillStyle = '#c9d7a3';
-  for (let i = 0; i < 12; i++) {
+  cwCtx.fillStyle = '#bfd098';
+  for (let i = 0; i < 16; i++) {
     cwCtx.beginPath();
-    cwCtx.arc(i * 46 + 20, 218, 28, 0, Math.PI * 2);
+    cwCtx.arc(i * 72 + 10, 425, 52, 0, Math.PI * 2);
     cwCtx.fill();
   }
   const cityWindowMap = track(configureTexture(new THREE.CanvasTexture(cwCanvas), maxAniso, true, 1, 1));
   cityWindowMap.wrapS = THREE.ClampToEdgeWrapping;
   cityWindowMap.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 10) Minimalist framed wall art
-  const [afCanvas, afCtx] = makeCanvas(256, 320);
-  afCtx.fillStyle = '#eae4da';
-  afCtx.fillRect(0, 0, 256, 320);
-  afCtx.fillStyle = '#c5ad93';
+  // 10) Minimalist Framed Wall Art
+  const [afCanvas, afCtx] = makeCanvas(512, 640);
+  afCtx.fillStyle = '#ece6dc';
+  afCtx.fillRect(0, 0, 512, 640);
+  afCtx.fillStyle = '#c1a589';
   afCtx.beginPath();
-  afCtx.arc(110, 140, 72, 0, Math.PI * 2);
+  afCtx.arc(215, 275, 142, 0, Math.PI * 2);
   afCtx.fill();
-  afCtx.fillStyle = '#796759';
-  afCtx.fillRect(105, 165, 96, 108);
-  afCtx.fillStyle = '#dfd5c8';
+  afCtx.fillStyle = '#6f5c4e';
+  afCtx.fillRect(205, 325, 196, 215);
+  afCtx.fillStyle = '#d9cec0';
   afCtx.beginPath();
-  afCtx.moveTo(45, 250);
-  afCtx.lineTo(135, 125);
-  afCtx.lineTo(210, 250);
+  afCtx.moveTo(85, 495);
+  afCtx.lineTo(270, 240);
+  afCtx.lineTo(425, 495);
   afCtx.closePath();
   afCtx.fill();
   const artFrameMap = track(configureTexture(new THREE.CanvasTexture(afCanvas), maxAniso, true, 1, 1));
   artFrameMap.wrapS = THREE.ClampToEdgeWrapping;
   artFrameMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  const fabric = createFabricWeaveTextures(maxAniso);
+  const fabricBump = track(fabric.bump);
+  const fabricRough = track(fabric.roughness);
+  const walnutWoodMap = track(createWalnutWoodTexture(maxAniso));
+  const hairStrandBump = track(createHairStrandBumpTexture(maxAniso));
+  const leafCardMap = track(createLeafCardTexture(maxAniso));
 
   return {
     parquetMap,
@@ -392,17 +540,25 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     parquetRough,
     plasterMap,
     plasterBump,
+    plasterRough,
     tableMap,
     tableRough,
     netMap,
     woodSlatMap,
+    woodSlatBump,
     rubberRedMap,
     rubberBlackMap,
     rubberBump,
     shadowDisc,
+    dustMoteMap,
     turntableRing,
     cityWindowMap,
     artFrameMap,
+    fabricBump,
+    fabricRough,
+    walnutWoodMap,
+    hairStrandBump,
+    leafCardMap,
     dispose: () => {
       created.forEach((t) => t.dispose());
     },

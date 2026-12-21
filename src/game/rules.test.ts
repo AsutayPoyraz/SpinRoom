@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  OPPONENT_SAFE_BACK_Z,
+  OPPONENT_SAFE_SIDE_X,
   TABLE_HEIGHT,
   TABLE_HALF_L,
   TABLE_HALF_W,
   checkMatchWinner,
+  clampOpponentPosition,
   clampTargetScore,
   computeServer,
+  computeSideCorridorWaypoint,
   getTableSideAt,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
@@ -98,4 +102,27 @@ test('clampTargetScore bounds values safely', () => {
   assert.equal(clampTargetScore(150), 99);
   assert.equal(clampTargetScore(NaN), 11);
   assert.equal(clampTargetScore(11.4), 11);
+});
+
+test('clampOpponentPosition keeps opponent outside table volume and >=0.55m behind edge', () => {
+  const inside = clampOpponentPosition(0.1, -1.0);
+  assert.ok(
+    inside.z <= OPPONENT_SAFE_BACK_Z || Math.abs(inside.x) >= OPPONENT_SAFE_SIDE_X,
+    'must be pushed outside table box',
+  );
+  const rear = clampOpponentPosition(0, -1.6);
+  assert.ok(rear.z <= -TABLE_HALF_L - 0.55, 'must stay at least 0.55m behind back edge');
+  const side = clampOpponentPosition(-1.25, -0.6);
+  assert.equal(side.x, -1.25);
+  assert.equal(side.z, -0.6);
+});
+
+test('computeSideCorridorWaypoint routes around table corners instead of clipping through', () => {
+  const wp = computeSideCorridorWaypoint(0, -1.96, -1.25, -0.65);
+  assert.ok(wp.x <= -OPPONENT_SAFE_SIDE_X, 'should detour to left side corridor');
+  assert.ok(wp.z <= OPPONENT_SAFE_BACK_Z, 'should clear back corner before walking forward');
+
+  const ret = computeSideCorridorWaypoint(-1.25, -0.65, 0, -1.96);
+  assert.ok(ret.x <= -OPPONENT_SAFE_SIDE_X, 'should retreat along left corridor first');
+  assert.ok(ret.z <= OPPONENT_SAFE_BACK_Z, 'should clear back corner before centering');
 });
