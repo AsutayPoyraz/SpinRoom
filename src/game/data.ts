@@ -27,12 +27,16 @@ export const OPPONENTS: OpponentProfile[] = [
     portre: '/assets/portraits/can.jpg',
     replikler_oyuncu_kazandi: [
       'Harika vuruş... gerçekten yakalayamadım!',
+      'Vay, o neydi öyle? Süperdi!',
+      'Tamam tamam, bunu alkışlarım!',
       'Bu tur... çok iyiydin!',
       'Güzel sayı, tebrikler.',
       'Böyle devam edersen işim zor... hazır olayım.',
     ],
     replikler_rakip_kazandi: [
       'Güzel ralli oldu, keyifliydi!',
+      'Yaşasın, bu da benim!',
+      'Oley! Isınıyorum galiba.',
       'Bir sayı daha kaptım... devam!',
       'Sabırlı oynamak işe yarıyor.',
       'Hazır mısın? Şimdi benim sıram.',
@@ -63,12 +67,16 @@ export const OPPONENTS: OpponentProfile[] = [
     portre: '/assets/portraits/deniz.jpg',
     replikler_oyuncu_kazandi: [
       'Bu tur... gerçekten iyiydin!',
+      'Temiz sayı. Not ettim.',
+      'Güzel okudun oyunu.',
       'İyi vuruş, hakkını vereyim.',
       'Keskin köşe... helal olsun.',
       'Tam zamanında karşıladın, tebrikler.',
     ],
     replikler_rakip_kazandi: [
       'Dengeli oyun kazandırır.',
+      'Plan işliyor.',
+      'Sakin kalan kazanır.',
       'Fena değildi... bir daha deneyelim.',
       'Ritim bende şimdi.',
       'İyi mücadele... hadi devam!',
@@ -99,12 +107,16 @@ export const OPPONENTS: OpponentProfile[] = [
     portre: '/assets/portraits/kerem.jpg',
     replikler_oyuncu_kazandi: [
       'Vay be... bunu nasıl çıkardın?',
+      'Bu sefer senin olsun.',
+      'Hmm. Sıkı vuruştu.',
       'Şimdi ciddileşiyorum!',
       'Sağlam refleks, tebrikler.',
       'Bir dahaki sefere... o top geçmez!',
     ],
     replikler_rakip_kazandi: [
       'Hızımı yakalaman lazım!',
+      'Geçit yok.',
+      'Daha sert gelmen lazım.',
       'Sert smaç... temiz sayı.',
       'Tempo yükseliyor, hazır ol!',
       'İşte bu. Şimdi benim sıram.',
@@ -121,6 +133,34 @@ export const OPPONENTS: OpponentProfile[] = [
     eyeHex: '#281b14',
   },
 ];
+
+/** Rakibin bakış açısından ek replik havuzları */
+export const OPPONENT_EXTRA_LINES: Record<
+  string,
+  { selam: string; ralli_kazandi: string[]; ralli_kaybetti: string[]; mac_zafer: string[]; mac_yenilgi: string[] }
+> = {
+  can: {
+    selam: 'Selaam, ben Can! Hadi eğlenelim!',
+    ralli_kazandi: ['Ne ralliydi ama! Bayıldım!', 'Nefesim kesildi, yine yapalım!'],
+    ralli_kaybetti: ['Off, o kadar uğraştım! Harikaydın!', 'Kolum koptu ama değdi!'],
+    mac_zafer: ['Kazandım! İnanamıyorum!', 'Ne maçtı! Bir daha oynayalım!'],
+    mac_yenilgi: ['Helal olsun, çok iyi oynadın!', 'Bu sefer senin, rövanş isterim!'],
+  },
+  deniz: {
+    selam: 'Merhaba, ben Deniz. İyi bir maç olsun.',
+    ralli_kazandi: ['Uzun ralli, sabır kazandı.', 'Güzel tempoydu, sonunu ben getirdim.'],
+    ralli_kaybetti: ['O ralliyi hak ettin.', 'Uzun sürdü ama sen daha sabırlıydın.'],
+    mac_zafer: ['İyi maçtı. Denge bende kaldı.', 'Teşekkürler, güzel oynadın.'],
+    mac_yenilgi: ['Tebrikler, maçı hak ettin.', 'Bugün sen daha iyiydin.'],
+  },
+  kerem: {
+    selam: 'Kerem. Hazırsan başlayalım. Acımam.',
+    ralli_kazandi: ['Sonuna kadar dayanamazsın.', 'Uzattın... ama bitiren benim.'],
+    ralli_kaybetti: ['O ralli... saygı duydum.', 'Beni yordun. Az kişi başarır.'],
+    mac_zafer: ['Maç bitti. Daha çok çalış.', 'Söylemiştim. Bu masa benim.'],
+    mac_yenilgi: ['Bugün kazandın. Unutmayacağım.', 'İyiydin. Rövanşta görürüz.'],
+  },
+};
 
 export const DEFAULT_CHARACTER: CharacterData = {
   sac_stili: 0,

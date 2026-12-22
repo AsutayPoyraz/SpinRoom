@@ -20,6 +20,7 @@ import {
 } from './storageDb';
 import { fetchAsset, optionalAssetExists, reportAssetError } from './assetErrors';
 import type { CustomSfxKey, CustomVoiceMeta, SpeechMode } from './types';
+import { OPPONENT_EXTRA_LINES } from './data';
 
 export interface VoiceOptionInfo {
   uri: string;
@@ -32,6 +33,10 @@ export interface VoiceOptionInfo {
 export interface SpeechCallbacks {
   onStart?: () => void;
   onEnd?: () => void;
+  /** Gerçekte seslendirilen metin sonradan değişirse (yedek yola düşme) */
+  onText?: (text: string) => void;
+  /** Ses klibinin saniye cinsinden süresi */
+  onDuration?: (seconds: number) => void;
 }
 
 interface LoadedVoiceEntry {
@@ -40,10 +45,10 @@ interface LoadedVoiceEntry {
   buffer: AudioBuffer | null;
 }
 
-const PERSONA_TUNING: Record<string, { pitch: number; rate: number }> = {
-  can: { pitch: 1.06, rate: 1.04 },
-  deniz: { pitch: 0.98, rate: 1.0 },
-  kerem: { pitch: 0.86, rate: 0.96 },
+const VOICE_PROFILES: Record<string, { pitch: number; rate: number; volume: number; voiceSlot: number }> = {
+  can: { pitch: 1.22, rate: 1.14, volume: 0.95, voiceSlot: 0 },
+  deniz: { pitch: 1.0, rate: 0.96, volume: 0.88, voiceSlot: 1 },
+  kerem: { pitch: 0.74, rate: 0.88, volume: 1.0, voiceSlot: 2 },
 };
 
 const NATURAL_VOICE_KEYWORDS = ['natural', 'neural', 'online', 'google', 'microsoft', 'emel', 'ahmet'];
@@ -245,7 +250,7 @@ export class TableTennisAudio {
     return items;
   }
 
-  private pickBestTurkishVoice(): SpeechSynthesisVoice | null {
+  private pickBestTurkishVoice(slot = 0): SpeechSynthesisVoice | null {
     if (this.cachedVoices.length === 0 && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         this.cachedVoices = window.speechSynthesis.getVoices() || [];
@@ -259,6 +264,12 @@ export class TableTennisAudio {
       const explicit = this.cachedVoices.find((v) => v.voiceURI === this.preferredVoiceURI);
       if (explicit) return explicit;
     }
+
+    // Birden fazla Türkçe ses varsa karakterlere sırayla dağıt
+    const turkish = this.cachedVoices
+      .filter((v) => v.lang.toLowerCase().startsWith('tr'))
+      .sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    if (turkish.length > 0) return turkish[slot % turkish.length];
 
     let best: SpeechSynthesisVoice | null = null;
     let bestScore = -1;
@@ -490,9 +501,10 @@ export class TableTennisAudio {
     const list = this.customVoiceEntries.get(opponentId) ?? [];
     const entry = list.find((e) => e.meta.id === clipId);
     if (!entry || !this.ctx) return false;
-    const buf = await this.ensureEntryDecoded(entry);
-    if (!buf) return false;
     this.stopSpeech();
+    const reqSeq = this.speechRequestSeq;
+    const buf = await this.ensureEntryDecoded(entry);
+    if (!buf || reqSeq !== this.speechRequestSeq) return false;
     const src = this.playBuffer(buf, 0.92, 1, true);
     if (!src) return false;
     this.activeBufferSource = src;
@@ -812,6 +824,7 @@ export class TableTennisAudio {
     if (!src) return false;
     this.activeBufferSource = src;
     callbacks.onStart?.();
+    callbacks.onDuration?.(buf.duration);
     let finished = false;
     const finish = () => {
       if (finished) return;
@@ -844,14 +857,14 @@ export class TableTennisAudio {
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'tr-TR';
 
-      const tuning = PERSONA_TUNING[opponentId] ?? { pitch: 0.98, rate: 1.0 };
-      const pitchJitter = (Math.random() * 2 - 1) * 0.03;
-      const rateJitter = (Math.random() * 2 - 1) * 0.03;
+      const tuning = VOICE_PROFILES[opponentId] ?? VOICE_PROFILES.deniz;
+      const pitchJitter = (Math.random() * 2 - 1) * 0.04;
+      const rateJitter = (Math.random() * 2 - 1) * 0.04;
       utter.pitch = Math.max(0.5, Math.min(1.6, tuning.pitch + pitchJitter));
       utter.rate = Math.max(0.7, Math.min(1.4, tuning.rate + rateJitter));
-      utter.volume = 0.92;
+      utter.volume = tuning.volume * this.masterVolume;
 
-      const bestVoice = this.pickBestTurkishVoice();
+      const bestVoice = this.pickBestTurkishVoice(tuning.voiceSlot);
       if (bestVoice) {
         utter.voice = bestVoice;
         utter.lang = bestVoice.lang || 'tr-TR';
@@ -933,9 +946,12 @@ export class TableTennisAudio {
                 return;
               }
               const folderPool = this.folderVoiceBuffers.get(opponentId);
+              callbacks.onText?.(fallbackText);
               if (folderPool && folderPool.length > 0 && this.ctx) {
+                callbacks.onText?.('');
                 if (this.pickAndPlayPool(opponentId, folderPool, callbacks)) return;
               }
+              callbacks.onText?.(fallbackText);
               if (forceSpeak || this.speechMode !== 'uploaded_only') {
                 this.playTtsLine(opponentId, fallbackText, callbacks);
               } else {
@@ -953,7 +969,7 @@ export class TableTennisAudio {
       this.unlock();
       if (this.ctx) {
         const src = this.pickAndPlayPool(opponentId, folderPool, callbacks);
-        if (src) return { mode: 'folder', text: fallbackText };
+        if (src) return { mode: 'folder', text: '' }; // klip metni bilinmiyor
       }
     }
 
@@ -1005,7 +1021,7 @@ export class TableTennisAudio {
     callbacks: SpeechCallbacks = {},
   ): 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none' {
     this.unlock();
-    const line = `Merhaba! Ben ${opponentName}... hazır mısın? Güzel bir maç olsun.`;
+    const line = OPPONENT_EXTRA_LINES[opponentId]?.selam ?? `Merhaba! Ben ${opponentName}.`;
     const force = this.speechMode === 'auto_tts';
     return this.speakOpponentLine(opponentId, line, callbacks, force).mode;
   }

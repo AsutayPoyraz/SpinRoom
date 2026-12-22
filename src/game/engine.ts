@@ -7,7 +7,7 @@ import {
   opponentToCharacterData,
   type ArticulatedCharacter,
 } from './characterBuilder';
-import { GRAPHICS_PRESETS, OPPONENTS, ROOM_LIGHTING_THEMES } from './data';
+import { GRAPHICS_PRESETS, OPPONENTS, OPPONENT_EXTRA_LINES, ROOM_LIGHTING_THEMES } from './data';
 import { combineEquipmentStats } from './equipment';
 import { MatchStats } from './matchStats';
 import { recordMatch } from './profile';
@@ -217,8 +217,7 @@ export class TableTennisEngine {
   private oppTargetHitTime = 0;
   private oppPlannedError = false;
   private oppWillHitThisBall = false;
-  private lastLineWinIdx = -1;
-  private lastLineLoseIdx = -1;
+  private lastLineIndex = new Map<string, number>();
   private hasSpokenThisPoint = false;
   private subtitle: SubtitleState | null = null;
   private subtitleTimer = 0;
@@ -1551,6 +1550,11 @@ export class TableTennisEngine {
         this.clearDialogueAndTimers(false);
         this.audio.playMatchEndFanfare(seriesWinner === 'player');
         this.transitionFlowState('MATCH_OVER', `${seriesWinner}_won_match`);
+        const extra = OPPONENT_EXTRA_LINES[this.selectedOpponent.id];
+        if (extra) {
+          const lost = seriesWinner === 'player';
+          this.sayOpponentLine(lost ? 'mac_yenilgi' : 'mac_zafer', lost ? extra.mac_yenilgi : extra.mac_zafer);
+        }
         this.emitHud();
         return;
       }
@@ -1615,33 +1619,57 @@ export class TableTennisEngine {
     this.hasSpokenThisPoint = true;
 
     const opp = this.selectedOpponent;
-    const pool =
-      this.lastPointWinner === 'player' ? opp.replikler_oyuncu_kazandi : opp.replikler_rakip_kazandi;
-    const lastIdx = this.lastPointWinner === 'player' ? this.lastLineWinIdx : this.lastLineLoseIdx;
-    const idx = pickNonRepeatingIndex(pool.length, lastIdx);
-    if (this.lastPointWinner === 'player') this.lastLineWinIdx = idx;
-    else this.lastLineLoseIdx = idx;
+    const playerWon = this.lastPointWinner === 'player';
+    const extra = OPPONENT_EXTRA_LINES[opp.id];
+    if (extra && this.rallyCount >= 8) {
+      this.sayOpponentLine(
+        playerWon ? 'ralli_kaybetti' : 'ralli_kazandi',
+        playerWon ? extra.ralli_kaybetti : extra.ralli_kazandi,
+      );
+    } else {
+      this.sayOpponentLine(
+        playerWon ? 'oyuncu' : 'rakip',
+        playerWon ? opp.replikler_oyuncu_kazandi : opp.replikler_rakip_kazandi,
+      );
+    }
+  }
 
-    const fallbackText = pool[idx];
-    const spoken = this.audio.speakOpponentLine(opp.id, fallbackText, {
+  private sayOpponentLine(category: string, pool: string[]): void {
+    const opp = this.selectedOpponent;
+    const key = `${opp.id}:${category}`;
+    const idx = pickNonRepeatingIndex(pool.length, this.lastLineIndex.get(key) ?? -1);
+    this.lastLineIndex.set(key, idx);
+
+    let clipSeconds = 0;
+    const show = (text: string) => {
+      if (!this.settings.altyazi_acik || !text) {
+        this.subtitle = null;
+      } else {
+        this.subtitle = { speaker: opp.ad, text, active: true };
+        this.subtitleTimer = clipSeconds
+          ? clipSeconds + 0.4
+          : Math.min(PHASE_TIMEOUTS.SUBTITLE_MAX_SEC, Math.max(2.6, text.length * 0.085 + 1.1));
+      }
+      this.emitHud();
+    };
+
+    const spoken = this.audio.speakOpponentLine(opp.id, pool[idx], {
       onStart: () => {
         this.opponentTalking = true;
       },
       onEnd: () => {
         this.opponentTalking = false;
       },
+      onText: show,
+      onDuration: (seconds) => {
+        clipSeconds = seconds;
+        if (this.subtitle) this.subtitleTimer = seconds + 0.4;
+      },
     });
-    if (this.settings.altyazi_acik) {
-      this.subtitle = { speaker: opp.ad, text: spoken.text, active: true };
-      this.subtitleTimer = Math.min(
-        PHASE_TIMEOUTS.SUBTITLE_MAX_SEC,
-        Math.max(2.6, spoken.text.length * 0.075 + 1.1),
-      );
-    }
+    show(spoken.text);
     if (spoken.mode === 'none' || spoken.mode === 'subtitle_only') {
       this.opponentTalking = false;
     }
-    this.emitHud();
   }
 
   private spawnBurst(x: number, y: number, z: number, count: number): void {
