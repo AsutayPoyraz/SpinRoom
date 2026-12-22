@@ -1749,6 +1749,7 @@ export function buildFirstPersonRacket(
 
   // Hand/wrist/forearm aligned naturally around the flared walnut handle
   const handGroup = new THREE.Group();
+  handGroup.name = 'fpHand';
   handGroup.position.set(0.056, -0.072, 0.02);
   handGroup.rotation.set(0.16, -0.2, 0.42);
 

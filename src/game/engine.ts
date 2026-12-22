@@ -149,6 +149,7 @@ export class TableTennisEngine {
   private vignette!: HTMLDivElement;
   private juggle = new Juggle();
   private juggleFlick = 0;
+  private playerBody: ArticulatedCharacter | null = null;
   private juggleTilt = 0;
   private juggleAnchor = new THREE.Vector3();
   private trophyShelf = createTrophyShelf();
@@ -1057,6 +1058,64 @@ export class TableTennisEngine {
     );
   }
 
+  /** Takip ve TV açılarında oyuncunun gövdesini gösterir, kolunu rakete uzatır */
+  private updatePlayerBody(): void {
+    const show =
+      this.settings.kamera_acisi !== 'birinci' &&
+      (this.mode === 'playing' || this.mode === 'paused' || this.mode === 'gameover');
+    const hand = this.fpRacket.group.getObjectByName('fpHand');
+    if (hand) hand.visible = !show;
+    if (!show) {
+      if (this.playerBody) this.playerBody.root.visible = false;
+      return;
+    }
+    if (!this.playerBody) {
+      this.playerBody = createArticulatedCharacter(this.textures, this.characterData);
+      this.scene.add(this.playerBody.root);
+    }
+    const body = this.playerBody;
+    if (!body.root.visible) body.applyAppearance(this.characterData);
+    body.root.visible = true;
+    body.racketGroup.visible = false; // oyunun kendi raketi kullanılıyor
+    body.root.position.set(this.racketPos.x - 0.36, 0, TABLE_HALF_L + 0.62);
+    body.root.rotation.y = Math.PI;
+    body.setPoseIdle(this.simTime, true);
+    body.root.updateMatrixWorld(true);
+
+    const world = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+    const useR = world(body.shoulderR).x > world(body.shoulderL).x;
+    const shoulder = useR ? body.shoulderR : body.shoulderL;
+    const elbow = useR ? body.elbowR : body.elbowL;
+    const wrist = useR ? body.handR : body.handL;
+    const target = this.fpRacket.racket.localToWorld(new THREE.Vector3(0, -0.02, 0));
+
+    // İki kemikli basit IK: dirsek aşağı ve dışa bükülür
+    const s = world(shoulder);
+    const l1 = s.distanceTo(world(elbow));
+    const l2 = world(elbow).distanceTo(world(wrist));
+    const dir = target.clone().sub(s);
+    const d = THREE.MathUtils.clamp(dir.length(), Math.abs(l1 - l2) + 0.01, l1 + l2 - 0.001);
+    dir.normalize();
+    const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+    const pole = new THREE.Vector3(0.6, -1, 0.3);
+    pole.addScaledVector(dir, -pole.dot(dir)).normalize();
+    const bend = s.clone().addScaledVector(dir, along)
+      .addScaledVector(pole, Math.sqrt(Math.max(0, l1 * l1 - along * along)));
+
+    const aim = (joint: THREE.Object3D, child: THREE.Object3D, to: THREE.Vector3) => {
+      const from = world(joint);
+      const delta = new THREE.Quaternion().setFromUnitVectors(
+        world(child).sub(from).normalize(),
+        to.clone().sub(from).normalize(),
+      );
+      const next = delta.multiply(joint.getWorldQuaternion(new THREE.Quaternion()));
+      joint.quaternion.copy(joint.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(next));
+      joint.updateMatrixWorld(true);
+    };
+    aim(shoulder, elbow, bend);
+    aim(elbow, wrist, target);
+  }
+
   private applyTableTheme(): void {
     const old = this.textures.tableMap;
     const next = createTableMap(this.settings.masa_temasi, old.anisotropy);
@@ -1784,6 +1843,15 @@ export class TableTennisEngine {
   }
 
   private updateCameraTargets(): void {
+    // Dikey ekranda TV açısı masanın tamamını alabilsin diye daha geniş
+    const tvTall =
+      this.camera.aspect < 0.9 && this.settings.kamera_acisi === 'tv' &&
+      this.mode !== 'title' && this.mode !== 'editor';
+    const fov = tvTall ? 74 : this.camera.aspect < 0.9 ? 58 : 44;
+    if (this.camera.fov !== fov) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
     if (this.mode === 'title') {
       this.desiredCamPos.set(0, 1.5, 2.72);
       this.desiredCamLook.set(0, 0.96, -0.45);
@@ -1797,11 +1865,12 @@ export class TableTennisEngine {
       }
     } else if (this.settings.kamera_acisi === 'takip') {
       const px = this.racketPos.x;
-      this.desiredCamPos.set(0.6 + px * 0.55, 1.78, 2.85);
-      this.desiredCamLook.set(px * 0.2 + this.ballPos.x * 0.25, 0.88, -0.45 + this.ballPos.z * 0.12);
+      const tall = this.camera.aspect < 0.9;
+      this.desiredCamPos.set((tall ? 0.9 : 1.35) + px * 0.45, tall ? 3.1 : 2.45, tall ? 5.4 : 4.1);
+      this.desiredCamLook.set(px * 0.2 + this.ballPos.x * 0.2, 0.7, -0.1 + this.ballPos.z * 0.08);
     } else if (this.settings.kamera_acisi === 'tv') {
       const tall = this.camera.aspect < 0.9;
-      this.desiredCamPos.set(tall ? 2.5 : 2.9, tall ? 3.0 : 2.3, tall ? 3.7 : 2.3);
+      this.desiredCamPos.set(tall ? 3.0 : 3.6, tall ? 3.5 : 2.55, tall ? 4.6 : 2.7);
       this.desiredCamLook.set(0, 0.7, -0.15);
     } else {
       // First-person match camera closely matching References 2 & 3
@@ -2080,6 +2149,8 @@ export class TableTennisEngine {
 
     // Dinamik takip açısı her karede hedef günceller
     if (this.settings.kamera_acisi === 'takip') this.updateCameraTargets();
+
+    this.updatePlayerBody();
 
     // Camera exponential damping + subtle shake decay
     const dampK = this.mode === 'editor' ? 6.5 : 5.2;
@@ -2688,6 +2759,7 @@ export class TableTennisEngine {
   public dispose(): void {
     this.vignette.remove();
     this.trophyShelf.dispose();
+    this.playerBody?.dispose();
     this.textures.tableMap.dispose();
     this.stage.dispose();
     this.disposed = true;
