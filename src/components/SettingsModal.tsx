@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Play, Sliders, Trash2, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import type { VoiceOptionInfo } from '../game/audio';
+import { ROOM_LIGHTING_THEMES } from '../game/data';
 import type {
   CharacterKey,
   CharacterRenderMode,
@@ -10,6 +11,7 @@ import type {
   GraphicsQuality,
   HitControlMode,
   OpponentProfile,
+  RoomLightingTheme,
   SpeechMode,
 } from '../game/types';
 
@@ -57,6 +59,8 @@ const HIT_MODES: Array<{ id: HitControlMode; label: string; hint: string }> = [
   { id: 'yardimli', label: 'Yardımlı (Varsayılan)', hint: 'Raket topa yakınsa otomatik karşılar; tıkla sert vur' },
   { id: 'manuel', label: 'Manuel Zamanlama', hint: 'Yalnızca Tık / Space / Vur zamanlamasıyla topa vur' },
 ];
+
+const LIGHTING_THEME_IDS: RoomLightingTheme[] = ['afternoon', 'sunset', 'night'];
 
 const CHARACTER_LIST: Array<{ key: CharacterKey; label: string }> = [
   { key: 'can', label: 'Can (Kolay)' },
@@ -641,6 +645,36 @@ export function SettingsModal({
                         }}
                       >
                         {q}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <span className="block text-sm font-medium text-white/85">
+                  Oda Atmosferi
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {LIGHTING_THEME_IDS.map((themeId) => {
+                    const preset = ROOM_LIGHTING_THEMES[themeId];
+                    const active = settings.oda_temasi === themeId;
+                    return (
+                      <button
+                        key={themeId}
+                        type="button"
+                        onClick={() => onChange({ ...settings, oda_temasi: themeId })}
+                        aria-pressed={active}
+                        className="text-left p-2.5 rounded-xl cursor-pointer transition-colors"
+                        style={{
+                          background: active ? 'rgba(217, 119, 6, 0.28)' : 'rgba(255,255,255,0.05)',
+                          border: active
+                            ? '1px solid rgba(251, 191, 36, 0.85)'
+                            : '1px solid rgba(255,255,255,0.12)',
+                        }}
+                      >
+                        <div className="text-xs font-bold text-white leading-snug">{preset.label}</div>
+                        <div className="text-[11px] text-white/60 mt-0.5">{preset.hint}</div>
                       </button>
                     );
                   })}

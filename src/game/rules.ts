@@ -1,4 +1,4 @@
-import type { Side } from './types';
+import type { MatchFormat, Side } from './types';
 
 // Standard ITTF table dimensions (meters)
 export const TABLE_WIDTH = 1.525;
@@ -12,6 +12,27 @@ export const BALL_RADIUS = 0.024; // slightly enlarged for crisp first-person re
 export const GRAVITY = -9.81;
 
 export const FLOOR_Y = 0;
+
+export function setsToWin(format: MatchFormat): number {
+  if (format === 'bo3') return 2;
+  if (format === 'bo5') return 3;
+  return 1;
+}
+
+export function checkSeriesWinner(
+  playerSets: number,
+  opponentSets: number,
+  format: MatchFormat,
+): Side | null {
+  const target = setsToWin(format);
+  if (playerSets >= target) return 'player';
+  if (opponentSets >= target) return 'opponent';
+  return null;
+}
+
+export function nextSetInitialServer(currentInitialServer: Side): Side {
+  return currentInitialServer === 'player' ? 'opponent' : 'player';
+}
 
 export interface WinCheckParams {
   playerScore: number;
@@ -92,7 +113,7 @@ export function getTableSideAt(x: number, z: number): Side | null {
 
 /**
  * Solves initial velocity (vx, vy, vz) for a ball starting at (sx, sy, sz)
- * to land at (tx, ty, tz) in flightTime seconds under gravity.
+ * to land at (tx, ty, tz) in flightTime seconds under effective vertical accel.
  */
 export function solveBallisticVelocity(
   sx: number,
@@ -110,6 +131,90 @@ export function solveBallisticVelocity(
     vy: (ty - sy - 0.5 * gravity * t * t) / t,
     vz: (tz - sz) / t,
   };
+}
+
+/**
+ * Solves initial velocity for a legal table tennis serve that bounces FIRST on the
+ * server's own half, clears the net cleanly, and lands in the opponent's half.
+ */
+export function solveServeVelocity(
+  sx: number,
+  sy: number,
+  sz: number,
+  targetOppX: number,
+  targetOppZ: number,
+  totalFlightTime = 0.82,
+  firstBounceTime = 0.28,
+): { vx: number; vy: number; vz: number } {
+  const g = -GRAVITY; // +9.81
+  const surfaceY = TABLE_HEIGHT + BALL_RADIUS;
+  const dy = Math.max(0.02, sy - surfaceY);
+  // Target a clean post-bounce flight time t2 so the apex comfortably clears NET_HEIGHT (0.1525m).
+  // Apex height above table = 0.125 * g * t2^2 (~0.29m at t2=0.49s, ~0.36m at t2=0.54s).
+  const t2 = Math.max(0.49, Math.min(0.60, totalFlightTime - Math.min(0.24, firstBounceTime)));
+  const reboundVy = 0.5 * g * t2;
+  const restitution = 0.82;
+  const vImpact = reboundVy / restitution;
+  // Use downward serve impulse so the ball strikes the server's side well behind the net
+  // and rises near its apex as it crosses z = 0.
+  const vySq = vImpact * vImpact - 2 * g * dy;
+  const vy0 = vySq > 0 ? -Math.sqrt(vySq) : 0;
+  const actualImpact = Math.sqrt(vy0 * vy0 + 2 * g * dy);
+  const t1 = (actualImpact + vy0) / g;
+  const actualTotalTime = t1 + (actualImpact * restitution * 2) / g;
+
+  // Mild horizontal lead (1.035) to compensate for exponential air drag across the table
+  return {
+    vx: ((targetOppX - sx) / actualTotalTime) * 1.035,
+    vy: vy0,
+    vz: ((targetOppZ - sz) / actualTotalTime) * 1.035,
+  };
+}
+
+export type ServeBounceOutcome = 'continue' | 'fault' | 'let' | 'ready_return';
+
+/**
+ * Real table tennis serve bounce rule evaluation:
+ * 1. First bounce must hit server's own half.
+ * 2. Next bounce must cross net and hit opponent's half.
+ * 3. Touching the net tape while still landing legally in opponent's half => LET (replay serve).
+ */
+export function evaluateServeBounce(
+  server: Side,
+  bounceSide: Side,
+  ownBounceCount: number,
+  oppBounceCount: number,
+  grazedNet: boolean,
+): ServeBounceOutcome {
+  if (bounceSide === server) {
+    if (ownBounceCount === 1 && oppBounceCount === 0) return 'continue';
+    return 'fault';
+  }
+  // Bounced on opponent's half
+  if (ownBounceCount === 0) return 'fault';
+  if (oppBounceCount === 1) {
+    return grazedNet ? 'let' : 'ready_return';
+  }
+  return 'continue';
+}
+
+/**
+ * Resolves a serve when the ball hits floor or goes out before a return.
+ * Returns 'let' when a net-grazed serve landed legally on both halves, or winning Side.
+ */
+export function evaluateServeEnd(
+  server: Side,
+  ownBounceCount: number,
+  oppBounceCount: number,
+  hitNetAndFailed: boolean,
+  grazedNet: boolean,
+): 'let' | Side {
+  const other: Side = server === 'player' ? 'opponent' : 'player';
+  if (hitNetAndFailed) return other;
+  if (ownBounceCount === 1 && oppBounceCount >= 1) {
+    return grazedNet ? 'let' : server;
+  }
+  return other;
 }
 
 export function clampTargetScore(value: number): number {
@@ -207,24 +312,27 @@ export interface OpponentShotPlan {
   flightTime: number;
   minVy: number;
   spinZ: number;
+  spinX: number;
   hitIntensity: number;
 }
 
 /**
- * Generates tactically distinct opponent return shots for Can (defansif),
- * Deniz (dengeli), and Kerem (hücumcu).
+ * Generates tactically distinct opponent return shots for Can (Kolay/Defansif),
+ * Deniz (Orta/Dengeli), and Kerem (Zor/Hücumcu), with optional heatmap column targeting.
  */
 export function computeOpponentAiShot(
   opponentId: 'can' | 'deniz' | 'kerem',
   rallyCount: number,
   rng: () => number = Math.random,
+  targetColumnBias: -1 | 0 | 1 | null = null,
 ): OpponentShotPlan {
   const r1 = rng();
   const r2 = rng();
   const r3 = rng();
+  const r4 = rng();
 
   if (opponentId === 'can') {
-    // Easy - Defensive: high loopy safe arcs toward mid-table, slow pace
+    // Easy - Defensive: high loopy safe arcs toward mid-table, slow pace, mild spin
     const aimX = (r1 - 0.5) * 2 * 0.36;
     const aimZ = TABLE_HALF_L * (0.42 + r2 * 0.22);
     const flightTime = 0.70 + r3 * 0.08;
@@ -234,37 +342,51 @@ export function computeOpponentAiShot(
       flightTime,
       minVy: 2.08,
       spinZ: (r1 - 0.5) * 0.45,
+      spinX: (r4 - 0.55) * 0.45,
       hitIntensity: 0.62,
     };
   }
 
   if (opponentId === 'kerem') {
-    // Hard - Aggressive attacker: fast low smashes & sharp sideline corner placement
-    const sideSign = r1 < 0.5 ? -1 : 1;
-    const cornerOffset = 0.40 + r2 * 0.27; // aims right near edges (±0.40..±0.67m)
+    // Hard - Aggressive attacker: fast low smashes, topspin drives, & heatmap targeting
+    const useBias = targetColumnBias !== null && r4 < 0.7;
+    const sideSign = useBias
+      ? (targetColumnBias === 0 ? (r1 < 0.5 ? -1 : 1) : targetColumnBias)
+      : (r1 < 0.5 ? -1 : 1);
+    const cornerOffset = targetColumnBias === 0 && useBias
+      ? 0.08 + r2 * 0.14
+      : 0.42 + r2 * 0.26; // sharp edges (±0.42..±0.68m)
     const rallyPressure = Math.min(0.05, rallyCount * 0.008);
     const flightTime = Math.max(0.38, 0.46 - rallyPressure + r3 * 0.04);
     const spinDir = sideSign * -1;
+    // Mostly heavy topspin drive, occasional deceptive backspin chop
+    const spinX = r4 < 0.22 ? -(0.55 + r3 * 0.4) : 0.75 + r3 * 0.85;
     return {
       aimX: sideSign * cornerOffset,
-      aimZ: TABLE_HALF_L * (0.62 + r2 * 0.26),
+      aimZ: TABLE_HALF_L * (spinX < 0 ? 0.38 + r2 * 0.2 : 0.62 + r2 * 0.26),
       flightTime,
-      minVy: 1.18,
+      minVy: spinX > 0 ? 1.28 : 1.55,
       spinZ: spinDir * (1.2 + r3 * 1.0),
+      spinX,
       hitIntensity: 1.02,
     };
   }
 
-  // Deniz (Medium - Balanced): solid corner depth with moderate pace & variety
-  const aimX = (r1 - 0.5) * 2 * 0.54;
+  // Deniz (Medium - Balanced): corner alternating depth with moderate topspin/backspin & light adaptation
+  const useBias = targetColumnBias !== null && r4 < 0.35;
+  const aimX = useBias
+    ? targetColumnBias * (0.42 + r2 * 0.12)
+    : (r1 - 0.5) * 2 * 0.54;
   const aimZ = TABLE_HALF_L * (0.50 + r2 * 0.30);
   const flightTime = 0.55 + r3 * 0.08;
+  const spinX = (r4 - 0.42) * 1.2;
   return {
     aimX,
     aimZ,
     flightTime,
     minVy: 1.54,
     spinZ: (r1 - 0.5) * 1.5,
+    spinX,
     hitIntensity: 0.82,
   };
 }

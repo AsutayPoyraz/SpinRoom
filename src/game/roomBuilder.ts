@@ -8,6 +8,9 @@ import {
 } from './rules';
 import type { ProceduralTexturePack } from './textures';
 
+import type { RoomLightingTheme } from './types';
+import { ROOM_LIGHTING_THEMES } from './data';
+
 export interface RoomBuildResult {
   group: THREE.Group;
   tableGroup: THREE.Group;
@@ -17,6 +20,7 @@ export interface RoomBuildResult {
   lightShaftsGroup: THREE.Group;
   dustPoints: THREE.Points;
   shadowPlane: THREE.Mesh;
+  applyTheme: (theme: RoomLightingTheme) => void;
   dispose: () => void;
 }
 
@@ -907,16 +911,17 @@ export function buildModernRoom(
   lampStand.position.set(1.38, 0.81, -5.2);
   freezeStatic(lampStand);
   group.add(lampStand);
+  const lampShadeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x2f3136,
+      emissive: 0xffc878,
+      emissiveIntensity: 0.72,
+      side: THREE.DoubleSide,
+    }),
+  );
   const lampShade = new THREE.Mesh(
     trackGeo(new THREE.ConeGeometry(0.16, 0.24, 16, 1, true)),
-    trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x2f3136,
-        emissive: 0xffc878,
-        emissiveIntensity: 0.72,
-        side: THREE.DoubleSide,
-      }),
-    ),
+    lampShadeMat,
   );
   lampShade.position.set(1.48, 1.58, -5.12);
   lampShade.rotation.z = 0.38;
@@ -1123,6 +1128,18 @@ export function buildModernRoom(
   dustPoints.visible = clampedDust > 0;
   group.add(dustPoints);
 
+  const applyTheme = (theme: RoomLightingTheme): void => {
+    const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.afternoon;
+    windowGlowMat.color.setHex(t.windowTint);
+    shaftMat.color.setHex(t.shaftColor);
+    shaftMat.opacity = t.shaftOpacity;
+    dustMat.color.setHex(t.dustColor);
+    dustMat.opacity = t.dustOpacity;
+    downlightMat.emissive.setHex(t.downlightEmissive);
+    downlightMat.emissiveIntensity = t.downlightIntensity;
+    lampShadeMat.emissiveIntensity = t.lampShadeIntensity;
+  };
+
   return {
     group,
     tableGroup,
@@ -1132,6 +1149,7 @@ export function buildModernRoom(
     lightShaftsGroup,
     dustPoints,
     shadowPlane,
+    applyTheme,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

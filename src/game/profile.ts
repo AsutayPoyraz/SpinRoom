@@ -10,6 +10,7 @@ export interface Profile {
   losses: number;
   streak: number;
   bestStreak: number;
+  trophies: number;
   opponents: Record<OpponentId, OpponentRecord>;
 }
 
@@ -24,7 +25,7 @@ function emptyOpponents(): Record<OpponentId, OpponentRecord> {
 }
 
 function createEmptyProfile(): Profile {
-  return { wins: 0, losses: 0, streak: 0, bestStreak: 0, opponents: emptyOpponents() };
+  return { wins: 0, losses: 0, streak: 0, bestStreak: 0, trophies: 0, opponents: emptyOpponents() };
 }
 
 export function applyResult(p: Profile, won: boolean, opponentId?: OpponentId): Profile {
@@ -45,12 +46,30 @@ export function applyResult(p: Profile, won: boolean, opponentId?: OpponentId): 
     losses: p.losses + (won ? 0 : 1),
     streak,
     bestStreak: Math.max(p.bestStreak, streak),
+    trophies: p.trophies,
     opponents,
   };
 }
 
+export function applyTournamentTrophy(p: Profile): Profile {
+  return {
+    ...p,
+    trophies: p.trophies + 1,
+    opponents: {
+      can: { ...p.opponents.can },
+      deniz: { ...p.opponents.deniz },
+      kerem: { ...p.opponents.kerem },
+    },
+  };
+}
+
 export const badges = (p: Profile): string[] =>
-  [p.wins >= 1 && 'İlk Galibiyet', p.bestStreak >= 3 && '3 Maçlık Seri', p.wins >= 10 && '10 Galibiyet'].filter(Boolean) as string[];
+  [
+    p.wins >= 1 && 'İlk Galibiyet',
+    p.bestStreak >= 3 && '3 Maçlık Seri',
+    p.wins >= 10 && '10 Galibiyet',
+    p.trophies >= 1 && 'Turnuva Şampiyonu',
+  ].filter(Boolean) as string[];
 
 function nonNegInt(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
@@ -78,6 +97,7 @@ export function sanitizeProfile(raw: unknown): Profile {
     losses: nonNegInt(src.losses),
     streak,
     bestStreak,
+    trophies: nonNegInt(src.trophies),
     opponents,
   };
 }
@@ -93,6 +113,14 @@ export function loadProfile(): Profile {
 export function recordMatch(won: boolean, opponentId?: OpponentId): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(applyResult(loadProfile(), won, opponentId)));
+  } catch {
+    /* depolama kapalı */
+  }
+}
+
+export function recordTournamentTrophy(): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(applyTournamentTrophy(loadProfile())));
   } catch {
     /* depolama kapalı */
   }

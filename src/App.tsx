@@ -27,7 +27,20 @@ import {
 } from './game/data';
 import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
-import { nextRound, tournamentStep } from './game/tournament';
+import { loadProfile, recordTournamentTrophy, type Profile } from './game/profile';
+import {
+  applyTournamentResult,
+  loadTournament,
+  nextRound,
+  saveTournament,
+  tournamentStep,
+  type TournamentProgress,
+} from './game/tournament';
+import {
+  isAccessoryUnlocked,
+  isRubberUnlocked,
+  isShirtColorUnlocked,
+} from './game/equipment';
 import { AssetWarning } from './components/AssetWarning';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
@@ -37,6 +50,7 @@ import type {
   CustomSfxKey,
   CustomVoiceMeta,
   GameSettings,
+  MatchFormat,
   MatchHudSnapshot,
   OpponentProfile,
   ScreenMode,
@@ -46,6 +60,10 @@ const INITIAL_HUD: MatchHudSnapshot = {
   oyuncu_skor: 0,
   rakip_skor: 0,
   hedef_skor: 11,
+  oyuncu_set: 0,
+  rakip_set: 0,
+  mac_formati: 'single',
+  hedef_set: 1,
   servis_kimde: 'player',
   faz: 'servis',
   kazanan: null,
@@ -56,6 +74,8 @@ const INITIAL_HUD: MatchHudSnapshot = {
   altyazi: null,
   son_puan_kazanan: null,
   puan_mesaji: '',
+  set_mesaji: '',
+  let_tekrar: false,
   vurus_geri_bildirimi: null,
 };
 
@@ -76,6 +96,11 @@ export default function App() {
     () => !hasSeenIntro() && new URLSearchParams(window.location.search).get('autostart') !== '1',
   );
   const [round, setRound] = useState<number | null>(null); // null: turnuva yok
+  const [tournamentProgress, setTournamentProgress] = useState<TournamentProgress>(() =>
+    loadTournament(OPPONENTS.length),
+  );
+  const [profile, setProfile] = useState<Profile>(() => loadProfile());
+  const recordedTournamentRef = useRef<boolean>(false);
   const finishIntro = useCallback(() => {
     markIntroSeen();
     engineRef.current?.endIntro();
@@ -132,6 +157,7 @@ export default function App() {
       onHudUpdate: (snap) => {
         setHud(snap);
         if (snap.faz === 'bitti' && modeRef.current === 'playing') {
+          setProfile(loadProfile());
           setMode('gameover');
         }
       },
@@ -171,11 +197,22 @@ export default function App() {
     engineRef.current?.setTargetScore(score);
   }, []);
 
+  const handleChangeMatchFormat = useCallback((format: MatchFormat) => {
+    setSettings((prev) => {
+      const next = { ...prev, mac_formati: format };
+      saveGameSettings(next);
+      engineRef.current?.setSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleStartMatch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setSettingsOpen(false);
+    setRound(null);
+    recordedTournamentRef.current = false;
     engineRef.current?.unlockAudio();
     engineRef.current?.setTargetScore(targetScore);
     engineRef.current?.setOpponent(selectedOpponent);
@@ -188,6 +225,7 @@ export default function App() {
       document.activeElement.blur();
     }
     setSettingsOpen(false);
+    setProfile(loadProfile());
     setDraftCharacter(savedCharRef.current);
     engineRef.current?.setCharacterData(savedCharRef.current);
     engineRef.current?.setMode('editor');
@@ -206,8 +244,22 @@ export default function App() {
   }, []);
 
   const handleSaveCharacterAndReturn = useCallback(() => {
-    const next = { ...draftRef.current };
+    const currentProfile = loadProfile();
+    const rawNext = { ...draftRef.current };
+    const next: CharacterData = {
+      ...rawNext,
+      lastik_stili: isRubberUnlocked(rawNext.lastik_stili ?? 0, currentProfile)
+        ? (rawNext.lastik_stili ?? 0)
+        : 0,
+      aksesuar_stili: isAccessoryUnlocked(rawNext.aksesuar_stili, currentProfile)
+        ? rawNext.aksesuar_stili
+        : DEFAULT_CHARACTER.aksesuar_stili,
+      kiyafet_rengi: isShirtColorUnlocked(rawNext.kiyafet_rengi, currentProfile)
+        ? rawNext.kiyafet_rengi
+        : DEFAULT_CHARACTER.kiyafet_rengi,
+    };
     setCharacter(next);
+    setDraftCharacter(next);
     saveCharacterData(next);
     engineRef.current?.setCharacterData(next);
     engineRef.current?.setMode('title');
@@ -236,19 +288,48 @@ export default function App() {
   }, []);
 
   const startRound = useCallback((r: number) => {
-    const opp = OPPONENTS[r];
-    setRound(r);
+    const safeRound = Math.max(0, Math.min(OPPONENTS.length - 1, r));
+    const opp = OPPONENTS[safeRound];
+    recordedTournamentRef.current = false;
+    setRound(safeRound);
+    setTournamentProgress((prev) => {
+      const next: TournamentProgress = { ...prev, currentRound: safeRound, inProgress: true };
+      saveTournament(next);
+      return next;
+    });
     handleSelectOpponent(opp);
     engineRef.current?.unlockAudio();
     engineRef.current?.setTargetScore(targetScore);
-    engineRef.current?.resetMatch();
+    engineRef.current?.resetMatch(false);
     engineRef.current?.setMode('playing');
     setMode('playing');
   }, [handleSelectOpponent, targetScore]);
 
+  const handleStartTournament = useCallback(() => {
+    const startIdx = tournamentProgress.inProgress ? tournamentProgress.currentRound : 0;
+    startRound(startIdx);
+  }, [tournamentProgress, startRound]);
+
   const step = round !== null && hud.kazanan
     ? tournamentStep(round, OPPONENTS.length, hud.kazanan === 'player')
     : null;
+
+  useEffect(() => {
+    if (round === null || hud.faz !== 'bitti' || !hud.kazanan || recordedTournamentRef.current) {
+      return;
+    }
+    recordedTournamentRef.current = true;
+    const won = hud.kazanan === 'player';
+    setTournamentProgress((prev) => {
+      const res = applyTournamentResult(prev, round, OPPONENTS.length, won);
+      saveTournament(res.state);
+      if (res.step === 'champion') {
+        recordTournamentTrophy();
+        setProfile(loadProfile());
+      }
+      return res.state;
+    });
+  }, [round, hud.faz, hud.kazanan]);
 
   const handleRestartMatch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -258,7 +339,8 @@ export default function App() {
       startRound(nextRound(round, step));
       return;
     }
-    engineRef.current?.resetMatch();
+    recordedTournamentRef.current = false;
+    engineRef.current?.resetMatch(true);
     engineRef.current?.setMode('playing');
     setMode('playing');
   }, [round, step, startRound]);
@@ -269,6 +351,8 @@ export default function App() {
     }
     setSettingsOpen(false);
     setRound(null);
+    setProfile(loadProfile());
+    setTournamentProgress(loadTournament(OPPONENTS.length));
     engineRef.current?.setMode('title');
     setMode('title');
   }, []);
@@ -368,8 +452,12 @@ export default function App() {
         <MainMenuOverlay
           selectedOpponent={selectedOpponent}
           targetScore={targetScore}
+          matchFormat={settings.mac_formati}
+          tournamentProgress={tournamentProgress}
+          profile={profile}
           onSelectOpponent={handleSelectOpponent}
           onChangeTargetScore={handleTargetScore}
+          onChangeMatchFormat={handleChangeMatchFormat}
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -377,7 +465,7 @@ export default function App() {
             engineRef.current?.prepareIntro();
             setIntro(true);
           }}
-          onStartTournament={() => startRound(0)}
+          onStartTournament={handleStartTournament}
         />
         )      )}
 
@@ -412,6 +500,7 @@ export default function App() {
         <Suspense fallback={null}>
           <CharacterEditorOverlay
             data={draftCharacter}
+            profile={profile}
             onChange={handleDraftChange}
             onReset={handleResetCharacter}
             onSaveAndReturn={handleSaveCharacterAndReturn}

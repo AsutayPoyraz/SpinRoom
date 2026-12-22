@@ -9,18 +9,26 @@ import {
   TABLE_HALF_W,
   applySpinOnBounce,
   checkMatchWinner,
+  checkSeriesWinner,
   clampOpponentPosition,
   clampSafePickupTarget,
   clampTargetScore,
   computeOpponentAiShot,
   computeServer,
   computeSideCorridorWaypoint,
+  evaluateServeBounce,
+  evaluateServeEnd,
   getTableSideAt,
   isBallStalledOrInvalid,
+  nextSetInitialServer,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
+  setsToWin,
   solveBallisticVelocity,
+  solveServeVelocity,
 } from './rules';
+import { bounceOnTable, checkNetCollision, integrateBall } from './physics';
+import { computeOpponentServePlan, pickWeakColumnFromHeat } from './aiController';
 
 test('checkMatchWinner respects standard target score without 2-point lead', () => {
   assert.equal(
@@ -169,4 +177,83 @@ test('isBallStalledOrInvalid catches NaN, out-of-bounds y, under-table traps, an
   assert.equal(isBallStalledOrInvalid(0, 1.0, 0, 1.5, 0.5, -2.5, 0.5), false);
 });
 
+test('solveServeVelocity bounces on server own half first, clears net, and lands on opponent half', () => {
+  const pos = { x: 0.1, y: TABLE_HEIGHT + 0.22, z: 1.28 };
+  const v = solveServeVelocity(pos.x, pos.y, pos.z, -0.25, -0.78, 0.82, 0.28);
+  const vel = { x: v.vx, y: v.vy, z: v.vz };
+  let firstBounce: 'player' | 'opponent' | null = null;
+  let secondBounce: 'player' | 'opponent' | null = null;
+  let netBlocked = false;
 
+  for (let i = 0; i < 160; i++) {
+    const prevX = pos.x;
+    const prevY = pos.y;
+    const prevZ = pos.z;
+    integrateBall(pos, vel, 0, 0.008, 0);
+    const net = checkNetCollision(prevY, prevZ, pos, vel, prevX);
+    if (net.hit && !net.grazed) {
+      netBlocked = true;
+      break;
+    }
+    const b = bounceOnTable(prevY, pos, vel, 0, 0);
+    if (b) {
+      if (!firstBounce) firstBounce = b.side;
+      else if (!secondBounce) {
+        secondBounce = b.side;
+        break;
+      }
+    }
+  }
+
+  assert.equal(netBlocked, false, 'serve must clear the net');
+  assert.equal(firstBounce, 'player', 'serve must bounce on server side first');
+  assert.equal(secondBounce, 'opponent', 'serve must then bounce on opponent side');
+});
+
+test('evaluateServeBounce and evaluateServeEnd enforce own-side bounce and LET replay', () => {
+  assert.equal(evaluateServeBounce('player', 'player', 1, 0, false), 'continue');
+  assert.equal(evaluateServeBounce('player', 'player', 2, 0, false), 'fault');
+  assert.equal(evaluateServeBounce('player', 'opponent', 0, 1, false), 'fault');
+  assert.equal(evaluateServeBounce('player', 'opponent', 1, 1, false), 'ready_return');
+  assert.equal(evaluateServeBounce('player', 'opponent', 1, 1, true), 'let');
+
+  assert.equal(evaluateServeEnd('player', 1, 1, false, true), 'let');
+  assert.equal(evaluateServeEnd('player', 1, 1, false, false), 'player');
+  assert.equal(evaluateServeEnd('player', 1, 0, false, false), 'opponent');
+  assert.equal(evaluateServeEnd('player', 0, 1, false, false), 'opponent');
+  assert.equal(evaluateServeEnd('player', 1, 1, true, true), 'opponent');
+});
+
+test('BO3/BO5 set rules and initialServer alternation', () => {
+  assert.equal(setsToWin('single'), 1);
+  assert.equal(setsToWin('bo3'), 2);
+  assert.equal(setsToWin('bo5'), 3);
+
+  assert.equal(checkSeriesWinner(1, 0, 'single'), 'player');
+  assert.equal(checkSeriesWinner(1, 1, 'bo3'), null);
+  assert.equal(checkSeriesWinner(2, 1, 'bo3'), 'player');
+  assert.equal(checkSeriesWinner(2, 2, 'bo5'), null);
+  assert.equal(checkSeriesWinner(2, 3, 'bo5'), 'opponent');
+
+  assert.equal(nextSetInitialServer('player'), 'opponent');
+  assert.equal(nextSetInitialServer('opponent'), 'player');
+});
+
+test('AI heatmap picks weak column and Kerem adapts returns and serves toward it', () => {
+  // No data yet -> null
+  assert.equal(pickWeakColumnFromHeat(new Array(12).fill(0), [0, 0, 0]), null);
+
+  // Heavy losses in right column (index 2)
+  const weakRight = pickWeakColumnFromHeat([0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 4], [0, 0, 3]);
+  assert.equal(weakRight, 1);
+
+  // Heavy losses in left column (index 0)
+  const weakLeft = pickWeakColumnFromHeat([0, 0, 0, 0, 0, 0, 2, 0, 0, 3, 0, 0], [4, 0, 0]);
+  assert.equal(weakLeft, -1);
+
+  // Kerem targets weak right column with deterministic rng
+  const keremShot = computeOpponentAiShot('kerem', 3, () => 0.2, 1);
+  assert.ok(keremShot.aimX > 0.35, 'Kerem should attack weak right column');
+  const keremServe = computeOpponentServePlan('kerem', -1, () => 0.2);
+  assert.ok(keremServe.aimX < -0.35, 'Kerem should serve to weak left column');
+});

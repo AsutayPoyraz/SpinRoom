@@ -111,7 +111,14 @@ export function MatchHudOverlay({
               className="w-8 h-8 sm:w-9 sm:h-9 rounded-md object-cover object-top border border-white/25 shrink-0"
             />
             <div className="flex flex-col leading-tight min-w-0">
-              <span className="text-xs sm:text-base font-bold text-white whitespace-nowrap truncate">
+              <span className="inline-flex items-center gap-1.5 text-xs sm:text-base font-bold text-white whitespace-nowrap truncate">
+                {hud.servis_kimde === 'opponent' && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-300 shrink-0"
+                    title="Servis"
+                    aria-label="Servis rakipte"
+                  />
+                )}
                 {opponent.ad}
               </span>
               <span className="text-[10px] sm:text-[11px] font-medium text-white/70 whitespace-nowrap">
@@ -146,14 +153,23 @@ export function MatchHudOverlay({
 
           {/* Player side ("Siz" + live customized mini avatar) */}
           <div className="flex items-center justify-end gap-2 sm:gap-2.5 pl-2.5 sm:pl-5 pr-2 sm:pr-3 py-1.5 min-w-0 sm:min-w-[140px]">
-            <span className="text-xs sm:text-base font-bold text-white whitespace-nowrap">Siz</span>
+            <span className="inline-flex items-center gap-1.5 text-xs sm:text-base font-bold text-white whitespace-nowrap">
+              {hud.servis_kimde === 'player' && (
+                <span
+                  className="w-2 h-2 rounded-full bg-amber-300 shrink-0"
+                  title="Servis"
+                  aria-label="Servis sizde"
+                />
+              )}
+              Siz
+            </span>
             <PlayerMiniAvatar data={characterData} />
           </div>
         </div>
 
-        {/* Target Score tag hanging cleanly underneath */}
+        {/* Target Score & Set Score tag hanging cleanly underneath */}
         <div
-          className="px-4 py-0.5 rounded-b-lg text-[11px] sm:text-xs font-semibold text-white/90 tabular-nums"
+          className="px-3.5 py-0.5 rounded-b-lg text-[11px] sm:text-xs font-semibold text-white/90 tabular-nums flex items-center gap-2 whitespace-nowrap"
           style={{
             background: 'rgba(24, 29, 36, 0.86)',
             borderLeft: '1px solid rgba(255,255,255,0.14)',
@@ -161,7 +177,15 @@ export function MatchHudOverlay({
             borderBottom: '1px solid rgba(255,255,255,0.14)',
           }}
         >
-          Hedef: {hud.hedef_skor}
+          <span>Hedef: {hud.hedef_skor}</span>
+          {hud.mac_formati !== 'single' && (
+            <>
+              <span className="text-white/35">|</span>
+              <span className="text-amber-300 font-bold">
+                SET: {hud.rakip_set}-{hud.oyuncu_set} ({hud.mac_formati.toUpperCase()})
+              </span>
+            </>
+          )}
         </div>
       </header>
 
@@ -247,6 +271,38 @@ export function MatchHudOverlay({
           <div><span className="text-sky-300 font-semibold">Fare / A-D:</span> Raket yönü</div>
           <div><span className="text-sky-300 font-semibold">Tık / Space:</span> Servis &amp; Vuruş</div>
           <div><span className="text-sky-300 font-semibold">Esc / P:</span> Duraklat</div>
+        </div>
+      )}
+
+      {/* LET Serve Replay Banner */}
+      {mode === 'playing' && hud.let_tekrar && (
+        <div
+          role="status"
+          className="absolute top-[138px] sm:top-[104px] left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-lg text-xs sm:text-sm font-black tracking-wide uppercase pointer-events-none whitespace-nowrap"
+          style={{
+            background: 'rgba(217, 119, 6, 0.92)',
+            color: '#fffbeb',
+            border: '1px solid rgba(253, 230, 138, 0.8)',
+            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          LET — Servis Tekrarı
+        </div>
+      )}
+
+      {/* Set Transition Banner */}
+      {mode === 'playing' && !hud.let_tekrar && hud.set_mesaji && (
+        <div
+          role="status"
+          className="absolute top-[138px] sm:top-[104px] left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold pointer-events-none max-w-[90vw] text-center"
+          style={{
+            background: 'rgba(30, 64, 175, 0.9)',
+            color: '#ffffff',
+            border: '1px solid rgba(147, 197, 253, 0.75)',
+            boxShadow: '0 8px 22px rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          {hud.set_mesaji}
         </div>
       )}
 
@@ -514,6 +570,11 @@ export function MatchHudOverlay({
             <p className="mt-1 text-sm text-white/75">
               {opponent.ad} ({opponent.seviye}) karşısında maç sona erdi.
             </p>
+            {hud.mac_formati !== 'single' && (
+              <p className="mt-1.5 text-sm font-bold text-sky-300 tabular-nums">
+                Set Skoru: {hud.rakip_set} - {hud.oyuncu_set} ({hud.mac_formati.toUpperCase()})
+              </p>
+            )}
             {tournamentNote && <p className="mt-2 font-bold text-amber-300">{tournamentNote}</p>}
 
             <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">

@@ -74,6 +74,10 @@ export interface TvScoreboardData {
   opponentColor: string;
   opponentScore: number;
   playerScore: number;
+  opponentSets?: number;
+  playerSets?: number;
+  matchFormat?: 'single' | 'bo3' | 'bo5';
+  letReplay?: boolean;
   targetScore: number;
   server: 'player' | 'opponent';
   phase: 'servis' | 'ralli' | 'top_alma' | 'bitti';
@@ -110,27 +114,30 @@ export function updateTvScoreboard(
   ctx.textBaseline = 'middle';
   ctx.fillText('SPINROOM ARENA', 22, 24);
 
+  const fmtTag = data.matchFormat === 'bo3' ? 'BO3 · ' : data.matchFormat === 'bo5' ? 'BO5 · ' : '';
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '600 16px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`HEDEF ${data.targetScore}`, w - 22, 24);
+  ctx.fillText(`${fmtTag}HEDEF ${data.targetScore}`, w - 22, 24);
 
   const phaseText =
-    data.mode === 'title'
-      ? 'HAZIR'
-      : data.mode === 'paused'
-        ? 'DURAKLATILDI'
-        : data.phase === 'bitti'
-          ? data.winner === 'player'
-            ? 'KAZANDIN!'
-            : `${data.opponentName.toUpperCase()} KAZANDI`
-          : data.phase === 'ralli'
-            ? 'CANLI RALLİ'
-            : data.phase === 'top_alma'
-              ? 'TOP ALINIYOR'
-              : data.server === 'player'
-                ? 'SERVİS: SİZ'
-                : `SERVİS: ${data.opponentName.toUpperCase()}`;
+    data.letReplay
+      ? 'LET — SERVİS TEKRARI'
+      : data.mode === 'title'
+        ? 'HAZIR'
+        : data.mode === 'paused'
+          ? 'DURAKLATILDI'
+          : data.phase === 'bitti'
+            ? data.winner === 'player'
+              ? 'KAZANDIN!'
+              : `${data.opponentName.toUpperCase()} KAZANDI`
+            : data.phase === 'ralli'
+              ? 'CANLI RALLİ'
+              : data.phase === 'top_alma'
+                ? 'TOP ALINIYOR'
+                : data.server === 'player'
+                  ? 'SERVİS: SİZ'
+                  : `SERVİS: ${data.opponentName.toUpperCase()}`;
 
   // Opponent Panel (left)
   ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
@@ -183,15 +190,27 @@ export function updateTvScoreboard(
     ctx.fill();
   }
 
-  // Center VS divider
+  // Center VS divider & optional Set Score pill
+  if (data.matchFormat && data.matchFormat !== 'single') {
+    ctx.fillStyle = '#facc15';
+    ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText('SET', w / 2, 114);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 22px system-ui, -apple-system, sans-serif';
+    ctx.fillText(`${data.opponentSets ?? 0}-${data.playerSets ?? 0}`, w / 2, 140);
+  }
   ctx.fillStyle = '#64748b';
   ctx.font = '800 24px system-ui, -apple-system, sans-serif';
-  ctx.fillText(':', w / 2, 166);
+  ctx.fillText(':', w / 2, 176);
 
   // Bottom status bar
-  ctx.fillStyle = data.phase === 'bitti' ? 'rgba(37, 99, 235, 0.35)' : 'rgba(255, 255, 255, 0.05)';
+  ctx.fillStyle = data.letReplay
+    ? 'rgba(245, 158, 11, 0.45)'
+    : data.phase === 'bitti'
+      ? 'rgba(37, 99, 235, 0.35)'
+      : 'rgba(255, 255, 255, 0.05)';
   ctx.fillRect(22, 234, w - 44, 34);
-  ctx.fillStyle = '#f8fafc';
+  ctx.fillStyle = data.letReplay ? '#fef3c7' : '#f8fafc';
   ctx.font = '700 16px system-ui, -apple-system, sans-serif';
   ctx.fillText(phaseText, w / 2, 252);
 

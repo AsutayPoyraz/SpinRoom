@@ -1,14 +1,19 @@
-import { Play, Settings, Shirt, User } from 'lucide-react';
+import { Play, Settings, Shirt, Trophy, User } from 'lucide-react';
 import { OPPONENTS } from '../game/data';
-import { loadProfile } from '../game/profile';
+import { loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
-import type { OpponentProfile } from '../game/types';
+import { loadTournament, type TournamentProgress } from '../game/tournament';
+import type { MatchFormat, OpponentProfile } from '../game/types';
 
 interface MainMenuOverlayProps {
   selectedOpponent: OpponentProfile;
   targetScore: number;
+  matchFormat?: MatchFormat;
+  tournamentProgress?: TournamentProgress;
+  profile?: Profile;
   onSelectOpponent: (opp: OpponentProfile) => void;
   onChangeTargetScore: (score: number) => void;
+  onChangeMatchFormat?: (format: MatchFormat) => void;
   onStartMatch: () => void;
   onOpenEditor: () => void;
   onOpenSettings: () => void;
@@ -17,19 +22,30 @@ interface MainMenuOverlayProps {
 }
 
 const SCORE_PRESETS = [5, 11, 21];
+const MATCH_FORMATS: Array<{ id: MatchFormat; label: string }> = [
+  { id: 'single', label: 'Tek Maç' },
+  { id: 'bo3', label: 'BO3' },
+  { id: 'bo5', label: 'BO5' },
+];
 
 export function MainMenuOverlay({
   selectedOpponent,
   targetScore,
+  matchFormat = 'single',
+  tournamentProgress,
+  profile: profileProp,
   onSelectOpponent,
   onChangeTargetScore,
+  onChangeMatchFormat,
   onStartMatch,
   onOpenEditor,
   onOpenSettings,
   onReplayIntro,
   onStartTournament,
 }: MainMenuOverlayProps) {
-  const profile = loadProfile();
+  const profile = profileProp ?? loadProfile();
+  const tourney = tournamentProgress ?? loadTournament(OPPONENTS.length);
+  const trophyCount = Math.max(profile.trophies, tourney.trophies);
 
   return (
     <div
@@ -41,8 +57,18 @@ export function MainMenuOverlay({
     >
       {/* Top Right Utility Icons ONLY (no "< ANA MENÜ" on top-left per user instruction) */}
       <div className="w-full flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 pointer-events-auto shrink-0">
-        <button type="button" onClick={onStartTournament} className="h-9 sm:h-10 px-3 rounded-lg bg-amber-400 text-xs sm:text-sm font-bold text-black cursor-pointer whitespace-nowrap">
-          Turnuva
+        <button
+          type="button"
+          onClick={onStartTournament}
+          className="h-9 sm:h-10 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 transition-colors text-xs sm:text-sm font-bold text-black cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+        >
+          <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          <span>
+            {tourney.inProgress
+              ? `Turnuva (Tur ${tourney.currentRound + 1})`
+              : 'Turnuva'}
+            {trophyCount > 0 ? ` · ${trophyCount}` : ''}
+          </span>
         </button>
         <button type="button" onClick={onReplayIntro} className="h-9 sm:h-10 px-3 rounded-lg bg-black/50 text-xs sm:text-sm text-white cursor-pointer whitespace-nowrap">
           Hikayeyi İzle
@@ -251,7 +277,72 @@ export function MainMenuOverlay({
               }}
             />
           </label>
+
+          {/* Match Format Selector */}
+          {onChangeMatchFormat && (
+            <div className="flex items-center gap-1.5 sm:pl-3 sm:ml-1 sm:border-l sm:border-white/15">
+              <span className="text-xs sm:text-sm font-medium text-white/78 mr-0.5">Format:</span>
+              {MATCH_FORMATS.map((fmt) => {
+                const active = matchFormat === fmt.id;
+                return (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    onClick={() => onChangeMatchFormat(fmt.id)}
+                    aria-pressed={active}
+                    className="px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer"
+                    style={{
+                      background: active
+                        ? 'linear-gradient(180deg, #f59e0b 0%, #d97706 100%)'
+                        : 'rgba(255, 255, 255, 0.08)',
+                      border: active
+                        ? '1px solid rgba(253, 230, 138, 0.9)'
+                        : '1px solid rgba(255, 255, 255, 0.18)',
+                      color: active ? '#111827' : 'rgba(255, 255, 255, 0.86)',
+                    }}
+                  >
+                    {fmt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
+
+        {/* Compact Tournament Ladder Strip */}
+        {(tourney.inProgress || trophyCount > 0) && (
+          <div
+            className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 px-3 py-1 rounded-full text-[11px] sm:text-xs font-semibold text-white/90 pointer-events-auto"
+            style={{
+              background: 'rgba(28, 33, 40, 0.78)',
+              border: '1px solid rgba(251, 191, 36, 0.35)',
+            }}
+          >
+            <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="text-amber-200 tabular-nums">Kupa: {trophyCount}</span>
+            <span className="text-white/40 mx-0.5">|</span>
+            {OPPONENTS.map((opp, idx) => {
+              const isCurrent = tourney.inProgress && tourney.currentRound === idx;
+              const isCleared = tourney.inProgress && idx < tourney.currentRound;
+              return (
+                <span key={opp.id} className="inline-flex items-center gap-1">
+                  {idx > 0 && <span className="text-white/35">→</span>}
+                  <span
+                    className={
+                      isCurrent
+                        ? 'text-amber-300 font-extrabold underline decoration-amber-400/70 underline-offset-2'
+                        : isCleared
+                          ? 'text-emerald-300'
+                          : 'text-white/75'
+                    }
+                  >
+                    {opp.ad}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Bottom Action Buttons */}

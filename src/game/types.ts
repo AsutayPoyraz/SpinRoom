@@ -25,6 +25,10 @@ export type SpeechMode = 'auto_tts' | 'uploaded_only' | 'subtitle_only';
 
 export type HitControlMode = 'yardimli' | 'manuel';
 
+export type MatchFormat = 'single' | 'bo3' | 'bo5';
+
+export type RoomLightingTheme = 'afternoon' | 'sunset' | 'night';
+
 export type TimingQuality = 'Erken' | 'Kusursuz' | 'Geç';
 
 export type CustomSfxKey = 'table_hit' | 'paddle_hit' | 'net_hit' | 'floor_bounce';
@@ -83,6 +87,7 @@ export interface CharacterData {
   aksesuar_stili: number; // 0..3
   gozluk_stili: number; // 0..100
   raket_stili: number; // 0..2
+  lastik_stili?: number; // 0..2 (Dengeli, Saldırı/Topspin, Savunma/Falso)
   // Optional overrides for opponent palettes
   sort_rengi?: string;
   corap_rengi?: string;
@@ -103,6 +108,8 @@ export interface GameSettings {
   secili_ses_uri: string;
   iki_fark_sarti: boolean;
   vurus_modu: HitControlMode;
+  mac_formati: MatchFormat;
+  oda_temasi: RoomLightingTheme;
 }
 
 export interface SubtitleState {
@@ -114,6 +121,10 @@ export interface SubtitleState {
 export interface MatchHudSnapshot {
   oyuncu_skor: number;
   rakip_skor: number;
+  oyuncu_set: number;
+  rakip_set: number;
+  mac_formati: MatchFormat;
+  hedef_set: number;
   hedef_skor: number;
   servis_kimde: Side;
   faz: 'servis' | 'ralli' | 'top_alma' | 'bitti';
@@ -125,5 +136,7 @@ export interface MatchHudSnapshot {
   altyazi: SubtitleState | null;
   son_puan_kazanan: Side | null;
   puan_mesaji: string;
+  set_mesaji: string;
+  let_tekrar: boolean;
   vurus_geri_bildirimi: { label: TimingQuality; seq: number } | null;
 }

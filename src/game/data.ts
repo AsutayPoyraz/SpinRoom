@@ -1,4 +1,12 @@
-import type { CharacterData, GameSettings, GraphicsQuality, HitControlMode, OpponentProfile } from './types';
+import type {
+  CharacterData,
+  GameSettings,
+  GraphicsQuality,
+  HitControlMode,
+  MatchFormat,
+  OpponentProfile,
+  RoomLightingTheme,
+} from './types';
 
 export const STORAGE_KEY_CHARACTER = 'masa_tenisi_karakter_v1';
 export const STORAGE_KEY_SETTINGS = 'masa_tenisi_ayarlar_v1';
@@ -129,6 +137,7 @@ export const DEFAULT_CHARACTER: CharacterData = {
   aksesuar_stili: 1,
   gozluk_stili: 55,
   raket_stili: 0,
+  lastik_stili: 0,
 };
 
 export const CHARACTER_OPTIONS = {
@@ -144,7 +153,7 @@ export const CHARACTER_OPTIONS = {
     'Turnuva Forma',
     'Antrenman Üstü',
   ],
-  kiyafet_renkleri: ['#22385f', '#e7eaf0', '#1d2126', '#9e2a2b'],
+  kiyafet_renkleri: ['#22385f', '#e7eaf0', '#1d2126', '#9e2a2b', '#0f766e', '#b45309'],
   aksesuar_stilleri: ['Yok', 'Spor Gözlük - Mat Siyah', 'Alın Bandı', 'Bileklik Seti'],
   raket_stilleri: [
     'Pro Karbon - Kırmızı / Siyah',
@@ -164,6 +173,125 @@ export const DEFAULT_SETTINGS: GameSettings = {
   secili_ses_uri: '',
   iki_fark_sarti: false,
   vurus_modu: 'yardimli',
+  mac_formati: 'single',
+  oda_temasi: 'afternoon',
+};
+
+export const ROOM_LIGHTING_THEMES: Record<
+  RoomLightingTheme,
+  {
+    label: string;
+    hint: string;
+    bgHex: number;
+    fogHex: number;
+    exposure: number;
+    hemiSky: number;
+    hemiGround: number;
+    hemiIntensity: number;
+    keyColor: number;
+    keyIntensity: number;
+    keyPos: [number, number, number];
+    fillColor: number;
+    fillIntensity: number;
+    rimColor: number;
+    rimIntensity: number;
+    lampColor: number;
+    lampIntensity: number;
+    windowTint: number;
+    shaftColor: number;
+    shaftOpacity: number;
+    dustColor: number;
+    dustOpacity: number;
+    downlightEmissive: number;
+    downlightIntensity: number;
+    lampShadeIntensity: number;
+    envIntensity: number;
+  }
+> = {
+  afternoon: {
+    label: 'Öğleden Sonra',
+    hint: 'Aydınlık, güneşli modern oda',
+    bgHex: 0x9b8f80,
+    fogHex: 0x9b8f80,
+    exposure: 1.08,
+    hemiSky: 0xdce6f2,
+    hemiGround: 0x735234,
+    hemiIntensity: 0.72,
+    keyColor: 0xffe0b2,
+    keyIntensity: 2.5,
+    keyPos: [-6.2, 4.0, 1.4],
+    fillColor: 0xc2d5ea,
+    fillIntensity: 0.34,
+    rimColor: 0xffebd0,
+    rimIntensity: 0.32,
+    lampColor: 0xffc97a,
+    lampIntensity: 1.45,
+    windowTint: 0xffffff,
+    shaftColor: 0xffebc2,
+    shaftOpacity: 0.055,
+    dustColor: 0xfff3d4,
+    dustOpacity: 0.24,
+    downlightEmissive: 0xffe4b8,
+    downlightIntensity: 0.9,
+    lampShadeIntensity: 0.72,
+    envIntensity: 0.55,
+  },
+  sunset: {
+    label: 'Gün Batımı',
+    hint: 'Altın saat, sıcak turuncu ışık',
+    bgHex: 0x7c5a4a,
+    fogHex: 0x7c5a4a,
+    exposure: 1.04,
+    hemiSky: 0xf4b68c,
+    hemiGround: 0x4f2e1f,
+    hemiIntensity: 0.62,
+    keyColor: 0xff9d5c,
+    keyIntensity: 2.8,
+    keyPos: [-6.8, 2.35, 1.9],
+    fillColor: 0xa295c8,
+    fillIntensity: 0.36,
+    rimColor: 0xffb380,
+    rimIntensity: 0.48,
+    lampColor: 0xffab52,
+    lampIntensity: 3.1,
+    windowTint: 0xffb485,
+    shaftColor: 0xff994d,
+    shaftOpacity: 0.09,
+    dustColor: 0xffcf94,
+    dustOpacity: 0.32,
+    downlightEmissive: 0xffd093,
+    downlightIntensity: 1.15,
+    lampShadeIntensity: 1.45,
+    envIntensity: 0.45,
+  },
+  night: {
+    label: 'Gece Lambası',
+    hint: 'Loş gece, sıcak masa ve köşe lambası',
+    bgHex: 0x1a2030,
+    fogHex: 0x1a2030,
+    exposure: 1.12,
+    hemiSky: 0x49608f,
+    hemiGround: 0x2b231b,
+    hemiIntensity: 0.52,
+    keyColor: 0x7ea0d8,
+    keyIntensity: 0.95,
+    keyPos: [-5.6, 3.6, 1.1],
+    fillColor: 0xffd194,
+    fillIntensity: 0.55,
+    rimColor: 0xffc67d,
+    rimIntensity: 0.62,
+    lampColor: 0xffbe66,
+    lampIntensity: 6.2,
+    windowTint: 0x2d3b5c,
+    shaftColor: 0x6f8ec9,
+    shaftOpacity: 0.025,
+    dustColor: 0xbdd1f2,
+    dustOpacity: 0.16,
+    downlightEmissive: 0xffe2ad,
+    downlightIntensity: 2.05,
+    lampShadeIntensity: 2.6,
+    envIntensity: 0.28,
+  },
 };
 
 export const GRAPHICS_PRESETS: Record<
@@ -216,6 +344,7 @@ export function sanitizeCharacterData(raw: Partial<CharacterData> | null | undef
     aksesuar_stili: clampIndex(src.aksesuar_stili, CHARACTER_OPTIONS.aksesuar_stilleri.length, DEFAULT_CHARACTER.aksesuar_stili),
     gozluk_stili: clampPercent(src.gozluk_stili, DEFAULT_CHARACTER.gozluk_stili),
     raket_stili: clampIndex(src.raket_stili, CHARACTER_OPTIONS.raket_stilleri.length, DEFAULT_CHARACTER.raket_stili),
+    lastik_stili: clampIndex(src.lastik_stili, 3, 0),
     ...(typeof src.sort_rengi === 'string' && HEX_COLOR_RE.test(src.sort_rengi) ? { sort_rengi: src.sort_rengi } : {}),
     ...(typeof src.corap_rengi === 'string' && HEX_COLOR_RE.test(src.corap_rengi) ? { corap_rengi: src.corap_rengi } : {}),
     ...(typeof src.ayakkabi_rengi === 'string' && HEX_COLOR_RE.test(src.ayakkabi_rengi) ? { ayakkabi_rengi: src.ayakkabi_rengi } : {}),
@@ -252,6 +381,14 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     src.vurus_modu === 'yardimli' || src.vurus_modu === 'manuel'
       ? src.vurus_modu
       : DEFAULT_SETTINGS.vurus_modu;
+  const validFormat: MatchFormat =
+    src.mac_formati === 'single' || src.mac_formati === 'bo3' || src.mac_formati === 'bo5'
+      ? src.mac_formati
+      : DEFAULT_SETTINGS.mac_formati;
+  const validTheme: RoomLightingTheme =
+    src.oda_temasi === 'afternoon' || src.oda_temasi === 'sunset' || src.oda_temasi === 'night'
+      ? src.oda_temasi
+      : DEFAULT_SETTINGS.oda_temasi;
   return {
     grafik_kalitesi: validQuality,
     karakter_modu: validMode,
@@ -263,6 +400,8 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     secili_ses_uri: typeof src.secili_ses_uri === 'string' ? src.secili_ses_uri : DEFAULT_SETTINGS.secili_ses_uri,
     iki_fark_sarti: typeof src.iki_fark_sarti === 'boolean' ? src.iki_fark_sarti : DEFAULT_SETTINGS.iki_fark_sarti,
     vurus_modu: validHitMode,
+    mac_formati: validFormat,
+    oda_temasi: validTheme,
   };
 }
 

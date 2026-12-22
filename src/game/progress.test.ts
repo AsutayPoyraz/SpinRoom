@@ -8,7 +8,13 @@ import {
   sanitizeGameSettings,
 } from './data';
 import { MatchStats } from './matchStats';
-import { applyResult, badges, sanitizeProfile } from './profile';
+import { applyResult, applyTournamentTrophy, badges, sanitizeProfile } from './profile';
+import {
+  combineEquipmentStats,
+  isAccessoryUnlocked,
+  isRubberUnlocked,
+  isShirtColorUnlocked,
+} from './equipment';
 import { TABLE_LENGTH, TABLE_WIDTH } from './rules';
 
 test('MatchStats: ace, hata, hız ve ısı haritasını doğru kaydeder', () => {
@@ -89,3 +95,81 @@ test('sanitizeGameSettings: bozuk ayar değerlerini varsayılanlara döndürür'
   const manualSettings = sanitizeGameSettings({ vurus_modu: 'manuel' });
   assert.equal(manualSettings.vurus_modu, 'manuel');
 });
+
+test('turnuva kupası rozeti ve ekipman/kozmetik kilitleri doğru açılır', () => {
+  let p = sanitizeProfile({});
+  assert.equal(isRubberUnlocked(0, p), true);
+  assert.equal(isRubberUnlocked(1, p), false);
+  assert.equal(isRubberUnlocked(2, p), false);
+  assert.equal(isAccessoryUnlocked(1, p), true);
+  assert.equal(isAccessoryUnlocked(2, p), false);
+  assert.equal(isAccessoryUnlocked(3, p), false);
+  assert.equal(isShirtColorUnlocked('#0f766e', p), false);
+  assert.equal(isShirtColorUnlocked('#b45309', p), false);
+
+  p = applyResult(p, true, 'can');
+  assert.equal(isAccessoryUnlocked(2, p), true);
+  assert.equal(isRubberUnlocked(1, p), false);
+
+  p = applyResult(p, true, 'deniz');
+  assert.equal(isRubberUnlocked(1, p), true);
+
+  p = applyResult(p, true, 'kerem');
+  assert.equal(isShirtColorUnlocked('#0f766e', p), true);
+  assert.equal(isRubberUnlocked(2, p), false);
+
+  p = applyTournamentTrophy(p);
+  assert.equal(p.trophies, 1);
+  assert.ok(badges(p).includes('Turnuva Şampiyonu'));
+  assert.equal(isRubberUnlocked(2, p), true);
+  assert.equal(isAccessoryUnlocked(3, p), true);
+  assert.equal(isShirtColorUnlocked('#b45309', p), true);
+
+  const balanced = combineEquipmentStats(0, 0);
+  const attack = combineEquipmentStats(0, 1);
+  const defense = combineEquipmentStats(0, 2);
+  assert.ok(attack.speed > balanced.speed && attack.spin > balanced.spin);
+  assert.ok(defense.speed < balanced.speed && defense.topspinBias < 0);
+});
+
+test('eski localStorage kayıtları geriye dönük uyumlu temizlenir', () => {
+  // Eski profilde trophies alanı yok
+  const legacyProfile = sanitizeProfile({ wins: 2, losses: 1, streak: 1, bestStreak: 2 });
+  assert.equal(legacyProfile.trophies, 0);
+
+  // Eski karakterde lastik_stili alanı yok
+  const legacyChar = sanitizeCharacterData({ sac_stili: 1, kiyafet_rengi: '#22385f' });
+  assert.equal(legacyChar.lastik_stili, 0);
+
+  // Eski ayarlarda mac_formati ve oda_temasi alanları yok
+  const legacySettings = sanitizeGameSettings({ grafik_kalitesi: 'Orta' });
+  assert.equal(legacySettings.mac_formati, 'single');
+  assert.equal(legacySettings.oda_temasi, 'afternoon');
+
+  // Geçersiz yeni alanlar varsayılana düşer
+  const badNewSettings = sanitizeGameSettings({
+    mac_formati: 'bo9' as never,
+    oda_temasi: 'midnight' as never,
+  });
+  assert.equal(badNewSettings.mac_formati, 'single');
+  assert.equal(badNewSettings.oda_temasi, 'afternoon');
+
+  const validNewSettings = sanitizeGameSettings({
+    mac_formati: 'bo5',
+    oda_temasi: 'night',
+  });
+  assert.equal(validNewSettings.mac_formati, 'bo5');
+  assert.equal(validNewSettings.oda_temasi, 'night');
+});
+
+test('MatchStats playerLossZones sütun bazlı sayı kayıplarını takip eder', () => {
+  const s = new MatchStats();
+  // Sol sütun vuruş -> oyuncu sayı kaybeder
+  s.bounce(-TABLE_WIDTH * 0.4, TABLE_LENGTH * 0.35);
+  s.point('opponent', 'opponent');
+  // Sağ sütun vuruş -> oyuncu sayı kaybeder
+  s.bounce(TABLE_WIDTH * 0.4, TABLE_LENGTH * 0.35);
+  s.point('opponent', 'opponent');
+  assert.deepEqual(s.playerLossZones, [1, 0, 1]);
+});
+
