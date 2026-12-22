@@ -12,6 +12,38 @@ export interface Profile {
   bestStreak: number;
   trophies: number;
   opponents: Record<OpponentId, OpponentRecord>;
+  bestJuggle: number;
+  daily: Daily;
+}
+
+export interface Daily { date: string; rally: number; aces: number; clean: number; juggle: number }
+
+export const DAILY_TASKS = [
+  { key: 'rally', target: 10, label: '10 vuruşluk ralli yap' },
+  { key: 'aces', target: 2, label: 'Bir maçta 2 as at' },
+  { key: 'clean', target: 1, label: 'Rakibe en çok 2 sayı verip kazan' },
+  { key: 'juggle', target: 5, label: '5 kez top sektir' },
+] as const;
+
+export function today(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const emptyDaily = (date = today()): Daily => ({ date, rally: 0, aces: 0, clean: 0, juggle: 0 });
+
+export const dailyFor = (p: Profile): Daily => (p.daily.date === today() ? p.daily : emptyDaily());
+
+/** Günün en iyi değerlerini saklar */
+export function recordDaily(values: Partial<Omit<Daily, 'date'>>): void {
+  try {
+    const p = loadProfile();
+    const daily = { ...dailyFor(p) };
+    for (const k of ['rally', 'aces', 'clean', 'juggle'] as const) daily[k] = Math.max(daily[k], values[k] ?? 0);
+    const bestJuggle = Math.max(p.bestJuggle, values.juggle ?? 0);
+    localStorage.setItem(KEY, JSON.stringify({ ...p, daily, bestJuggle }));
+  } catch {
+    /* depolama kapalı */
+  }
 }
 
 const KEY = 'spinroom.profile';
@@ -25,7 +57,7 @@ function emptyOpponents(): Record<OpponentId, OpponentRecord> {
 }
 
 function createEmptyProfile(): Profile {
-  return { wins: 0, losses: 0, streak: 0, bestStreak: 0, trophies: 0, opponents: emptyOpponents() };
+  return { wins: 0, losses: 0, streak: 0, bestStreak: 0, trophies: 0, opponents: emptyOpponents(), bestJuggle: 0, daily: emptyDaily('') };
 }
 
 export function applyResult(p: Profile, won: boolean, opponentId?: OpponentId): Profile {
@@ -42,6 +74,7 @@ export function applyResult(p: Profile, won: boolean, opponentId?: OpponentId): 
     };
   }
   return {
+    ...p,
     wins: p.wins + (won ? 1 : 0),
     losses: p.losses + (won ? 0 : 1),
     streak,
@@ -92,7 +125,16 @@ export function sanitizeProfile(raw: unknown): Profile {
       losses: nonNegInt(rec.losses),
     };
   }
+  const d = (src.daily && typeof src.daily === 'object' ? src.daily : {}) as Record<string, unknown>;
   return {
+    bestJuggle: nonNegInt(src.bestJuggle),
+    daily: {
+      date: typeof d.date === 'string' ? d.date : '',
+      rally: nonNegInt(d.rally),
+      aces: nonNegInt(d.aces),
+      clean: nonNegInt(d.clean),
+      juggle: nonNegInt(d.juggle),
+    },
     wins: nonNegInt(src.wins),
     losses: nonNegInt(src.losses),
     streak,

@@ -1,3 +1,5 @@
+import { TABLE_THEMES } from '../game/data';
+import type { TableTheme } from '../game/types';
 import { useRef, useState } from 'react';
 import { Play, Sliders, Trash2, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import type { VoiceOptionInfo } from '../game/audio';
@@ -680,6 +682,19 @@ export function SettingsModal({
                   })}
                 </div>
               </div>
+
+              <label className="pt-2 border-t border-white/10 flex items-center justify-between gap-3 text-sm font-medium text-white/85">
+                Masa Teması
+                <select
+                  value={settings.masa_temasi}
+                  onChange={(e) => onChange({ ...settings, masa_temasi: e.target.value as TableTheme })}
+                  className="rounded-lg bg-slate-800 text-white text-xs p-2 border border-white/15"
+                >
+                  {Object.entries(TABLE_THEMES).map(([id, t]) => (
+                    <option key={id} value={id}>{t.label}</option>
+                  ))}
+                </select>
+              </label>
 
               <div className="pt-2 border-t border-white/10 space-y-2">
                 <span className="block text-sm font-medium text-white/85">

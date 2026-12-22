@@ -1,3 +1,5 @@
+import { TABLE_THEMES } from './data';
+import type { TableTheme } from './types';
 import * as THREE from 'three';
 import {
   createFabricWeaveTextures,
@@ -30,6 +32,38 @@ function configureTexture(
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = maxAniso;
   tex.needsUpdate = true;
+  return tex;
+}
+
+/** Masa yüzeyi + çizgileri. Tema değişince yeniden üretilir; eskisini çağıran dispose eder. */
+export function createTableMap(theme: TableTheme, maxAniso: number): THREE.CanvasTexture {
+  const { surface, line } = TABLE_THEMES[theme];
+  const [canvas, ctx] = makeCanvas(1024, 1024);
+  ctx.fillStyle = surface;
+  ctx.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 160; i++) {
+    const sx = Math.random() * 1024;
+    const sy = Math.random() * 1024;
+    ctx.strokeStyle = `rgba(225, 232, 244, ${0.012 + Math.random() * 0.028})`;
+    ctx.lineWidth = 1.2 + Math.random() * 2;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + (Math.random() - 0.5) * 180, sy + (Math.random() - 0.5) * 180);
+    ctx.stroke();
+  }
+  const grad = ctx.createRadialGradient(512, 512, 160, 512, 512, 720);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 16;
+  ctx.strokeRect(8, 8, 1008, 1008);
+  ctx.fillStyle = line;
+  ctx.fillRect(509, 0, 6, 1024);
+  const tex = configureTexture(new THREE.CanvasTexture(canvas), maxAniso, true, 1, 1);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
 
@@ -419,62 +453,23 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   // =========================================================================
   // 3) 1024x1024 NAVY MATTE TABLE TENNIS SURFACE (Albedo + Roughness)
   // =========================================================================
-  const [tCanvas, tCtx] = makeCanvas(1024, 1024);
   const [trCanvas, trCtx] = makeCanvas(1024, 1024);
-
-  tCtx.fillStyle = '#1f3657';
-  tCtx.fillRect(0, 0, 1024, 1024);
   trCtx.fillStyle = '#787878';
   trCtx.fillRect(0, 0, 1024, 1024);
-
-  // Subtle natural matte variation & faint play scuff marks
+  trCtx.strokeStyle = 'rgba(72, 72, 72, 0.25)';
+  trCtx.lineWidth = 2;
   for (let i = 0; i < 160; i++) {
     const sx = rand() * 1024;
     const sy = rand() * 1024;
-    const len = 24 + rand() * 130;
+    const len = 16 + rand() * 85;
     const ang = rand() * Math.PI * 2;
-    tCtx.strokeStyle = `rgba(218, 230, 248, ${0.015 + rand() * 0.032})`;
-    tCtx.lineWidth = 1.2 + rand() * 2.1;
-    tCtx.beginPath();
-    tCtx.moveTo(sx, sy);
-    tCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
-    tCtx.stroke();
-
-    trCtx.strokeStyle = 'rgba(72, 72, 72, 0.25)';
-    trCtx.lineWidth = 2;
     trCtx.beginPath();
     trCtx.moveTo(sx, sy);
-    trCtx.lineTo(sx + Math.cos(ang) * len * 0.65, sy + Math.sin(ang) * len * 0.65);
+    trCtx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
     trCtx.stroke();
   }
 
-  // Subtle ball-impact dust rings near center service zones
-  for (let i = 0; i < 42; i++) {
-    const bx = 120 + rand() * 784;
-    const by = 120 + rand() * 784;
-    tCtx.fillStyle = `rgba(235, 242, 250, ${0.012 + rand() * 0.016})`;
-    tCtx.beginPath();
-    tCtx.arc(bx, by, 3 + rand() * 6, 0, Math.PI * 2);
-    tCtx.fill();
-  }
-
-  const tGrad = tCtx.createRadialGradient(512, 512, 160, 512, 512, 720);
-  tGrad.addColorStop(0, 'rgba(68, 108, 158, 0.14)');
-  tGrad.addColorStop(1, 'rgba(10, 18, 32, 0.24)');
-  tCtx.fillStyle = tGrad;
-  tCtx.fillRect(0, 0, 1024, 1024);
-
-  // Crisp ITTF white outer border & center line
-  tCtx.strokeStyle = '#f1f5f9';
-  tCtx.lineWidth = 16;
-  tCtx.strokeRect(8, 8, 1008, 1008);
-
-  tCtx.fillStyle = '#ecf1f7';
-  tCtx.fillRect(509, 0, 6, 1024);
-
-  const tableMap = track(configureTexture(new THREE.CanvasTexture(tCanvas), maxAniso, true, 1, 1));
-  tableMap.wrapS = THREE.ClampToEdgeWrapping;
-  tableMap.wrapT = THREE.ClampToEdgeWrapping;
+  const tableMap = track(createTableMap('mavi', maxAniso));
   const tableRough = track(configureTexture(new THREE.CanvasTexture(trCanvas), maxAniso, false, 1, 1));
   tableRough.wrapS = THREE.ClampToEdgeWrapping;
   tableRough.wrapT = THREE.ClampToEdgeWrapping;

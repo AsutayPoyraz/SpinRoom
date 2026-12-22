@@ -110,6 +110,8 @@ export interface GameSettings {
   vurus_modu: HitControlMode;
   mac_formati: MatchFormat;
   oda_temasi: RoomLightingTheme;
+  masa_temasi: TableTheme;
+  kamera_acisi: CameraView;
 }
 
 export interface SubtitleState {
@@ -130,6 +132,8 @@ export interface MatchHudSnapshot {
   faz: 'servis' | 'ralli' | 'top_alma' | 'bitti';
   kazanan: Side | null;
   ralli_sayisi: number;
+  sektirme?: number;
+  sektirme_hazir?: boolean;
   toplam_ralli: number;
   en_uzun_ralli: number;
   sure_saniye: number;
@@ -140,3 +144,6 @@ export interface MatchHudSnapshot {
   let_tekrar: boolean;
   vurus_geri_bildirimi: { label: TimingQuality; seq: number } | null;
 }
+
+export type TableTheme = 'mavi' | 'yesil' | 'siyah_altin' | 'kirmizi';
+export type CameraView = 'birinci' | 'takip' | 'tv';

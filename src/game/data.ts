@@ -215,7 +215,18 @@ export const DEFAULT_SETTINGS: GameSettings = {
   vurus_modu: 'yardimli',
   mac_formati: 'single',
   oda_temasi: 'afternoon',
+  masa_temasi: 'mavi',
+  kamera_acisi: 'birinci',
 };
+
+export const CAMERA_VIEWS = ['birinci', 'takip', 'tv'] as const;
+export const CAMERA_LABELS = { birinci: '1. Şahıs', takip: 'Yakın Takip', tv: 'TV Yayını' } as const;
+export const TABLE_THEMES = {
+  mavi: { label: 'Klasik Mavi', surface: '#1f3657', line: '#f1f5f9' },
+  yesil: { label: 'Yeşil Kulüp', surface: '#1e5a42', line: '#f1f5f9' },
+  siyah_altin: { label: 'Siyah-Altın Pro', surface: '#17171b', line: '#d8ae4a' },
+  kirmizi: { label: 'Kırmızı-Beyaz', surface: '#8e1f27', line: '#ffffff' },
+} as const;
 
 export const ROOM_LIGHTING_THEMES: Record<
   RoomLightingTheme,
@@ -443,6 +454,10 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     vurus_modu: validHitMode,
     mac_formati: validFormat,
     oda_temasi: validTheme,
+    masa_temasi: Object.keys(TABLE_THEMES).includes(src.masa_temasi as string)
+      ? src.masa_temasi!
+      : DEFAULT_SETTINGS.masa_temasi,
+    kamera_acisi: CAMERA_VIEWS.includes(src.kamera_acisi!) ? src.kamera_acisi! : DEFAULT_SETTINGS.kamera_acisi,
   };
 }
 

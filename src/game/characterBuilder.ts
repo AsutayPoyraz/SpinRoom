@@ -1867,7 +1867,9 @@ export function buildFirstPersonRacket(
 
   return {
     group,
-    racket,
+    get racket() {
+      return racket;
+    },
     setStyle,
     dispose: () => {
       disposeCurrentRacket();

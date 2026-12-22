@@ -710,6 +710,13 @@ export class TableTennisAudio {
     this.fireFilteredBurst(240 * jitter, 1.4, 0.04, 0.16 * clamped, 'lowpass', false);
   }
 
+  public playJuggle(count: number): void {
+    if (!this.getCtx()) return;
+    const pitch = 1 + Math.min(count, 10) * 0.012 + Math.random() * 0.02;
+    this.fireFilteredBurst(520 * pitch, 4, 0.04, 0.24, 'bandpass', true);
+    this.fireFilteredBurst(210 * pitch, 1.4, 0.05, 0.18, 'lowpass', false);
+  }
+
   public playTableBounce(intensity: number = 0.72, spinAmount: number = 0): void {
     const ctx = this.getCtx();
     if (!ctx) return;

@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { HelpCircle, Pause, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { CAMERA_LABELS, CAMERA_VIEWS } from '../game/data';
+import { useEffect, useState } from 'react';
+import { HelpCircle, Pause,
+  Camera, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { MatchStatsPanel } from './MatchStatsPanel';
 import { Subtitle } from './Subtitle';
 import type { MatchStats } from '../game/matchStats';
@@ -28,6 +30,7 @@ interface MatchHudOverlayProps {
   restartLabel?: string;
   onReturnMenu: () => void;
   onServeNow: () => void;
+  onJuggle: () => void;
   onOpenSettings: () => void;
 }
 
@@ -84,9 +87,23 @@ export function MatchHudOverlay({
   restartLabel,
   onReturnMenu,
   onServeNow,
+  onJuggle,
   onOpenSettings,
 }: MatchHudOverlayProps) {
   const [showHelp, setShowHelp] = useState(false);
+  const cycleCamera = () => {
+    const i = CAMERA_VIEWS.indexOf(settings.kamera_acisi);
+    onChangeSettings({ ...settings, kamera_acisi: CAMERA_VIEWS[(i + 1) % CAMERA_VIEWS.length] });
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || mode !== 'playing') return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
+      cycleCamera();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
   const showVictoryModal = mode === 'gameover' || hud.faz === 'bitti';
   const showPauseModal = mode === 'paused' && !showVictoryModal;
   const playerWon = hud.kazanan === 'player';
@@ -238,6 +255,22 @@ export function MatchHudOverlay({
           }}
         >
           <RotateCcw className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            cycleCamera();
+          }}
+          aria-label={`Kamera açısı: ${CAMERA_LABELS[settings.kamera_acisi]}`}
+          title={`Kamera: ${CAMERA_LABELS[settings.kamera_acisi]} (C)`}
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-white/90 hover:text-white cursor-pointer"
+          style={{
+            background: 'rgba(28, 34, 42, 0.78)',
+            border: '1px solid rgba(255, 255, 255, 0.18)',
+          }}
+        >
+          <Camera className="w-4 h-4" />
         </button>
         <button
           type="button"
@@ -404,6 +437,19 @@ export function MatchHudOverlay({
       )}
 
       {/* Pause Modal with 1-Click Reset, Master SFX Volume, and Quality Selector */}
+      {mode === 'playing' && hud.sektirme_hazir && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onJuggle();
+          }}
+          className="absolute left-3 bottom-24 px-3 py-2 rounded-lg bg-black/60 text-xs font-bold text-white pointer-events-auto"
+        >
+          {hud.sektirme ? `Sektirme: ${hud.sektirme}` : '[Q] Top Sektir'}
+        </button>
+      )}
+
       {showPauseModal && (
         <div
           className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto"

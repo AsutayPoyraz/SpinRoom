@@ -1,6 +1,6 @@
 import { Play, Settings, Shirt, Trophy, User } from 'lucide-react';
 import { OPPONENTS } from '../game/data';
-import { loadProfile, type Profile } from '../game/profile';
+import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
 import { loadTournament, type TournamentProgress } from '../game/tournament';
 import type { MatchFormat, OpponentProfile } from '../game/types';
@@ -120,6 +120,18 @@ export function MainMenuOverlay({
         >
           RAKİBİNİ SEÇ
         </p>
+
+        <ul aria-label="Günlük görevler" className="mt-3 flex flex-wrap justify-center gap-1.5 max-w-[920px] px-2 pointer-events-auto">
+          {DAILY_TASKS.map((t) => {
+            const value = Math.min(dailyFor(profile)[t.key], t.target);
+            const done = value >= t.target;
+            return (
+              <li key={t.key} className={`px-2 py-1 rounded-md text-[11px] text-white ${done ? 'bg-emerald-700/80' : 'bg-black/55'}`}>
+                {done ? '✓ ' : ''}{t.label}{!done && t.target > 1 ? ` (${value}/${t.target})` : ''}
+              </li>
+            );
+          })}
+        </ul>
 
         {/* 3 Opponent Cards: Stacked compact rows on <640px, Side-by-Side on >=640px */}
         <div

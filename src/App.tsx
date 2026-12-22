@@ -489,6 +489,7 @@ export default function App() {
           restartLabel={step === 'next' ? 'Sonraki Rakip' : step ? 'Yeni Turnuva' : undefined}
           onReturnMenu={handleReturnMenu}
           onServeNow={handleServeNow}
+          onJuggle={() => engineRef.current?.juggleBall()}
           onOpenSettings={() => {
             syncEngineAssets();
             setSettingsOpen(true);

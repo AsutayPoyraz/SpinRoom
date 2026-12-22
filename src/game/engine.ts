@@ -10,7 +10,9 @@ import {
 import { GRAPHICS_PRESETS, OPPONENTS, OPPONENT_EXTRA_LINES, ROOM_LIGHTING_THEMES } from './data';
 import { combineEquipmentStats } from './equipment';
 import { MatchStats } from './matchStats';
-import { recordMatch } from './profile';
+import { loadProfile, recordDaily, recordMatch } from './profile';
+import { Juggle } from './juggle';
+import { createTrophyShelf } from './trophyShelf';
 import { CutsceneStage } from './cutsceneController';
 import { SPIN_X_MAGNUS_ACCEL, bounceOnTable, checkNetCollision, integrateBall } from './physics';
 import {
@@ -61,7 +63,7 @@ import {
   getStoredCharacterGlb,
   saveStoredCharacterGlb,
 } from './storageDb';
-import { createProceduralTextures, updateTvScoreboard, type ProceduralTexturePack } from './textures';
+import { createProceduralTextures, createTableMap, updateTvScoreboard, type ProceduralTexturePack } from './textures';
 import type {
   CharacterData,
   CharacterKey,
@@ -80,6 +82,8 @@ import type {
 
 // Pre-allocated scratch helpers (zero GC inside render loop)
 const _v1 = new THREE.Vector3();
+const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _v2 = new THREE.Vector3();
 
 type OpponentState = 'play' | 'to_ball' | 'bend_pickup' | 'return_serve';
@@ -143,6 +147,11 @@ export class TableTennisEngine {
   private ballMesh: THREE.Mesh;
   private ballShadow: THREE.Mesh;
   private vignette!: HTMLDivElement;
+  private juggle = new Juggle();
+  private juggleFlick = 0;
+  private juggleTilt = 0;
+  private juggleAnchor = new THREE.Vector3();
+  private trophyShelf = createTrophyShelf();
   private particles: Particle[] = [];
   private particleCursor = 0;
   private trailNodes: TrailNode[] = [];
@@ -374,8 +383,11 @@ export class TableTennisEngine {
     this.textures = createProceduralTextures(this.renderer);
     this.room = buildModernRoom(this.textures, preset.dustCount, preset.lightShafts);
     this.scene.add(this.room.group);
+    this.trophyShelf.update(loadProfile());
+    this.scene.add(this.trophyShelf.group);
     this.applyLightingTheme(this.settings.oda_temasi);
 
+    if (this.settings.masa_temasi !== 'mavi') this.applyTableTheme();
     this.applyAnisotropy(preset.anisotropy);
 
     // CSS vinyet: GPU maliyeti yok denecek kadar az
@@ -792,6 +804,13 @@ export class TableTennisEngine {
     this.keysHeld.add(e.code);
 
     if (
+      e.key.toLowerCase() === 'q' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
+      !(e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')
+    ) {
+      this.juggleBall();
+    }
+
+    if (
       this.mode === 'playing' &&
       (e.code === 'Space' || e.code === 'Enter') &&
       !(e.target as HTMLElement | null)?.closest('button')
@@ -824,9 +843,39 @@ export class TableTennisEngine {
     console.info(`[FlowState] ${prev} -> ${next} (${reason})`);
   }
 
+  private canJuggle(): boolean {
+    return this.mode === 'playing' && this.flowState === 'WAIT_SERVE' && this.server === 'player';
+  }
+
+  /** Ön lastiğin tam ortasına oturan topun dünya konumu */
+  private updateJuggleAnchor(): THREE.Vector3 {
+    const racket = this.fpRacket.racket;
+    this.fpRacket.group.updateMatrixWorld(true);
+    racket.localToWorld(this.juggleAnchor.set(0, 0.125, 0.0085));
+    const normal = _v1.set(0, 0, 1).applyQuaternion(racket.getWorldQuaternion(_q1));
+    return this.juggleAnchor.addScaledVector(normal, BALL_RADIUS);
+  }
+
+  public juggleBall(): void {
+    if (!this.canJuggle() || !this.juggle.press(this.updateJuggleAnchor().y)) return;
+    this.audio.unlock();
+    this.audio.playJuggle(this.juggle.count);
+    this.juggleFlick = 0.2;
+    recordDaily({ juggle: this.juggle.count });
+    this.emitHud();
+  }
+
+  private resetJuggle(): void {
+    this.juggle.reset();
+    this.juggleFlick = 0;
+    this.juggleTilt = 0;
+  }
+
   public triggerPlayerAction(): void {
     if (this.mode !== 'playing') return;
     if (this.flowState === 'WAIT_SERVE' && this.server === 'player') {
+      this.resetJuggle();
+      this.placeBallForServe();
       this.serveBall('player');
       return;
     }
@@ -863,6 +912,8 @@ export class TableTennisEngine {
   public setMode(next: ScreenMode): void {
     const prev = this.mode;
     this.mode = next;
+    this.resetJuggle();
+    this.trophyShelf.update(loadProfile());
     this.keysHeld.clear();
     this.pointerVel.set(0, 0);
     this.editorDragging = false;
@@ -1006,6 +1057,20 @@ export class TableTennisEngine {
     );
   }
 
+  private applyTableTheme(): void {
+    const old = this.textures.tableMap;
+    const next = createTableMap(this.settings.masa_temasi, old.anisotropy);
+    this.room.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+        const m = mat as THREE.MeshStandardMaterial;
+        if (m.map === old) m.map = next;
+      }
+    });
+    this.textures.tableMap = next;
+    old.dispose();
+  }
+
   private applyAnisotropy(level: number): void {
     const value = Math.min(level, this.renderer.capabilities.getMaxAnisotropy());
     for (const item of Object.values(this.textures)) {
@@ -1045,7 +1110,10 @@ export class TableTennisEngine {
     const prevMode = this.settings.karakter_modu;
     const prevTheme = this.settings.oda_temasi;
     const prevFormat = this.settings.mac_formati;
+    const tableChanged = this.settings.masa_temasi !== settings.masa_temasi;
     this.settings = { ...settings };
+    if (tableChanged) this.applyTableTheme();
+    this.updateCameraTargets();
     this.audio.setEnabled(settings.ses_acik);
     this.audio.setMasterVolume(settings.ses_seviyesi / 100);
     this.audio.setVoiceEnabled(settings.sesli_replik);
@@ -1513,6 +1581,7 @@ export class TableTennisEngine {
     this.serveGrazedNet = false;
     this.lastPointWinner = pointWinner;
     this.stats.point(pointWinner, this.server);
+    recordDaily({ rally: this.stats.maxRally, aces: this.stats.aces });
     this.totalRallies += Math.max(1, this.rallyCount);
     if (this.rallyCount > this.bestRally) this.bestRally = this.rallyCount;
 
@@ -1545,6 +1614,8 @@ export class TableTennisEngine {
 
       if (seriesWinner) {
         recordMatch(seriesWinner === 'player', this.selectedOpponent.id);
+        if (seriesWinner === 'player' && this.stats.errors <= 2) recordDaily({ clean: 1 });
+        this.trophyShelf.update(loadProfile());
         this.winner = seriesWinner;
         this.matchPhase = 'bitti';
         this.clearDialogueAndTimers(false);
@@ -1724,6 +1795,14 @@ export class TableTennisEngine {
         this.desiredCamPos.set(0.24, 1.18, 5.48);
         this.desiredCamLook.set(0.22, 0.88, 1.15);
       }
+    } else if (this.settings.kamera_acisi === 'takip') {
+      const px = this.racketPos.x;
+      this.desiredCamPos.set(0.6 + px * 0.55, 1.78, 2.85);
+      this.desiredCamLook.set(px * 0.2 + this.ballPos.x * 0.25, 0.88, -0.45 + this.ballPos.z * 0.12);
+    } else if (this.settings.kamera_acisi === 'tv') {
+      const tall = this.camera.aspect < 0.9;
+      this.desiredCamPos.set(tall ? 2.5 : 2.9, tall ? 3.0 : 2.3, tall ? 3.7 : 2.3);
+      this.desiredCamLook.set(0, 0.7, -0.15);
     } else {
       // First-person match camera closely matching References 2 & 3
       this.desiredCamPos.set(0, 1.44, 2.28);
@@ -1798,6 +1877,8 @@ export class TableTennisEngine {
       faz: this.matchPhase,
       kazanan: this.winner,
       ralli_sayisi: this.rallyCount,
+      sektirme: this.juggle.count,
+      sektirme_hazir: this.canJuggle(),
       toplam_ralli: this.totalRallies,
       en_uzun_ralli: this.stats.maxRally,
       sure_saniye: this.matchElapsed,
@@ -1997,6 +2078,9 @@ export class TableTennisEngine {
       br.mat.opacity = (1 - prog) * 0.62;
     }
 
+    // Dinamik takip açısı her karede hedef günceller
+    if (this.settings.kamera_acisi === 'takip') this.updateCameraTargets();
+
     // Camera exponential damping + subtle shake decay
     const dampK = this.mode === 'editor' ? 6.5 : 5.2;
     this.camPos.lerp(this.desiredCamPos, 1 - Math.exp(-dampK * dt));
@@ -2056,6 +2140,18 @@ export class TableTennisEngine {
       -0.08 - this.pointerNDC.x * 0.28 + this.playerRecoil * 0.12,
     );
 
+    this.juggleFlick = Math.max(0, this.juggleFlick - dt);
+    const flick = Math.sin((this.juggleFlick / 0.2) * Math.PI);
+    this.fpRacket.group.position.y += flick * 0.05;
+
+    // Sektirmede ön yüz 45° yukarı ve oyuncuya döner; bitince yumuşakça eski duruşa gelir
+    this.juggleTilt += ((this.juggle.active ? 1 : 0) - this.juggleTilt) * (1 - Math.exp(-14 * dt));
+    if (this.juggleTilt > 0.001) {
+      _q1.setFromAxisAngle(_v1.set(1, 0, 0), -Math.PI / 4)
+        .multiply(_q2.copy(this.fpRacket.racket.quaternion).invert());
+      this.fpRacket.group.quaternion.slerp(_q1, this.juggleTilt);
+    }
+
     // Subtle first-person head parallax
     this.desiredCamPos.set(this.racketPos.x * 0.12, 1.44, 2.28);
 
@@ -2087,8 +2183,19 @@ export class TableTennisEngine {
       }
     }
 
+    if (this.juggle.active && !this.canJuggle()) this.resetJuggle();
+
     if (this.flowState === 'WAIT_SERVE') {
       this.placeBallForServe();
+      if (this.juggle.active) {
+        const anchor = this.updateJuggleAnchor();
+        this.juggle.step(dt, anchor.y);
+        if (this.juggle.active) {
+          this.ballPos.set(anchor.x, Math.max(anchor.y, this.juggle.y), anchor.z);
+        } else {
+          this.emitHud();
+        }
+      }
       this.opponentChar.setPoseIdle(this.simTime, true);
       this.opponentChar.setTalking(this.opponentTalking, this.simTime);
       if (this.server === 'opponent') {
@@ -2580,6 +2687,8 @@ export class TableTennisEngine {
 
   public dispose(): void {
     this.vignette.remove();
+    this.trophyShelf.dispose();
+    this.textures.tableMap.dispose();
     this.stage.dispose();
     this.disposed = true;
     this.cancelScheduledFrame();
