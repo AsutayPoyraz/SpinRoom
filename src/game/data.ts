@@ -223,7 +223,7 @@ export const ROOM_LIGHTING_THEMES: Record<
     fillColor: 0xc2d5ea,
     fillIntensity: 0.34,
     rimColor: 0xffebd0,
-    rimIntensity: 0.32,
+    rimIntensity: 0.55,
     lampColor: 0xffc97a,
     lampIntensity: 1.45,
     windowTint: 0xffffff,
@@ -251,7 +251,7 @@ export const ROOM_LIGHTING_THEMES: Record<
     fillColor: 0xa295c8,
     fillIntensity: 0.36,
     rimColor: 0xffb380,
-    rimIntensity: 0.48,
+    rimIntensity: 0.65,
     lampColor: 0xffab52,
     lampIntensity: 3.1,
     windowTint: 0xffb485,
@@ -279,7 +279,7 @@ export const ROOM_LIGHTING_THEMES: Record<
     fillColor: 0xffd194,
     fillIntensity: 0.55,
     rimColor: 0xffc67d,
-    rimIntensity: 0.62,
+    rimIntensity: 0.75,
     lampColor: 0xffbe66,
     lampIntensity: 6.2,
     windowTint: 0x2d3b5c,
@@ -300,15 +300,16 @@ export const GRAPHICS_PRESETS: Record<
     pixelRatioCap: number;
     shadows: boolean;
     shadowSize: number;
+    anisotropy: number;
     fogDensity: number;
     dustCount: number;
     lightShafts: boolean;
   }
 > = {
-  'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, fogDensity: 0.014, dustCount: 0, lightShafts: false },
-  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, fogDensity: 0.011, dustCount: 24, lightShafts: false },
-  'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 1024, fogDensity: 0.0085, dustCount: 44, lightShafts: true },
-  'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
+  'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, anisotropy: 1, fogDensity: 0.014, dustCount: 0, lightShafts: false },
+  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.011, dustCount: 24, lightShafts: false },
+  'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, anisotropy: 8, fogDensity: 0.0085, dustCount: 44, lightShafts: true },
+  'Ultra': { pixelRatioCap: 2.5, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
 };
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;

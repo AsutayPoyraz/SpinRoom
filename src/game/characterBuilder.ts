@@ -216,9 +216,9 @@ export function buildRacketAssembly(
       map: styleIndex === 2 ? undefined : tex.rubberRedMap,
       bumpMap: tex.rubberBump,
       bumpScale: 0.0032,
-      roughness: 0.48,
-      metalness: 0.02,
-      clearcoat: 0.16,
+      roughness: 0.4,
+      metalness: 0,
+      clearcoat: 0.22,
       clearcoatRoughness: 0.52,
     }),
   );
@@ -228,8 +228,8 @@ export function buildRacketAssembly(
       map: styleIndex === 2 ? tex.rubberRedMap : tex.rubberBlackMap,
       bumpMap: tex.rubberBump,
       bumpScale: 0.0032,
-      roughness: 0.52,
-      metalness: 0.02,
+      roughness: 0.42,
+      metalness: 0,
       clearcoat: 0.14,
       clearcoatRoughness: 0.55,
     }),
@@ -245,16 +245,16 @@ export function buildRacketAssembly(
     new THREE.MeshStandardMaterial({
       map: tex.walnutWoodMap,
       color: 0xdab990,
-      roughness: 0.62,
-      metalness: 0.02,
+      roughness: 0.74,
+      metalness: 0,
     }),
   );
   const handleMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: tex.walnutWoodMap,
       color: handleTint,
-      roughness: 0.56,
-      metalness: 0.02,
+      roughness: 0.68,
+      metalness: 0,
     }),
   );
 
@@ -467,15 +467,15 @@ export function createArticulatedCharacter(
   const faceMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: faceTexture,
-      roughness: 0.62,
-      metalness: 0.01,
+      roughness: 0.76,
+      metalness: 0,
     }),
   );
   const skinMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: initial.ten_rengi,
-      roughness: 0.64,
-      metalness: 0.01,
+      roughness: 0.74,
+      metalness: 0,
     }),
   );
   const hairMat = trackMat(
@@ -483,8 +483,8 @@ export function createArticulatedCharacter(
       color: initial.sac_rengi,
       bumpMap: tex.hairStrandBump,
       bumpScale: 0.008,
-      roughness: 0.78,
-      metalness: 0.06,
+      roughness: 0.88,
+      metalness: 0,
     }),
   );
   const shirtMat = trackMat(

@@ -142,6 +142,7 @@ export class TableTennisEngine {
 
   private ballMesh: THREE.Mesh;
   private ballShadow: THREE.Mesh;
+  private vignette!: HTMLDivElement;
   private particles: Particle[] = [];
   private particleCursor = 0;
   private trailNodes: TrailNode[] = [];
@@ -310,7 +311,7 @@ export class TableTennisEngine {
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -346,14 +347,15 @@ export class TableTennisEngine {
     this.keyLight.position.set(-6.2, 4.0, 1.4);
     this.keyLight.castShadow = !this.isSoftwareGl && preset.shadows;
     this.keyLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
-    this.keyLight.shadow.camera.left = -4.0;
-    this.keyLight.shadow.camera.right = 4.0;
-    this.keyLight.shadow.camera.top = 3.4;
-    this.keyLight.shadow.camera.bottom = -3.4;
+    this.keyLight.shadow.camera.left = -3.3;
+    this.keyLight.shadow.camera.right = 3.3;
+    this.keyLight.shadow.camera.top = 3.0;
+    this.keyLight.shadow.camera.bottom = -1.5;
     this.keyLight.shadow.camera.near = 1;
-    this.keyLight.shadow.camera.far = 15;
-    this.keyLight.shadow.bias = -0.0004;
-    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.camera.far = 11;
+    this.keyLight.shadow.bias = -0.0002;
+    this.keyLight.shadow.normalBias = 0.012;
+    this.keyLight.shadow.radius = 1.6;
     this.scene.add(this.keyLight);
 
     this.fillLight = new THREE.DirectionalLight(0xc2d5ea, 0.34);
@@ -374,6 +376,14 @@ export class TableTennisEngine {
     this.room = buildModernRoom(this.textures, preset.dustCount, preset.lightShafts);
     this.scene.add(this.room.group);
     this.applyLightingTheme(this.settings.oda_temasi);
+
+    this.applyAnisotropy(preset.anisotropy);
+
+    // CSS vinyet: GPU maliyeti yok denecek kadar az
+    this.vignette = document.createElement('div');
+    this.vignette.style.cssText =
+      'position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 58%,rgba(8,6,10,0.34) 100%)';
+    this.container.appendChild(this.vignette);
 
     // True hierarchical articulated 3D characters (DEFAULT mode!)
     this.opponentChar = createArticulatedCharacter(
@@ -997,6 +1007,16 @@ export class TableTennisEngine {
     );
   }
 
+  private applyAnisotropy(level: number): void {
+    const value = Math.min(level, this.renderer.capabilities.getMaxAnisotropy());
+    for (const item of Object.values(this.textures)) {
+      if (item instanceof THREE.Texture && item.anisotropy !== value) {
+        item.anisotropy = value;
+        item.needsUpdate = true;
+      }
+    }
+  }
+
   private applyLightingTheme(theme: RoomLightingTheme): void {
     const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.afternoon;
     if (this.scene.background instanceof THREE.Color) {
@@ -1044,6 +1064,7 @@ export class TableTennisEngine {
       this.keyLight.shadow.map?.dispose();
       this.keyLight.shadow.map = null;
     }
+    this.applyAnisotropy(preset.anisotropy);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = preset.fogDensity;
     }
@@ -2523,13 +2544,14 @@ export class TableTennisEngine {
     const shadowY = overTable ? TABLE_HEIGHT + 0.004 : 0.006;
     const heightAbove = Math.max(0, this.ballPos.y - shadowY);
     this.ballShadow.position.set(this.ballPos.x, shadowY, this.ballPos.z);
-    const s = Math.max(0.45, 1.15 - heightAbove * 0.45);
+    const s = 0.75 + Math.min(1.2, heightAbove) * 0.9;
     this.ballShadow.scale.setScalar(s);
     const mat = this.ballShadow.material as THREE.MeshBasicMaterial;
-    mat.opacity = this.ballInFloorPickup ? 0.35 : Math.max(0.14, 0.45 - heightAbove * 0.2);
+    mat.opacity = this.ballInFloorPickup ? 0.35 : Math.max(0.12, 0.55 - heightAbove * 0.5);
   }
 
   public dispose(): void {
+    this.vignette.remove();
     this.stage.dispose();
     this.disposed = true;
     this.cancelScheduledFrame();
