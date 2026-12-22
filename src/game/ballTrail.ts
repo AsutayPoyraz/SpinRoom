@@ -1,0 +1,88 @@
+import * as THREE from 'three';
+
+const N = 16;
+const COLORS = {
+  normal: [1, 1, 1, 0.3],
+  topspin: [1, 0.3, 0.06, 0.75],
+  slice: [0.1, 0.75, 1, 0.75],
+  smash: [1, 0.78, 0.12, 0.85],
+} as const;
+
+/** Sabit halka tamponlu, kare başına allocation yapmayan top izi şeridi. */
+export class BallTrail {
+  private points = Array.from({ length: N }, () => new THREE.Vector3());
+  private head = 0;
+  private size = 0;
+  private pos = new Float32Array(N * 6);
+  private col = new Float32Array(N * 8);
+  private color = [1, 1, 1, 0.3];
+  private dir = new THREE.Vector3();
+  private side = new THREE.Vector3();
+  private geo = new THREE.BufferGeometry();
+  private mat = new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  });
+  readonly mesh: THREE.Mesh;
+
+  constructor() {
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('color', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
+    const index: number[] = [];
+    for (let i = 0; i < N - 1; i++) {
+      const a = i * 2;
+      index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    this.geo.setIndex(index);
+    this.geo.setDrawRange(0, 0);
+    this.mesh = new THREE.Mesh(this.geo, this.mat);
+    this.mesh.frustumCulled = false;
+  }
+
+  clear(): void {
+    this.size = 0;
+    this.geo.setDrawRange(0, 0);
+  }
+
+  update(ball: THREE.Vector3, camera: THREE.Vector3, spinX: number, kmh: number, dt: number): void {
+    this.head = (this.head + 1) % N;
+    this.points[this.head].copy(ball);
+    this.size = Math.min(N, this.size + 1);
+    const target = kmh >= 85 ? COLORS.smash
+      : spinX > 0.45 ? COLORS.topspin
+      : spinX < -0.3 ? COLORS.slice
+      : COLORS.normal;
+    const k = 1 - Math.exp(-14 * dt);
+    for (let c = 0; c < 4; c++) this.color[c] += (target[c] - this.color[c]) * k;
+
+    for (let i = 0; i < this.size; i++) {
+      const p = this.points[(this.head - i + N) % N];
+      const q = this.points[(this.head - (i === this.size - 1 ? i - 1 : i + 1) + N) % N];
+      const fade = 1 - i / N;
+      this.dir.subVectors(p, q);
+      if (i === this.size - 1) this.dir.negate();
+      this.side.subVectors(camera, p).cross(this.dir).normalize().multiplyScalar(0.016 * fade);
+      const v = i * 6;
+      this.pos[v] = p.x + this.side.x;
+      this.pos[v + 1] = p.y + this.side.y;
+      this.pos[v + 2] = p.z + this.side.z;
+      this.pos[v + 3] = p.x - this.side.x;
+      this.pos[v + 4] = p.y - this.side.y;
+      this.pos[v + 5] = p.z - this.side.z;
+      for (let e = 0; e < 2; e++) {
+        const o = i * 8 + e * 4;
+        this.col[o] = this.color[0];
+        this.col[o + 1] = this.color[1];
+        this.col[o + 2] = this.color[2];
+        this.col[o + 3] = this.color[3] * fade;
+      }
+    }
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.color.needsUpdate = true;
+    this.geo.setDrawRange(0, Math.max(0, this.size - 1) * 6);
+  }
+
+  dispose(): void {
+    this.geo.dispose();
+    this.mat.dispose();
+  }
+}

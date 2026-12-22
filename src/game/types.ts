@@ -133,6 +133,7 @@ export interface MatchHudSnapshot {
   kazanan: Side | null;
   ralli_sayisi: number;
   sektirme?: number;
+  hiz?: { kmh: number; seq: number };
   sektirme_hazir?: boolean;
   toplam_ralli: number;
   en_uzun_ralli: number;

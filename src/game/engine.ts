@@ -12,6 +12,10 @@ import { combineEquipmentStats } from './equipment';
 import { MatchStats } from './matchStats';
 import { loadProfile, recordDaily, recordMatch } from './profile';
 import { Juggle } from './juggle';
+import { BallTrail } from './ballTrail';
+
+/** Oyun hızı (m/s × 3.6) yavaşlatılmış ölçekte; gerçekçi görünsün diye 3.5 ile çarpılır */
+const SPEED_SCALE = 3.5;
 import { createTrophyShelf } from './trophyShelf';
 import { CutsceneStage } from './cutsceneController';
 import { SPIN_X_MAGNUS_ACCEL, bounceOnTable, checkNetCollision, integrateBall } from './physics';
@@ -149,6 +153,8 @@ export class TableTennisEngine {
   private vignette!: HTMLDivElement;
   private juggle = new Juggle();
   private juggleFlick = 0;
+  private trail = new BallTrail();
+  private shotSpeed = { kmh: 0, seq: 0, show: false };
   private playerBody: ArticulatedCharacter | null = null;
   private juggleTilt = 0;
   private juggleAnchor = new THREE.Vector3();
@@ -386,6 +392,7 @@ export class TableTennisEngine {
     this.scene.add(this.room.group);
     this.trophyShelf.update(loadProfile());
     this.scene.add(this.trophyShelf.group);
+    this.scene.add(this.trail.mesh);
     this.applyLightingTheme(this.settings.oda_temasi);
 
     if (this.settings.masa_temasi !== 'mavi') this.applyTableTheme();
@@ -859,6 +866,8 @@ export class TableTennisEngine {
 
   public juggleBall(): void {
     if (!this.canJuggle() || !this.juggle.press(this.updateJuggleAnchor().y)) return;
+    this.shotSpeed.show = false;
+    this.trail.clear();
     this.audio.unlock();
     this.audio.playJuggle(this.juggle.count);
     this.juggleFlick = 0.2;
@@ -866,7 +875,20 @@ export class TableTennisEngine {
     this.emitHud();
   }
 
+  private registerShot(countsAsHit: boolean): void {
+    const kmh = Math.round(THREE.MathUtils.clamp(this.ballVel.length() * 3.6 * SPEED_SCALE, 20, 115));
+    if (countsAsHit) this.stats.hit(kmh / 3.6);
+    else {
+      this.trail.clear();
+      this.stats.speed(kmh / 3.6);
+    }
+    this.shotSpeed = { kmh, seq: this.shotSpeed.seq + 1, show: true };
+    this.emitHud();
+  }
+
   private resetJuggle(): void {
+    this.shotSpeed.show = false;
+    this.trail.clear();
     this.juggle.reset();
     this.juggleFlick = 0;
     this.juggleTilt = 0;
@@ -1476,6 +1498,7 @@ export class TableTennisEngine {
         1.0,
       );
       this.playerSwingTimer = 0.22;
+      this.registerShot(false);
       this.audio.playRacketHit(0.72, false, this.ballSpinZ);
       this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 6);
       this.planOpponentReturn();
@@ -1496,6 +1519,7 @@ export class TableTennisEngine {
       this.ballSpinX = plan.spinX;
       this.oppSwingTimer = 0.28;
       this.oppForehand = plan.aimX >= 0;
+      this.registerShot(false);
       this.audio.playRacketHit(0.7, true, plan.spinZ);
       this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 5);
     }
@@ -1553,7 +1577,7 @@ export class TableTennisEngine {
     this.ballVel.set(v.vx, Math.max(v.vy, spinX > 0.3 ? 1.72 : 1.5), v.vz);
     this.ballSpinZ = spinZ;
     this.ballSpinX = spinX;
-    this.stats.hit(this.ballVel.length());
+    this.registerShot(true);
     this.bestRally = this.stats.maxRally;
 
     this.playerSwingTimer = 0.22;
@@ -1617,7 +1641,7 @@ export class TableTennisEngine {
     this.ballVel.set(v.vx, Math.max(v.vy, shot.minVy), v.vz);
     this.ballSpinZ = shot.spinZ;
     this.ballSpinX = shot.spinX;
-    this.stats.hit(this.ballVel.length());
+    this.registerShot(true);
     this.bestRally = this.stats.maxRally;
     this.oppSwingTimer = 0.28;
     this.oppForehand = this.ballPos.x >= this.oppPos.x;
@@ -1947,6 +1971,7 @@ export class TableTennisEngine {
       kazanan: this.winner,
       ralli_sayisi: this.rallyCount,
       sektirme: this.juggle.count,
+      hiz: this.shotSpeed.show ? { kmh: this.shotSpeed.kmh, seq: this.shotSpeed.seq } : undefined,
       sektirme_hazir: this.canJuggle(),
       toplam_ralli: this.totalRallies,
       en_uzun_ralli: this.stats.maxRally,
@@ -2151,6 +2176,11 @@ export class TableTennisEngine {
     if (this.settings.kamera_acisi === 'takip') this.updateCameraTargets();
 
     this.updatePlayerBody();
+    if (this.mode === 'playing' && this.flowState === 'RALLY' && !this.juggle.active) {
+      this.trail.update(this.ballPos, this.camera.position, this.ballSpinX, this.shotSpeed.kmh, dt);
+    } else {
+      this.trail.clear();
+    }
 
     // Camera exponential damping + subtle shake decay
     const dampK = this.mode === 'editor' ? 6.5 : 5.2;
@@ -2345,7 +2375,7 @@ export class TableTennisEngine {
       const bounce = bounceOnTable(prevY, this.ballPos, this.ballVel, this.ballSpinZ, this.ballSpinX);
       if (bounce) {
         const { side } = bounce;
-        this.stats.bounce(this.ballPos.x, this.ballPos.z);
+        this.stats.bounce(this.ballPos.x, this.ballPos.z, this.lastHitter);
         this.ballSpinZ = bounce.spinZ;
         this.ballSpinX = bounce.spinX;
         this.audio.playTableBounce(THREE.MathUtils.clamp(bounce.impact / 5, 0.25, 0.95), this.ballSpinZ);
@@ -2759,6 +2789,7 @@ export class TableTennisEngine {
   public dispose(): void {
     this.vignette.remove();
     this.trophyShelf.dispose();
+    this.trail.dispose();
     this.playerBody?.dispose();
     this.textures.tableMap.dispose();
     this.stage.dispose();

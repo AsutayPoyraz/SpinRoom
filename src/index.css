@@ -91,3 +91,5 @@ input[type='range'].tt-slider::-moz-range-thumb {
   font-size: 0.85em;
   font-weight: 700;
 }
+
+@keyframes speed-badge { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }

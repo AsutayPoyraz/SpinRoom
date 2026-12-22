@@ -450,6 +450,16 @@ export function MatchHudOverlay({
         </button>
       )}
 
+      {mode === 'playing' && hud.hiz && (
+        <div
+          key={hud.hiz.seq}
+          className={`absolute right-3 bottom-24 px-3 py-1.5 rounded-lg text-sm font-black tabular-nums pointer-events-none ${hud.hiz.kmh >= 85 ? 'bg-amber-400 text-black' : 'bg-black/60 text-white'}`}
+          style={{ animation: 'speed-badge 1.8s forwards' }}
+        >
+          {hud.hiz.kmh} km/s
+        </div>
+      )}
+
       {showPauseModal && (
         <div
           className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto"
