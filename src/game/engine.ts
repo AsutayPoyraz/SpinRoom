@@ -18,7 +18,7 @@ import { BallTrail } from './ballTrail';
 const SPEED_SCALE = 3.5;
 import { createTrophyShelf } from './trophyShelf';
 import { CutsceneStage } from './cutsceneController';
-import { SPIN_X_MAGNUS_ACCEL, bounceOnTable, checkNetCollision, integrateBall } from './physics';
+import { SPIN_X_MAGNUS_ACCEL, bounceOnTable, checkNetCollision, integrateBall, FixedStepper } from './physics';
 import {
   computeOpponentServePlan,
   opponentMoveSpeed,
@@ -199,6 +199,8 @@ export class TableTennisEngine {
   private bestRally = 0;
   private matchElapsed = 0;
   private hitstopTimer = 0;
+  private readonly stepper = new FixedStepper();
+  private readonly prevBallPos = new THREE.Vector3();
   private shakeTrauma = 0;
   private playerRecoil = 0;
 
@@ -276,6 +278,7 @@ export class TableTennisEngine {
   private simTime = 0;
   private disposed = false;
   private hudThrottleTimer = 0;
+  private lastHudKey = '';
   private resizeObserver: ResizeObserver;
 
   constructor(
@@ -1958,7 +1961,7 @@ export class TableTennisEngine {
 
   private emitHud(): void {
     this.syncTvScoreboard();
-    this.callbacks.onHudUpdate({
+    const snapshot: MatchHudSnapshot = {
       oyuncu_skor: this.playerScore,
       rakip_skor: this.opponentScore,
       oyuncu_set: this.playerSets,
@@ -1982,7 +1985,11 @@ export class TableTennisEngine {
       set_mesaji: this.setMessage,
       let_tekrar: this.letReplayActive,
       vurus_geri_bildirimi: this.hitFeedback ? { ...this.hitFeedback } : null,
-    });
+    };
+    const key = JSON.stringify(snapshot);
+    if (key === this.lastHudKey) return;
+    this.lastHudKey = key;
+    this.callbacks.onHudUpdate(snapshot);
   }
 
   private cancelScheduledFrame(): void {
@@ -2043,6 +2050,10 @@ export class TableTennisEngine {
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    if (this.flowState !== 'RALLY') {
+      this.stepper.reset();
+      this.prevBallPos.copy(this.ballPos);
+    }
     this.simTime += dt;
 
     // Update subtitle countdown
@@ -2335,11 +2346,18 @@ export class TableTennisEngine {
     }
 
     if (this.flowState === 'RALLY') {
-      this.stepBallPhysics(dt);
+      const alpha = this.stepper.advance(dt, (step) => {
+        this.prevBallPos.copy(this.ballPos);
+        this.stepBallPhysics(step);
+        return this.flowState === 'RALLY';
+      });
       if ((this.flowState as GameFlowState) === 'RALLY') {
         this.stepOpponentPlay(dt);
       }
       this.updateBallVisual(dt);
+      if ((this.flowState as GameFlowState) === 'RALLY') {
+        this.ballMesh.position.lerpVectors(this.prevBallPos, this.ballPos, alpha);
+      }
       this.hudThrottleTimer += dt;
       if (this.hudThrottleTimer > 0.25) {
         this.hudThrottleTimer = 0;
@@ -2348,9 +2366,8 @@ export class TableTennisEngine {
     }
   }
 
-  private stepBallPhysics(dt: number): void {
-    const substeps = 2;
-    const subDt = dt / substeps;
+  private stepBallPhysics(subDt: number): void {
+    const substeps = 1; // alt adımlama FixedStepper ile yapılır
 
     for (let step = 0; step < substeps; step++) {
       const prevX = this.ballPos.x;
@@ -2492,7 +2509,7 @@ export class TableTennisEngine {
     }
 
     // Emit stylized speed trail node behind fast shots
-    this.trailEmitTimer += dt;
+    this.trailEmitTimer += subDt;
     const ballSpeedSq = this.ballVel.lengthSq();
     if (ballSpeedSq > 6.5 && this.trailEmitTimer >= 0.016) {
       this.trailEmitTimer = 0;
@@ -2521,7 +2538,7 @@ export class TableTennisEngine {
 
     // Stall, under-table trap, or NaN fail-safe (<= 2.0s)
     if (ballSpeedSq < 0.05) {
-      this.rallyStallTimer += dt;
+      this.rallyStallTimer += subDt;
     } else {
       this.rallyStallTimer = 0;
     }

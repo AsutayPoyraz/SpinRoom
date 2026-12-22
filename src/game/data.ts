@@ -360,7 +360,7 @@ export const GRAPHICS_PRESETS: Record<
   'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, anisotropy: 1, fogDensity: 0.014, dustCount: 0, lightShafts: false },
   'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.011, dustCount: 24, lightShafts: false },
   'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, anisotropy: 8, fogDensity: 0.0085, dustCount: 44, lightShafts: true },
-  'Ultra': { pixelRatioCap: 2.5, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
+  'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
 };
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;

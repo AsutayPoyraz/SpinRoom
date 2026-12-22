@@ -1,3 +1,4 @@
+import { FixedStepper } from './physics';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bounceOnTable, checkNetCollision, collideNet, integrateBall } from './physics';
@@ -149,4 +150,29 @@ test('dt/2 alt-adımlama yüksek dikey spin ile sonlu ve kararlı kalır', () =>
   }
   assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
   assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+});
+
+test('yüksek hızlı smaç fileden tünellemez (sabit adım, düşük FPS)', () => {
+  const pos = { x: 0, y: TABLE_HEIGHT + 0.05, z: 0.6 };
+  const vel = { x: 0, y: 0, z: -25 };
+  let hit = false;
+  new FixedStepper().advance(0.05, (dt) => {
+    const { y, z } = pos;
+    integrateBall(pos, vel, 0, dt);
+    hit = checkNetCollision(y, z, pos, vel).hit;
+    return !hit;
+  });
+  assert.ok(hit && pos.z > 0);
+});
+
+test('topspin backspine göre daha alçak ve hızlı seker', () => {
+  const bounce = (spinX: number) => {
+    const pos = { x: 0, y: TABLE_HEIGHT, z: -0.6 };
+    const vel = { x: 0, y: -3, z: -4 };
+    assert.ok(bounceOnTable(TABLE_HEIGHT + 0.1, pos, vel, 0, spinX));
+    return vel;
+  };
+  const top = bounce(2), back = bounce(-2);
+  assert.ok(top.y < back.y);
+  assert.ok(Math.abs(top.z) > Math.abs(back.z));
 });

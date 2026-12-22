@@ -107,3 +107,24 @@ export function bounceOnTable(
 
   return { side, impact, spinZ: spinZ * 0.65, spinX: spinX * 0.62 };
 }
+
+export const FIXED_STEP = 1 / 120;
+const MAX_FRAME_DT = 0.05;
+
+/** Sabit adımlı akümülatör. step false dönerse kalan süre atılır. Dönüş: ara değerleme oranı (0..1). */
+export class FixedStepper {
+  private accumulator = 0;
+
+  advance(frameDt: number, step: (dt: number) => boolean): number {
+    this.accumulator += Math.max(0, Math.min(frameDt, MAX_FRAME_DT));
+    while (this.accumulator >= FIXED_STEP - 1e-9) {
+      this.accumulator -= FIXED_STEP;
+      if (!step(FIXED_STEP)) this.accumulator = 0;
+    }
+    return Math.max(0, this.accumulator / FIXED_STEP);
+  }
+
+  reset(): void {
+    this.accumulator = 0;
+  }
+}
