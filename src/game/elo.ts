@@ -130,10 +130,8 @@ export function getCurrentWeekKey(now: Date = new Date()): string {
 export function isRankedMatchEligible(opts: {
   isPartyMatch: boolean;
   isCustomRoom?: boolean;
-  roomMode?: 'singles' | 'doubles';
 }): boolean {
   if (opts.isPartyMatch) return false;
   if (opts.isCustomRoom) return false;
-  if (opts.roomMode === 'doubles') return false;
   return true;
 }

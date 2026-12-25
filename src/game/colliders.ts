@@ -15,7 +15,6 @@ export interface RoomBounds {
 
 export type InteractableId =
   | 'table'
-  | 'training_robot'
   | 'wardrobe'
   | 'arena_board'
   | 'sideboard'
@@ -106,14 +105,6 @@ export const LIVING_ROOM_INTERACTABLES: readonly InteractablePoint[] = [
     x: 1.75,
     z: -4.4,
     radius: 1.9,
-  },
-  {
-    id: 'training_robot',
-    label: 'Antrenman Robotu',
-    actionHint: 'Robotla Çalış',
-    x: -1.15,
-    z: -1.55,
-    radius: 1.65,
   },
   {
     id: 'tv_radio',

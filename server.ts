@@ -155,7 +155,6 @@ wss.on('connection', (ws) => {
           msg.ruleMode === 'official' ? 'official' : 'casual',
           msg.winnerStays ?? true,
           msg.partyModifiers,
-          msg.roomMode ?? 'singles',
         );
         if (!res.ok) {
           send(ws, { type: 'error', message: res.error });
@@ -193,16 +192,6 @@ wss.on('connection', (ws) => {
         const res = roomManager.setReady(playerId, msg.ready);
         if (!res) return;
         broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
-        break;
-      }
-      case 'room:team': {
-        const res = roomManager.setTeam(playerId, msg.team);
-        if (!res.ok) {
-          send(ws, { type: 'error', message: res.error });
-          return;
-        }
-        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
-        broadcastRoomList();
         break;
       }
       case 'room:modifiers': {

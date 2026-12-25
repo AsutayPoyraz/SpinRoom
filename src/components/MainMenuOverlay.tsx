@@ -1,4 +1,4 @@
-import { Bot, Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Smartphone, Target, Trophy, User, Users } from 'lucide-react';
+import { Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Smartphone, Target, Trophy, User, Users } from 'lucide-react';
 import { AI_PLAY_STYLES, OPPONENTS } from '../game/data';
 import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
@@ -30,9 +30,7 @@ interface MainMenuOverlayProps {
   onOpenShop?: () => void;
   onOpenEquipment?: () => void;
   onOpenFreeRoam?: () => void;
-  onStartTraining?: () => void;
   onOpenTrickShot?: () => void;
-  onStartLocalDoubles?: () => void;
   onOpenOnline?: () => void;
   onOpenPhone?: () => void;
   onReplayIntro: () => void;
@@ -68,9 +66,7 @@ export function MainMenuOverlay({
   onOpenShop,
   onOpenEquipment,
   onOpenFreeRoam,
-  onStartTraining,
   onOpenTrickShot,
-  onStartLocalDoubles,
   onOpenOnline,
   onOpenPhone,
   onReplayIntro,
@@ -562,22 +558,6 @@ export function MainMenuOverlay({
           </button>
         )}
 
-        {onStartTraining && (
-          <button
-            type="button"
-            onClick={onStartTraining}
-            className="flex items-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold text-sky-100 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
-            style={{
-              background: 'rgba(12, 74, 110, 0.86)',
-              border: '1px solid rgba(56, 189, 248, 0.55)',
-              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
-            }}
-          >
-            <Bot className="w-4 h-4 text-sky-300" />
-            <span>Antrenman</span>
-          </button>
-        )}
-
         {onOpenTrickShot && (
           <button
             type="button"
@@ -591,22 +571,6 @@ export function MainMenuOverlay({
           >
             <Target className="w-4 h-4 text-amber-300" />
             <span>Trick Shot</span>
-          </button>
-        )}
-
-        {onStartLocalDoubles && (
-          <button
-            type="button"
-            onClick={onStartLocalDoubles}
-            className="flex items-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold text-sky-100 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
-            style={{
-              background: 'rgba(12, 74, 110, 0.88)',
-              border: '1px solid rgba(56, 189, 248, 0.55)',
-              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
-            }}
-          >
-            <Users className="w-4 h-4 text-sky-300" />
-            <span>2v2 Çiftler</span>
           </button>
         )}
 

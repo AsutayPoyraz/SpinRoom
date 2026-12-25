@@ -12,7 +12,6 @@ import {
   type ServerToClientMessage,
 } from './networkTypes';
 import type { PartyModifiers } from './partyModifiers';
-import type { DoublesTeam, RoomMode } from './doublesRules';
 
 export interface NetClientHandlers {
   onConnectionChange?: (connected: boolean) => void;
@@ -222,7 +221,6 @@ export class SpinRoomNetClient {
     ruleMode: 'casual' | 'official' = 'casual',
     winnerStays = true,
     partyModifiers?: PartyModifiers,
-    roomMode?: RoomMode,
   ): void {
     this.send({
       type: 'room:create',
@@ -232,12 +230,7 @@ export class SpinRoomNetClient {
       ruleMode,
       winnerStays,
       ...(partyModifiers ? { partyModifiers } : {}),
-      ...(roomMode ? { roomMode } : {}),
     });
-  }
-
-  public setTeam(team: DoublesTeam): void {
-    this.send({ type: 'room:team', team });
   }
 
   public setModifiers(modifiers: PartyModifiers): void {

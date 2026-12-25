@@ -1,6 +1,5 @@
 import type { Side } from './types';
 import { sanitizePartyModifiers, type PartyModifiers } from './partyModifiers';
-import type { DoublesSlot, DoublesTeam, RoomMode } from './doublesRules';
 
 export const WS_PATH = '/ws';
 export const MAX_MSG_BYTES = 16384;
@@ -37,8 +36,6 @@ export interface NetPlayerInfo {
   ready: boolean;
   connected: boolean;
   seatIndex?: number;
-  team?: DoublesTeam;
-  doublesSlot?: DoublesSlot;
 }
 
 export interface NetRoomSummary {
@@ -47,7 +44,6 @@ export interface NetRoomSummary {
   targetScore: number;
   equalRackets?: boolean;
   ruleMode?: 'casual' | 'official';
-  roomMode?: RoomMode;
   winnerStays?: boolean;
   partyModifiers?: PartyModifiers;
   playerCount: number;
@@ -60,7 +56,6 @@ export interface NetRoomState {
   targetScore: number;
   equalRackets?: boolean;
   ruleMode?: 'casual' | 'official';
-  roomMode?: RoomMode;
   winnerStays?: boolean;
   partyModifiers?: PartyModifiers;
   currentMatchId?: string;
@@ -106,11 +101,6 @@ export interface NetBallSnapshot {
   bestRally?: number;
   lastPointMsg: string;
   b2?: { x: number; y: number; z: number } | null;
-  doublesState?: {
-    activeSlot: DoublesSlot;
-    serverSlot: DoublesSlot;
-    warning: string;
-  };
   t: number;
 }
 
@@ -121,7 +111,6 @@ export type ClientToServerMessage =
       targetScore: number;
       equalRackets?: boolean;
       ruleMode?: 'casual' | 'official';
-      roomMode?: RoomMode;
       winnerStays?: boolean;
       partyModifiers?: PartyModifiers;
     }
@@ -130,7 +119,6 @@ export type ClientToServerMessage =
   | { type: 'room:leave' }
   | { type: 'room:list' }
   | { type: 'room:ready'; ready: boolean }
-  | { type: 'room:team'; team: DoublesTeam }
   | { type: 'room:modifiers'; modifiers: PartyModifiers }
   | { type: 'room:start' }
   | { type: 'room:emote'; slot: EmoteSlot }
@@ -204,9 +192,6 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
       if (msg.partyModifiers !== undefined) {
         base.partyModifiers = sanitizePartyModifiers(msg.partyModifiers);
       }
-      if (msg.roomMode !== undefined) {
-        base.roomMode = msg.roomMode === 'doubles' ? 'doubles' : 'singles';
-      }
       return base;
     }
     case 'room:join': {
@@ -229,9 +214,6 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
       return { type: 'room:list' };
     case 'room:ready':
       return { type: 'room:ready', ready: Boolean(msg.ready) };
-    case 'room:team':
-      if (msg.team !== 'A' && msg.team !== 'B') return null;
-      return { type: 'room:team', team: msg.team };
     case 'room:modifiers':
       return { type: 'room:modifiers', modifiers: sanitizePartyModifiers(msg.modifiers) };
     case 'room:start':

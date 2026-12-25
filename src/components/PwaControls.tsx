@@ -85,7 +85,7 @@ export function OfflineIndicator() {
       style={{ marginBottom: 'env(safe-area-inset-bottom, 0px)', marginLeft: 'env(safe-area-inset-left, 0px)' }}
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Çevrimdışı Mod — Tek oyunculu &amp; antrenman aktif</span>
+      <span>Çevrimdışı Mod — Tek oyunculu aktif</span>
     </div>
   );
 }

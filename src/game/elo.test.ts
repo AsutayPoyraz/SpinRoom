@@ -29,11 +29,10 @@ describe('elo & leaderboard', () => {
     assert.equal(floorRes.nextA >= 100, true);
   });
 
-  it('excludes party matches, custom rooms, and doubles from ranked ELO', () => {
+  it('excludes party matches and custom rooms from ranked ELO', () => {
     assert.equal(isRankedMatchEligible({ isPartyMatch: true }), false);
     assert.equal(isRankedMatchEligible({ isPartyMatch: false, isCustomRoom: true }), false);
-    assert.equal(isRankedMatchEligible({ isPartyMatch: false, roomMode: 'doubles' }), false);
-    assert.equal(isRankedMatchEligible({ isPartyMatch: false, isCustomRoom: false, roomMode: 'singles' }), true);
+    assert.equal(isRankedMatchEligible({ isPartyMatch: false, isCustomRoom: false }), true);
   });
 
   it('buckets ISO week keys and orders LocalLeaderboardStore properly', async () => {

@@ -13,7 +13,6 @@ import {
 import type { MatchStats } from '../game/matchStats';
 import { listActivePartyLabels, type PartyModifiers } from '../game/partyModifiers';
 import type { ReplayHudSnapshot } from '../game/replayBuffer';
-import type { DoublesHudSnapshot } from '../game/doublesRules';
 import { formatPttKeyLabel, type VoiceChatState } from '../game/voiceChat';
 import type {
   CharacterData,
@@ -63,7 +62,6 @@ interface MatchHudOverlayProps {
   onWatchReplay?: () => void;
   onSkipReplay?: () => void;
   onDownloadReplay?: () => void;
-  doublesHud?: DoublesHudSnapshot | null;
   voiceState?: VoiceChatState | null;
   onVoiceTransmit?: (active: boolean) => void;
 }
@@ -134,7 +132,6 @@ export function MatchHudOverlay({
   onWatchReplay,
   onSkipReplay,
   onDownloadReplay,
-  doublesHud,
   voiceState,
   onVoiceTransmit,
 }: MatchHudOverlayProps) {
@@ -331,24 +328,6 @@ export function MatchHudOverlay({
             </div>
           );
         })()}
-        {doublesHud?.active && (
-          <div className="mt-1 flex flex-col items-center gap-1 max-w-[94vw]">
-            <div className="px-3 py-0.5 rounded-full bg-slate-950/85 border border-sky-400/45 text-[10px] sm:text-[11px] font-bold flex flex-wrap items-center justify-center gap-2 text-white">
-              <span className="text-sky-300">2v2 Çiftler</span>
-              <span className="text-white/35">|</span>
-              <span className="text-white/80">Servis: {doublesHud.serverSlot}</span>
-              <span className="text-white/35">|</span>
-              <span className={doublesHud.activeTeam === 'A' ? 'text-sky-300' : 'text-amber-300'}>
-                Vuruş Sırası: {doublesHud.slotNames[doublesHud.activeHitterSlot] ?? doublesHud.activeHitterSlot}
-              </span>
-            </div>
-            {doublesHud.warning && (
-              <div className="px-3 py-0.5 rounded-full bg-rose-950/90 border border-rose-400/55 text-[10px] font-bold text-rose-200">
-                {doublesHud.warning}
-              </div>
-            )}
-          </div>
-        )}
       </header>
 
       {/* Top-Right Compact Utility Buttons (drops below scoreboard on portrait mobile, compact row on landscape phones) */}

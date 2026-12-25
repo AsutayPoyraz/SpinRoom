@@ -346,7 +346,7 @@ export function PhoneTabletOverlay({
                         </button>
                       ) : (
                         <div className="text-[11px] text-white/45 font-medium">
-                          Maçta veya antrenmanda tamamla
+                          Maçta tamamla
                         </div>
                       )}
                     </div>
@@ -397,7 +397,7 @@ export function PhoneTabletOverlay({
                   <Crown className="w-7 h-7 text-amber-300/60 mx-auto" />
                   <div className="text-xs font-bold text-white/85">Henüz dereceli maç yok</div>
                   <div className="text-[11px] text-white/55">
-                    Online 1v1 maçlar ELO puanını günceller (Party ve 2v2 hariç).
+                    Online 1v1 maçlar ELO puanını günceller (Party hariç).
                   </div>
                 </div>
               ) : (

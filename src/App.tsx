@@ -10,7 +10,6 @@ import { FreeRoamHudOverlay } from './components/FreeRoamHudOverlay';
 import { OfflineIndicator } from './components/PwaControls';
 import type { InteractableId, InteractablePoint } from './game/colliders';
 import type { ReplayHudSnapshot } from './game/replayBuffer';
-import type { DoublesHudSnapshot } from './game/doublesRules';
 import { VoiceChatManager, type VoiceChatState } from './game/voiceChat';
 import { detectTouchEnvironment, isTouchUiActive } from './game/touchControls';
 
@@ -37,11 +36,6 @@ const OnlineLobbyOverlay = lazy(() =>
 const EquipmentShopOverlay = lazy(() =>
   import('./components/EquipmentShopOverlay').then((m) => ({
     default: m.EquipmentShopOverlay,
-  })),
-);
-const TrainingHudOverlay = lazy(() =>
-  import('./components/TrainingHudOverlay').then((m) => ({
-    default: m.TrainingHudOverlay,
   })),
 );
 const PhoneTabletOverlay = lazy(() =>
@@ -120,10 +114,6 @@ import {
   type DecorationId,
   type DecorationStorageState,
 } from './game/decorations';
-import {
-  DEFAULT_TRAINING_CONFIG,
-  type TrainingRobotConfig,
-} from './game/trainingRobot';
 import {
   applyTournamentResult,
   loadTournament,
@@ -260,11 +250,6 @@ export default function App() {
   const [decorationState, setDecorationState] = useState<DecorationStorageState>(() =>
     loadDecorationState(),
   );
-  const [trainingActive, setTrainingActive] = useState<boolean>(false);
-  const [trainingRunning, setTrainingRunning] = useState<boolean>(false);
-  const [trainingConfig, setTrainingConfig] = useState<TrainingRobotConfig>(
-    DEFAULT_TRAINING_CONFIG,
-  );
   const [trickShotPickerOpen, setTrickShotPickerOpen] = useState<boolean>(false);
   const [trickShotActive, setTrickShotActive] = useState<boolean>(false);
   const [trickShotHud, setTrickShotHud] = useState<TrickShotHudSnapshot | null>(null);
@@ -272,7 +257,6 @@ export default function App() {
     loadTrickShotProgress(),
   );
   const [replayHud, setReplayHud] = useState<ReplayHudSnapshot | null>(null);
-  const [doublesHud, setDoublesHud] = useState<DoublesHudSnapshot | null>(null);
   const [voiceState, setVoiceState] = useState<VoiceChatState>({
     enabled: false,
     transmitting: false,
@@ -384,9 +368,6 @@ export default function App() {
       },
       onReplayUpdate: (snap) => {
         setReplayHud(snap);
-      },
-      onDoublesUpdate: (snap) => {
-        setDoublesHud(snap);
       },
     });
     engineRef.current = engine;
@@ -753,32 +734,6 @@ export default function App() {
     setCoins(res.coins);
   }, []);
 
-  const handleStartTraining = useCallback(() => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    setSettingsOpen(false);
-    setShopOpen(false);
-    setEquipShopOpen(false);
-    setOnlineOpen(false);
-    setCutsceneMode('none');
-    setRound(null);
-    setOnlineActive(false);
-    setTrainingActive(true);
-    setTrainingRunning(true);
-    engineRef.current?.unlockAudio();
-    engineRef.current?.startTraining(trainingConfig);
-    setMode('playing');
-  }, [trainingConfig]);
-
-  const handleStopTraining = useCallback(() => {
-    engineRef.current?.stopTraining();
-    setTrainingActive(false);
-    setTrainingRunning(false);
-    engineRef.current?.setMode('title');
-    setMode('title');
-  }, []);
-
   const handleOpenTrickShotPicker = useCallback(() => {
     setSettingsOpen(false);
     setShopOpen(false);
@@ -793,8 +748,6 @@ export default function App() {
       document.activeElement.blur();
     }
     setTrickShotPickerOpen(false);
-    setTrainingActive(false);
-    setTrainingRunning(false);
     setOnlineActive(false);
     setCutsceneMode('none');
     setRound(null);
@@ -813,28 +766,10 @@ export default function App() {
     setMode('title');
   }, []);
 
-  const handleToggleTrainingRunning = useCallback(() => {
-    setTrainingRunning((prev) => {
-      const next = !prev;
-      engineRef.current?.setTrainingRunning(next);
-      return next;
-    });
-  }, []);
-
-  const handleChangeTrainingConfig = useCallback((patch: Partial<TrainingRobotConfig>) => {
-    setTrainingConfig((prev) => {
-      const next = { ...prev, ...patch };
-      engineRef.current?.setTrainingConfig(next);
-      return next;
-    });
-  }, []);
-
   const handleFreeRoamInteract = useCallback(
     (id: InteractableId) => {
       if (id === 'table') {
         handleStartMatch();
-      } else if (id === 'training_robot') {
-        handleStartTraining();
       } else if (id === 'wardrobe') {
         handleOpenEditor();
       } else if (id === 'sideboard') {
@@ -854,7 +789,7 @@ export default function App() {
         setTrophyOpen(true);
       }
     },
-    [handleStartMatch, handleStartTraining, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
+    [handleStartMatch, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
   );
   const handleFreeRoamInteractRef = useRef(handleFreeRoamInteract);
   handleFreeRoamInteractRef.current = handleFreeRoamInteract;
@@ -1058,18 +993,11 @@ export default function App() {
     setPhoneOpen(false);
     setOnlineOpen(false);
     engineRef.current?.setSideboardDrawerOpen(false);
-    if (trainingActive) {
-      engineRef.current?.stopTraining();
-      setTrainingActive(false);
-      setTrainingRunning(false);
-    }
     if (trickShotActive) {
       engineRef.current?.stopTrickShot();
       setTrickShotActive(false);
       setTrickShotHud(null);
     }
-    engineRef.current?.stopDoublesMatch();
-    setDoublesHud(null);
     if (onlineActive) {
       netClientRef.current?.leaveRoom();
       engineRef.current?.setOnlineSession(null, null);
@@ -1082,7 +1010,7 @@ export default function App() {
     setTournamentProgress(loadTournament(OPPONENTS.length));
     engineRef.current?.setMode('title');
     setMode('title');
-  }, [onlineActive, trainingActive, trickShotActive]);
+  }, [onlineActive, trickShotActive]);
 
   const handlePurchaseArena = useCallback((id: ArenaId) => {
     const res = purchaseArena(id);
@@ -1368,12 +1296,7 @@ export default function App() {
           }}
           onOpenEquipment={() => handleOpenEquipmentShop(false)}
           onOpenFreeRoam={handleOpenFreeRoam}
-          onStartTraining={handleStartTraining}
           onOpenTrickShot={handleOpenTrickShotPicker}
-          onStartLocalDoubles={() => {
-            engineRef.current?.startLocalDoublesMatch('fault');
-            setMode('playing');
-          }}
           onOpenOnline={handleOpenOnline}
           onOpenPhone={() => handleOpenPhone('stats')}
           onReplayIntro={() => {
@@ -1398,22 +1321,6 @@ export default function App() {
         />
       )}
 
-      {trainingActive && (mode === 'playing' || mode === 'paused') && (
-        <Suspense fallback={null}>
-          <TrainingHudOverlay
-            config={trainingConfig}
-            running={trainingRunning}
-            ballsFired={engineRef.current?.getTrainingStats().ballsFired ?? 0}
-            returns={engineRef.current?.getTrainingStats().returns ?? 0}
-            speedKmh={hud.hiz?.kmh}
-            heat={engineRef.current?.getMatchStats().heat}
-            onChangeConfig={handleChangeTrainingConfig}
-            onToggleRunning={handleToggleTrainingRunning}
-            onExit={handleStopTraining}
-          />
-        </Suspense>
-      )}
-
       {trickShotActive && trickShotHud && !trickShotPickerOpen && (mode === 'playing' || mode === 'paused') && (
         <Suspense fallback={null}>
           <TrickShotHudOverlay
@@ -1430,7 +1337,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {!trainingActive && !trickShotActive && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
+      {!trickShotActive && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
           mode={mode}
           opponent={selectedOpponent}
@@ -1486,7 +1393,6 @@ export default function App() {
           onWatchReplay={() => engineRef.current?.startLastReplay(false)}
           onSkipReplay={() => engineRef.current?.skipReplay()}
           onDownloadReplay={() => engineRef.current?.downloadReplayWebm()}
-          doublesHud={doublesHud}
           voiceState={voiceState}
           onVoiceTransmit={(active) => voiceRef.current?.setTransmitting(active)}
         />
@@ -1625,10 +1531,9 @@ export default function App() {
             error={netError}
             emotes={onlineEmotes}
             onChangeName={setNetName}
-            onCreateRoom={(score, eq, rm, ws, mods, roomMode) =>
-              ensureNetClient().createRoom(netName, score, eq, rm, ws, mods, roomMode)
+            onCreateRoom={(score, eq, rm, ws, mods) =>
+              ensureNetClient().createRoom(netName, score, eq, rm, ws, mods)
             }
-            onChangeTeam={(team) => ensureNetClient().setTeam(team)}
             onChangeModifiers={(mods) => ensureNetClient().setModifiers(mods)}
             onJoinRoom={(code) => ensureNetClient().joinRoom(code, netName)}
             onQuickMatch={() => ensureNetClient().quickMatch(netName)}
