@@ -32,6 +32,7 @@ interface MatchHudOverlayProps {
   onServeNow: () => void;
   onJuggle: () => void;
   onOpenSettings: () => void;
+  onlineInfo?: { roomCode: string; rttMs: number | null; opponentName: string } | null;
 }
 
 const QUALITY_LEVELS: GraphicsQuality[] = ['Düşük', 'Orta', 'Yüksek', 'Ultra'];
@@ -89,6 +90,7 @@ export function MatchHudOverlay({
   onServeNow,
   onJuggle,
   onOpenSettings,
+  onlineInfo,
 }: MatchHudOverlayProps) {
   const [showHelp, setShowHelp] = useState(false);
   const cycleCamera = () => {
@@ -112,6 +114,17 @@ export function MatchHudOverlay({
     <div className="fixed inset-0 z-20 pointer-events-none">
       {/* Top-Center Compact Glass Scoreboard (Strictly top: 16px, never clipped!) */}
       <header className="absolute top-4 inset-x-0 flex flex-col items-center px-2 sm:px-3">
+        {onlineInfo && (
+          <div className="mb-1.5 px-3 py-0.5 rounded-full bg-slate-900/80 border border-sky-400/40 text-[11px] font-semibold text-sky-200 inline-flex items-center gap-2 tabular-nums">
+            <span>Online · {onlineInfo.roomCode}</span>
+            <span className="text-white/40">|</span>
+            <span>vs {onlineInfo.opponentName}</span>
+            <span className="text-white/40">|</span>
+            <span className="text-emerald-300">
+              {onlineInfo.rttMs !== null ? `${onlineInfo.rttMs} ms` : '...'}
+            </span>
+          </div>
+        )}
         <div
           className="flex items-center overflow-hidden rounded-xl max-w-[94vw]"
           style={{

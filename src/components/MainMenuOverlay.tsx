@@ -1,4 +1,4 @@
-import { Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Trophy, User } from 'lucide-react';
+import { Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Trophy, User, Users } from 'lucide-react';
 import { OPPONENTS } from '../game/data';
 import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
@@ -20,6 +20,7 @@ interface MainMenuOverlayProps {
   onOpenSettings: () => void;
   onOpenShop?: () => void;
   onOpenFreeRoam?: () => void;
+  onOpenOnline?: () => void;
   onReplayIntro: () => void;
   onStartTournament: () => void;
 }
@@ -46,6 +47,7 @@ export function MainMenuOverlay({
   onOpenSettings,
   onOpenShop,
   onOpenFreeRoam,
+  onOpenOnline,
   onReplayIntro,
   onStartTournament,
 }: MainMenuOverlayProps) {
@@ -74,6 +76,16 @@ export function MainMenuOverlay({
           <Coins className="w-4 h-4 text-amber-300 shrink-0" />
           <span>{coins}</span>
         </div>
+        {onOpenOnline && (
+          <button
+            type="button"
+            onClick={onOpenOnline}
+            className="h-9 sm:h-10 px-3 rounded-lg bg-sky-500/90 hover:bg-sky-400 transition-colors text-xs sm:text-sm font-bold text-slate-950 cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+          >
+            <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>Çevrimiçi 1v1</span>
+          </button>
+        )}
         {onOpenShop && (
           <button
             type="button"

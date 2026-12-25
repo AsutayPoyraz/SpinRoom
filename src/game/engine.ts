@@ -28,6 +28,8 @@ import {
   stepFreeRoamState,
   type FreeRoamState,
 } from './freeRoamController';
+import type { SpinRoomNetClient } from './networkClient';
+import type { NetBallSnapshot, NetPaddlePayload, NetRole } from './networkTypes';
 import {
   FixedStepper,
   PaddleKinematics,
@@ -308,6 +310,13 @@ export class TableTennisEngine {
   private freeRoamPointerLocked = false;
   private freeRoamLastNearestId: InteractableId | null = null;
   private freeRoamVirtualMove = { forward: 0, strafe: 0 };
+
+  // Online 1v1 multiplayer (host-authoritative)
+  private onlineRole: NetRole | null = null;
+  private netClient: SpinRoomNetClient | null = null;
+  private onlineRemotePaddle = { x: 0, y: 0.95, z: -1.6, swing: false };
+  private onlineSnapshotTarget = new THREE.Vector3(0, TABLE_HEIGHT + 0.16, 0);
+  private onlineHasSnapshot = false;
 
   // Timing & lifecycle
   private frameId = 0;
@@ -1030,8 +1039,138 @@ export class TableTennisEngine {
     this.juggleTilt = 0;
   }
 
+  public setOnlineSession(
+    role: NetRole | null,
+    client: SpinRoomNetClient | null,
+  ): void {
+    this.onlineRole = role;
+    this.netClient = client;
+    this.onlineHasSnapshot = false;
+    this.onlineRemotePaddle = { x: 0, y: 0.95, z: -1.6, swing: false };
+  }
+
+  public applyRemotePaddle(payload: NetPaddlePayload): void {
+    // Karşı oyuncu her zaman -Z tarafında aynalanmış görünür
+    this.onlineRemotePaddle = {
+      x: -payload.x,
+      y: payload.y,
+      z: -payload.z,
+      swing: payload.swing,
+    };
+    if (payload.swing) {
+      this.oppSwingTimer = 0.24;
+    }
+  }
+
+  public applyRemoteAction(action: 'serve_or_swing'): void {
+    if (this.onlineRole !== 'host' || action !== 'serve_or_swing') return;
+    if (this.mode !== 'playing') return;
+    if (this.flowState === 'WAIT_SERVE' && this.server === 'opponent') {
+      this.serveBall('opponent');
+      this.sendOnlineSnapshot(true);
+      return;
+    }
+    if (
+      this.flowState === 'RALLY' &&
+      this.lastHitter === 'player' &&
+      this.ballPos.z < -0.14 &&
+      this.ballPos.z > -(TABLE_HALF_L + 1.15)
+    ) {
+      const dx = Math.abs(this.ballPos.x - this.onlineRemotePaddle.x);
+      if (dx < 0.96) {
+        this.performOpponentHit();
+        this.sendOnlineSnapshot(true);
+      }
+    }
+  }
+
+  public applyNetworkSnapshot(snap: NetBallSnapshot): void {
+    if (this.onlineRole !== 'guest') return;
+    this.onlineSnapshotTarget.set(-snap.bx, snap.by, -snap.bz);
+    if (!this.onlineHasSnapshot) {
+      this.onlineHasSnapshot = true;
+      this.ballPos.copy(this.onlineSnapshotTarget);
+    }
+    this.ballVel.set(-snap.vx, snap.vy, -snap.vz);
+    this.ballSpinX = -snap.spinX;
+    this.ballSpinZ = -snap.spinZ;
+    this.playerScore = snap.guestScore;
+    this.opponentScore = snap.hostScore;
+    this.server = snap.server === 'guest' ? 'player' : 'opponent';
+    this.rallyCount = snap.rally;
+    if (snap.rally > this.bestRally) this.bestRally = snap.rally;
+    this.pointMessage = snap.lastPointMsg;
+
+    if (snap.phase === 'bitti' && this.matchPhase !== 'bitti') {
+      const won = snap.winner === 'guest';
+      const rewardRes = rewardMatchOnce(
+        this.currentMatchId,
+        'online',
+        won,
+        'Orta',
+        this.bestRally,
+      );
+      this.lastCoinReward = {
+        granted: rewardRes.granted,
+        totalCoins: rewardRes.coins,
+        reason: rewardRes.breakdown.reason,
+        rallyBonus: rewardRes.breakdown.rallyBonus,
+      };
+      this.winner = won ? 'player' : 'opponent';
+      this.matchPhase = 'bitti';
+      this.clearDialogueAndTimers(false);
+      this.audio.playMatchEndFanfare(won);
+      this.transitionFlowState('MATCH_OVER', won ? 'player_won_match' : 'opponent_won_match');
+      this.emitHud();
+      return;
+    }
+
+    this.matchPhase = snap.phase;
+    const mappedFlow: GameFlowState =
+      snap.phase === 'servis'
+        ? 'WAIT_SERVE'
+        : snap.phase === 'top_alma'
+          ? 'PICKUP'
+          : 'RALLY';
+    if (this.flowState !== mappedFlow && this.flowState !== 'MATCH_OVER') {
+      this.transitionFlowState(mappedFlow, 'net_snapshot');
+    }
+  }
+
+  private sendOnlineSnapshot(force = false): void {
+    if (this.onlineRole !== 'host' || !this.netClient) return;
+    this.netClient.sendSnapshot(
+      {
+        bx: this.ballPos.x,
+        by: this.ballPos.y,
+        bz: this.ballPos.z,
+        vx: this.ballVel.x,
+        vy: this.ballVel.y,
+        vz: this.ballVel.z,
+        spinX: this.ballSpinX,
+        spinZ: this.ballSpinZ,
+        hostScore: this.playerScore,
+        guestScore: this.opponentScore,
+        server: this.server === 'player' ? 'host' : 'guest',
+        phase: this.matchPhase,
+        winner: this.winner === null ? null : this.winner === 'player' ? 'host' : 'guest',
+        rally: this.rallyCount,
+        lastPointMsg: this.pointMessage,
+        t: Date.now(),
+      },
+      force,
+    );
+  }
+
   public triggerPlayerAction(): void {
     if (this.mode !== 'playing') return;
+    if (this.onlineRole === 'guest') {
+      this.playerSwingTimer = 0.24;
+      this.playerSwingCooldown = 0.16;
+      this.audio.playWhoosh();
+      this.netClient?.sendAction('serve_or_swing');
+      return;
+    }
     if (this.flowState === 'WAIT_SERVE' && this.server === 'player') {
       this.resetJuggle();
       this.placeBallForServe();
@@ -2036,7 +2175,7 @@ export class TableTennisEngine {
         if (seriesWinner === 'player' && this.stats.errors <= 2) recordDaily({ clean: 1 });
         const rewardRes = rewardMatchOnce(
           this.currentMatchId,
-          'ai',
+          this.onlineRole ? 'online' : 'ai',
           seriesWinner === 'player',
           this.selectedOpponent.seviye,
           this.bestRally,
@@ -2050,6 +2189,7 @@ export class TableTennisEngine {
         this.trophyShelf.update(loadProfile());
         this.winner = seriesWinner;
         this.matchPhase = 'bitti';
+        this.sendOnlineSnapshot(true);
         this.clearDialogueAndTimers(false);
         this.audio.playMatchEndFanfare(seriesWinner === 'player');
         this.transitionFlowState('MATCH_OVER', `${seriesWinner}_won_match`);
@@ -2682,6 +2822,32 @@ export class TableTennisEngine {
 
     if (this.juggle.active && !this.canJuggle()) this.resetJuggle();
 
+    if (this.onlineRole && this.netClient) {
+      this.netClient.sendPaddle(
+        this.racketPos.x,
+        this.racketPos.y,
+        this.racketPos.z,
+        this.playerSwingTimer > 0.16,
+      );
+      if (this.onlineRole === 'guest') {
+        this.ballPos.lerp(this.onlineSnapshotTarget, 1 - Math.exp(-18 * dt));
+        this.oppPos.x = THREE.MathUtils.lerp(
+          this.oppPos.x,
+          this.onlineRemotePaddle.x,
+          1 - Math.exp(-14 * dt),
+        );
+        this.syncOpponentTransform(0);
+        this.opponentChar.setPoseIdle(this.simTime, true);
+        this.updateBallVisual(dt);
+        this.hudThrottleTimer += dt;
+        if (this.hudThrottleTimer > 0.15) {
+          this.hudThrottleTimer = 0;
+          this.emitHud();
+        }
+        return;
+      }
+    }
+
     if (this.flowState === 'WAIT_SERVE') {
       this.placeBallForServe();
       if (this.juggle.active) {
@@ -2695,13 +2861,14 @@ export class TableTennisEngine {
       }
       this.opponentChar.setPoseIdle(this.simTime, true);
       this.opponentChar.setTalking(this.opponentTalking, this.simTime);
-      if (this.server === 'opponent') {
+      if (this.server === 'opponent' && this.onlineRole !== 'host') {
         this.oppServeTimer -= dt;
         if (this.oppServeTimer <= 0) {
           this.serveBall('opponent');
         }
       }
       this.updateBallVisual(dt);
+      this.sendOnlineSnapshot(false);
       this.hudThrottleTimer += dt;
       if (this.hudThrottleTimer > 0.2) {
         this.hudThrottleTimer = 0;
@@ -2721,12 +2888,14 @@ export class TableTennisEngine {
         this.transitionFlowState('PICKUP', 'point_end_to_pickup');
       }
       this.updateBallVisual(dt);
+      this.sendOnlineSnapshot(false);
       return;
     }
 
     if (this.flowState === 'PICKUP' || this.flowState === 'RETURN_READY') {
       this.stepOpponentPickup(dt);
       this.updateBallVisual(dt);
+      this.sendOnlineSnapshot(false);
       return;
     }
 
@@ -2737,12 +2906,24 @@ export class TableTennisEngine {
         return this.flowState === 'RALLY';
       });
       if ((this.flowState as GameFlowState) === 'RALLY') {
-        this.stepOpponentPlay(dt);
+        if (this.onlineRole === 'host') {
+          this.oppPos.x = THREE.MathUtils.lerp(
+            this.oppPos.x,
+            this.onlineRemotePaddle.x,
+            1 - Math.exp(-14 * dt),
+          );
+          this.syncOpponentTransform(0);
+          this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, dt * 9);
+          this.opponentChar.setPoseIdle(this.simTime, true);
+        } else {
+          this.stepOpponentPlay(dt);
+        }
       }
       this.updateBallVisual(dt);
       if ((this.flowState as GameFlowState) === 'RALLY') {
         this.ballMesh.position.lerpVectors(this.prevBallPos, this.ballPos, alpha);
       }
+      this.sendOnlineSnapshot(false);
       this.hudThrottleTimer += dt;
       if (this.hudThrottleTimer > 0.25) {
         this.hudThrottleTimer = 0;

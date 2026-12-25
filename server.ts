@@ -1,0 +1,249 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express from 'express';
+import { WebSocket, WebSocketServer } from 'ws';
+import { RoomManager } from './server/roomManager';
+import {
+  MAX_MSG_BYTES,
+  WS_PATH,
+  validateClientMessage,
+  type ServerToClientMessage,
+} from './src/game/networkTypes';
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+const ROOT_DIR = import.meta.dirname;
+const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '16kb' }));
+
+const roomManager = new RoomManager();
+const sockets = new Map<string, WebSocket>();
+const rateState = new Map<string, { count: number; resetAt: number }>();
+
+const MAX_MSGS_PER_SEC = 90;
+
+function send(ws: WebSocket | undefined, msg: ServerToClientMessage): void {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(msg));
+}
+
+function broadcastRoom(memberIds: string[], msg: ServerToClientMessage, excludeId?: string): void {
+  const payload = JSON.stringify(msg);
+  for (const id of memberIds) {
+    if (excludeId && id === excludeId) continue;
+    const ws = sockets.get(id);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(payload);
+    }
+  }
+}
+
+function broadcastRoomList(): void {
+  const msg: ServerToClientMessage = {
+    type: 'room:list',
+    rooms: roomManager.listPublicRooms(),
+  };
+  const payload = JSON.stringify(msg);
+  for (const ws of sockets.values()) {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(payload);
+    }
+  }
+}
+
+function allowRate(playerId: string): boolean {
+  const now = Date.now();
+  const cur = rateState.get(playerId);
+  if (!cur || now >= cur.resetAt) {
+    rateState.set(playerId, { count: 1, resetAt: now + 1000 });
+    return true;
+  }
+  if (cur.count >= MAX_MSGS_PER_SEC) return false;
+  cur.count += 1;
+  return true;
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, onlinePlayers: sockets.size });
+});
+
+app.get('/api/rooms', (_req, res) => {
+  res.json({ rooms: roomManager.listPublicRooms() });
+});
+
+const httpServer = http.createServer(app);
+const wss = new WebSocketServer({
+  server: httpServer,
+  path: WS_PATH,
+  maxPayload: MAX_MSG_BYTES,
+});
+
+wss.on('connection', (ws) => {
+  const playerId = crypto.randomUUID();
+  sockets.set(playerId, ws);
+
+  send(ws, { type: 'welcome', playerId });
+  send(ws, { type: 'room:list', rooms: roomManager.listPublicRooms() });
+
+  ws.on('message', (data) => {
+    if (!allowRate(playerId)) {
+      send(ws, { type: 'error', message: 'Çok sık mesaj gönderildi.' });
+      return;
+    }
+
+    let parsed: unknown;
+    try {
+      const text = typeof data === 'string' ? data : data.toString('utf8');
+      parsed = JSON.parse(text);
+    } catch {
+      return;
+    }
+
+    const msg = validateClientMessage(parsed);
+    if (!msg) return;
+
+    switch (msg.type) {
+      case 'ping':
+        send(ws, { type: 'pong', ts: msg.ts });
+        break;
+      case 'room:list':
+        send(ws, { type: 'room:list', rooms: roomManager.listPublicRooms() });
+        break;
+      case 'room:create': {
+        const res = roomManager.createRoom(playerId, msg.name, msg.targetScore);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        send(ws, { type: 'room:joined', room: res.room, role: res.role });
+        broadcastRoomList();
+        break;
+      }
+      case 'room:join': {
+        const res = roomManager.joinRoom(playerId, msg.code, msg.name);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        send(ws, { type: 'room:joined', room: res.room, role: res.role });
+        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room }, playerId);
+        broadcastRoomList();
+        break;
+      }
+      case 'room:ready': {
+        const res = roomManager.setReady(playerId, msg.ready);
+        if (!res) return;
+        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
+        break;
+      }
+      case 'room:start': {
+        const res = roomManager.startMatch(playerId);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        broadcastRoom(res.memberIds, { type: 'match:start', room: res.room });
+        broadcastRoomList();
+        break;
+      }
+      case 'room:leave': {
+        const res = roomManager.leaveRoom(playerId);
+        send(ws, { type: 'room:left' });
+        if (res && res.room) {
+          broadcastRoom(res.remainingIds, { type: 'peer:left', name: res.removedName });
+          broadcastRoom(res.remainingIds, { type: 'room:update', room: res.room });
+        }
+        broadcastRoomList();
+        break;
+      }
+      case 'match:paddle': {
+        const membership = roomManager.getRoomByPlayer(playerId);
+        if (!membership || membership.room.status !== 'playing') return;
+        broadcastRoom(
+          membership.memberIds,
+          { type: 'match:paddle', from: membership.role, payload: msg.payload },
+          playerId,
+        );
+        break;
+      }
+      case 'match:snapshot': {
+        const membership = roomManager.getRoomByPlayer(playerId);
+        if (!membership || membership.role !== 'host') return;
+        if (msg.payload.phase === 'bitti') {
+          roomManager.markEnded(playerId);
+        }
+        broadcastRoom(
+          membership.memberIds,
+          { type: 'match:snapshot', payload: msg.payload },
+          playerId,
+        );
+        break;
+      }
+      case 'match:action': {
+        const membership = roomManager.getRoomByPlayer(playerId);
+        if (!membership || membership.room.status !== 'playing') return;
+        broadcastRoom(
+          membership.memberIds,
+          { type: 'match:action', from: membership.role, action: msg.action },
+          playerId,
+        );
+        break;
+      }
+      case 'match:rematch': {
+        const res = roomManager.rematch(playerId);
+        if (!res) return;
+        broadcastRoom(res.memberIds, { type: 'match:start', room: res.room });
+        break;
+      }
+    }
+  });
+
+  const handleDisconnect = () => {
+    sockets.delete(playerId);
+    rateState.delete(playerId);
+    const res = roomManager.leaveRoom(playerId);
+    if (res && res.room) {
+      broadcastRoom(res.remainingIds, { type: 'peer:left', name: res.removedName });
+      broadcastRoom(res.remainingIds, { type: 'room:update', room: res.room });
+    }
+    broadcastRoomList();
+  };
+
+  ws.on('close', handleDisconnect);
+  ws.on('error', handleDisconnect);
+});
+
+async function startServer() {
+  if (IS_PROD && fs.existsSync(DIST_DIR)) {
+    app.use(express.static(DIST_DIR));
+    app.get(/^(?!\/api\/|\/ws$).*/, (_req, res) => {
+      const indexFile = path.resolve(DIST_DIR, 'index.html');
+      if (indexFile.startsWith(DIST_DIR + path.sep) && fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build not found');
+      }
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`SpinRoom server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Server failed to start:', err);
+  process.exit(1);
+});

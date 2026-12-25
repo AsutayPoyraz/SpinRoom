@@ -24,6 +24,13 @@ const ArenaShopOverlay = lazy(() =>
     default: m.ArenaShopOverlay,
   })),
 );
+const OnlineLobbyOverlay = lazy(() =>
+  import('./components/OnlineLobbyOverlay').then((m) => ({
+    default: m.OnlineLobbyOverlay,
+  })),
+);
+import { SpinRoomNetClient } from './game/networkClient';
+import type { NetRole, NetRoomState, NetRoomSummary } from './game/networkTypes';
 import {
   DEFAULT_CHARACTER,
   OPPONENTS,
@@ -140,6 +147,16 @@ export default function App() {
   const [arenaState, setArenaState] = useState<ArenaStorageState>(() => loadArenaState());
   const [freeRoamNearest, setFreeRoamNearest] = useState<InteractablePoint | null>(null);
   const [freeRoamLocked, setFreeRoamLocked] = useState<boolean>(false);
+  const [onlineOpen, setOnlineOpen] = useState<boolean>(false);
+  const [netConnected, setNetConnected] = useState<boolean>(false);
+  const [netRtt, setNetRtt] = useState<number | null>(null);
+  const [netName, setNetName] = useState<string>('Oyuncu');
+  const [netRooms, setNetRooms] = useState<NetRoomSummary[]>([]);
+  const [netRoom, setNetRoom] = useState<NetRoomState | null>(null);
+  const [netRole, setNetRole] = useState<NetRole | null>(null);
+  const [netError, setNetError] = useState<string | null>(null);
+  const [onlineActive, setOnlineActive] = useState<boolean>(false);
+  const netClientRef = useRef<SpinRoomNetClient | null>(null);
   const [hud, setHud] = useState<MatchHudSnapshot>(INITIAL_HUD);
   const [availableVoices, setAvailableVoices] = useState<VoiceOptionInfo[]>([]);
   const [glbNames, setGlbNames] = useState<Record<CharacterKey, string>>(EMPTY_GLB_NAMES);
@@ -246,12 +263,96 @@ export default function App() {
     });
   }, []);
 
+  const ensureNetClient = useCallback((): SpinRoomNetClient => {
+    if (netClientRef.current) return netClientRef.current;
+    const client = new SpinRoomNetClient();
+    client.setHandlers({
+      onConnectionChange: (conn) => setNetConnected(conn),
+      onPing: (rtt) => setNetRtt(rtt),
+      onRoomList: (list) => setNetRooms(list),
+      onRoomJoined: (room, role) => {
+        setNetError(null);
+        setNetRoom(room);
+        setNetRole(role);
+      },
+      onRoomUpdate: (room) => {
+        setNetRoom(room);
+      },
+      onRoomLeft: () => {
+        setNetRoom(null);
+        setNetRole(null);
+        setOnlineActive(false);
+        engineRef.current?.setOnlineSession(null, null);
+      },
+      onPeerLeft: (name) => {
+        setNetError(`${name} odadan ayrıldı.`);
+        setOnlineActive(false);
+        engineRef.current?.setOnlineSession(null, null);
+        if (modeRef.current === 'playing' || modeRef.current === 'gameover') {
+          engineRef.current?.setMode('title');
+          setMode('title');
+          setOnlineOpen(true);
+        }
+      },
+      onMatchStart: (room) => {
+        setNetError(null);
+        setNetRoom(room);
+        setOnlineOpen(false);
+        setSettingsOpen(false);
+        setShopOpen(false);
+        setCutsceneMode('none');
+        setRound(null);
+        recordedTournamentRef.current = false;
+        const myRole = client.role;
+        setNetRole(myRole);
+        setOnlineActive(true);
+        setTargetScore(room.targetScore);
+        engineRef.current?.unlockAudio();
+        engineRef.current?.setTargetScore(room.targetScore);
+        engineRef.current?.setOnlineSession(myRole, client);
+        engineRef.current?.setMode('playing');
+        setMode('playing');
+      },
+      onRemotePaddle: (_from, payload) => {
+        engineRef.current?.applyRemotePaddle(payload);
+      },
+      onSnapshot: (snap) => {
+        engineRef.current?.applyNetworkSnapshot(snap);
+      },
+      onRemoteAction: (_from, action) => {
+        engineRef.current?.applyRemoteAction(action);
+      },
+      onError: (msg) => setNetError(msg),
+    });
+    netClientRef.current = client;
+    return client;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      netClientRef.current?.disconnect();
+      netClientRef.current = null;
+    };
+  }, []);
+
+  const handleOpenOnline = useCallback(() => {
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setNetError(null);
+    const client = ensureNetClient();
+    client.connect();
+    client.requestRoomList();
+    setOnlineOpen(true);
+  }, [ensureNetClient]);
+
   const handleStartMatch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setSettingsOpen(false);
     setRound(null);
+    setOnlineActive(false);
+    engineRef.current?.setOnlineSession(null, null);
     recordedTournamentRef.current = false;
     engineRef.current?.unlockAudio();
     engineRef.current?.setTargetScore(targetScore);
@@ -415,11 +516,17 @@ export default function App() {
       startRound(nextRound(round, step));
       return;
     }
+    if (onlineActive) {
+      if (netRole === 'host') {
+        netClientRef.current?.sendRematch();
+      }
+      return;
+    }
     recordedTournamentRef.current = false;
     engineRef.current?.resetMatch(true);
     engineRef.current?.setMode('playing');
     setMode('playing');
-  }, [round, step, startRound]);
+  }, [round, step, startRound, onlineActive, netRole]);
 
   const handleReturnMenu = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -427,6 +534,12 @@ export default function App() {
     }
     setSettingsOpen(false);
     setShopOpen(false);
+    setOnlineOpen(false);
+    if (onlineActive) {
+      netClientRef.current?.leaveRoom();
+      engineRef.current?.setOnlineSession(null, null);
+      setOnlineActive(false);
+    }
     setRound(null);
     setProfile(loadProfile());
     setCoins(loadEconomy().coins);
@@ -434,7 +547,7 @@ export default function App() {
     setTournamentProgress(loadTournament(OPPONENTS.length));
     engineRef.current?.setMode('title');
     setMode('title');
-  }, []);
+  }, [onlineActive]);
 
   const handlePurchaseArena = useCallback((id: ArenaId) => {
     const res = purchaseArena(id);
@@ -486,6 +599,11 @@ export default function App() {
         return;
       }
 
+      if (onlineOpen) {
+        if (e.code === 'Escape') setOnlineOpen(false);
+        return;
+      }
+
       if (shopOpen) {
         if (e.code === 'Escape') setShopOpen(false);
         return;
@@ -527,6 +645,7 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [intro,
+    onlineOpen,
     shopOpen,
     settingsOpen,
     handleStartMatch,
@@ -576,6 +695,7 @@ export default function App() {
             setShopOpen(true);
           }}
           onOpenFreeRoam={handleOpenFreeRoam}
+          onOpenOnline={handleOpenOnline}
           onReplayIntro={() => {
             engineRef.current?.prepareIntro();
             setCutsceneMode('intro');
@@ -619,6 +739,16 @@ export default function App() {
             syncEngineAssets();
             setSettingsOpen(true);
           }}
+          onlineInfo={
+            onlineActive && netRoom
+              ? {
+                  roomCode: netRoom.code,
+                  rttMs: netRtt,
+                  opponentName:
+                    netRoom.players.find((p) => p.role !== netRole)?.name ?? 'Rakip',
+                }
+              : null
+          }
         />
       )}
 
@@ -702,6 +832,30 @@ export default function App() {
             onPurchase={handlePurchaseArena}
             onSelect={handleSelectArena}
             onClose={() => setShopOpen(false)}
+          />
+        </Suspense>
+      )}
+      {onlineOpen && (
+        <Suspense fallback={null}>
+          <OnlineLobbyOverlay
+            connected={netConnected}
+            rttMs={netRtt}
+            playerName={netName}
+            rooms={netRooms}
+            currentRoom={netRoom}
+            role={netRole}
+            error={netError}
+            onChangeName={setNetName}
+            onCreateRoom={(score) => ensureNetClient().createRoom(netName, score)}
+            onJoinRoom={(code) => ensureNetClient().joinRoom(code, netName)}
+            onRefreshRooms={() => ensureNetClient().requestRoomList()}
+            onToggleReady={() => {
+              const cur = netRoom?.players.find((p) => p.role === netRole)?.ready ?? false;
+              ensureNetClient().setReady(!cur);
+            }}
+            onStartMatch={() => ensureNetClient().startMatch()}
+            onLeaveRoom={() => ensureNetClient().leaveRoom()}
+            onClose={() => setOnlineOpen(false)}
           />
         </Suspense>
       )}
