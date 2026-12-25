@@ -264,6 +264,7 @@ export function buildRacketAssembly(
 
   // Blade wood core + protective edge tape
   const bladeCore = new THREE.Mesh(bladeGeo, edgeMat);
+  bladeCore.name = 'racketBlade';
   bladeCore.position.set(0, 0.125, 0);
   bladeCore.castShadow = true;
   bladeCore.receiveShadow = true;
@@ -285,12 +286,14 @@ export function buildRacketAssembly(
   rubberGeo.center();
 
   const frontRubber = new THREE.Mesh(rubberGeo, frontMat);
+  frontRubber.name = 'racketFrontRubber';
   frontRubber.position.set(0, 0.125, 0.0074);
   frontRubber.castShadow = true;
   frontRubber.receiveShadow = true;
   g.add(frontRubber);
 
   const backRubber = new THREE.Mesh(rubberGeo, backMat);
+  backRubber.name = 'racketBackRubber';
   backRubber.position.set(0, 0.125, -0.0074);
   backRubber.castShadow = true;
   backRubber.receiveShadow = true;
@@ -315,6 +318,7 @@ export function buildRacketAssembly(
     ),
   );
   const handle = new THREE.Mesh(handleGeo, handleMat);
+  handle.name = 'racketHandle';
   handle.castShadow = true;
   handle.receiveShadow = true;
   g.add(handle);
@@ -1956,5 +1960,33 @@ export function buildFirstPersonRacket(
       materials.forEach((m) => m.dispose());
     },
   };
+}
+
+/** Kuşanılan tahta ve lastik renklerini mevcut 3D raket gövdesine güvenle uygular. */
+export function applyRacketEquipmentColors(
+  racket: THREE.Group,
+  woodHex: number,
+  handleHex: number,
+  rubberHex: number,
+): void {
+  const blade = racket.getObjectByName('racketBlade') as THREE.Mesh | undefined;
+  if (blade?.material instanceof THREE.MeshStandardMaterial) {
+    blade.material.color.setHex(woodHex);
+  }
+  const handle = racket.getObjectByName('racketHandle') as THREE.Mesh | undefined;
+  if (handle?.material instanceof THREE.MeshStandardMaterial) {
+    handle.material.color.setHex(handleHex);
+  }
+  const frontRubber = racket.getObjectByName('racketFrontRubber') as THREE.Mesh | undefined;
+  if (frontRubber?.material instanceof THREE.MeshPhysicalMaterial) {
+    // Mavi defansif lastik kırmızı dokuyla karışmasın diye rengi temiz şekilde yansıt
+    if (frontRubber.material.userData._origMap === undefined) {
+      frontRubber.material.userData._origMap = frontRubber.material.map;
+    }
+    const isBlueish = (rubberHex & 0xff) > ((rubberHex >> 16) & 0xff);
+    frontRubber.material.map = isBlueish ? null : (frontRubber.material.userData._origMap ?? null);
+    frontRubber.material.color.setHex(rubberHex);
+    frontRubber.material.needsUpdate = true;
+  }
 }
 

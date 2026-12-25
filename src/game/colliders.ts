@@ -13,7 +13,14 @@ export interface RoomBounds {
   maxZ: number;
 }
 
-export type InteractableId = 'table' | 'wardrobe' | 'arena_board' | 'sideboard' | 'sofa';
+export type InteractableId =
+  | 'table'
+  | 'training_robot'
+  | 'wardrobe'
+  | 'arena_board'
+  | 'sideboard'
+  | 'sofa'
+  | 'tv_radio';
 
 export interface InteractablePoint {
   id: InteractableId;
@@ -98,6 +105,22 @@ export const LIVING_ROOM_INTERACTABLES: readonly InteractablePoint[] = [
     x: 1.75,
     z: -4.4,
     radius: 1.9,
+  },
+  {
+    id: 'training_robot',
+    label: 'Antrenman Robotu',
+    actionHint: 'Robotla Çalış',
+    x: -1.15,
+    z: -1.55,
+    radius: 1.65,
+  },
+  {
+    id: 'tv_radio',
+    label: 'TV & Radyo',
+    actionHint: 'Radyo Kumandasını Aç',
+    x: 0,
+    z: -4.95,
+    radius: 1.75,
   },
 ];
 

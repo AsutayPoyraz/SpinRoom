@@ -4,8 +4,29 @@ export const WS_PATH = '/ws';
 export const MAX_MSG_BYTES = 16384;
 export const ROOM_CODE_REGEX = /^[A-Z0-9]{4,8}$/;
 export const MAX_PLAYER_NAME_LEN = 24;
+export const MAX_ROOM_PLAYERS = 4;
 
-export type NetRole = 'host' | 'guest';
+export type NetRole = 'host' | 'guest' | 'spectator';
+
+export type EmoteSlot = 1 | 2 | 3 | 4;
+
+export const ONLINE_EMOTES: readonly { slot: EmoteSlot; icon: string; text: string }[] = [
+  { slot: 1, icon: '👏', text: 'Harika vuruş!' },
+  { slot: 2, icon: '🔥', text: 'Müthiş ralli!' },
+  { slot: 3, icon: '😅', text: 'Neredeyse!' },
+  { slot: 4, icon: '🤝', text: 'İyi oyun!' },
+] as const;
+
+export interface NetEmoteEvent {
+  id: string;
+  playerId: string;
+  name: string;
+  role: NetRole;
+  slot: EmoteSlot;
+  icon: string;
+  text: string;
+  ts: number;
+}
 
 export interface NetPlayerInfo {
   id: string;
@@ -13,21 +34,42 @@ export interface NetPlayerInfo {
   role: NetRole;
   ready: boolean;
   connected: boolean;
+  seatIndex?: number;
 }
 
 export interface NetRoomSummary {
   code: string;
   hostName: string;
   targetScore: number;
+  equalRackets?: boolean;
+  ruleMode?: 'casual' | 'official';
+  winnerStays?: boolean;
   playerCount: number;
+  maxPlayers?: number;
   status: 'waiting' | 'playing' | 'ended';
 }
 
 export interface NetRoomState {
   code: string;
   targetScore: number;
+  equalRackets?: boolean;
+  ruleMode?: 'casual' | 'official';
+  winnerStays?: boolean;
+  currentMatchId?: string;
   status: 'waiting' | 'playing' | 'ended';
   players: NetPlayerInfo[];
+}
+
+export interface NetRewardClaim {
+  matchId: string;
+  playerId: string;
+  won: boolean;
+  base: number;
+  rallyBonus: number;
+  total: number;
+  reason: string;
+  issuedAt: number;
+  signature: string;
 }
 
 export interface NetPaddlePayload {
@@ -49,24 +91,35 @@ export interface NetBallSnapshot {
   spinZ: number;
   hostScore: number;
   guestScore: number;
-  server: NetRole;
+  server: 'host' | 'guest';
   phase: 'servis' | 'ralli' | 'top_alma' | 'bitti';
-  winner: NetRole | null;
+  winner: 'host' | 'guest' | null;
   rally: number;
+  bestRally?: number;
   lastPointMsg: string;
   t: number;
 }
 
 export type ClientToServerMessage =
-  | { type: 'room:create'; name: string; targetScore: number }
+  | {
+      type: 'room:create';
+      name: string;
+      targetScore: number;
+      equalRackets?: boolean;
+      ruleMode?: 'casual' | 'official';
+      winnerStays?: boolean;
+    }
   | { type: 'room:join'; code: string; name: string }
+  | { type: 'room:quick_match'; name: string }
   | { type: 'room:leave' }
   | { type: 'room:list' }
   | { type: 'room:ready'; ready: boolean }
   | { type: 'room:start' }
+  | { type: 'room:emote'; slot: EmoteSlot }
   | { type: 'match:paddle'; payload: NetPaddlePayload }
   | { type: 'match:snapshot'; payload: NetBallSnapshot }
   | { type: 'match:action'; action: 'serve_or_swing' }
+  | { type: 'match:claim_reward'; matchId: string }
   | { type: 'match:rematch' }
   | { type: 'ping'; ts: number };
 
@@ -77,10 +130,13 @@ export type ServerToClientMessage =
   | { type: 'room:update'; room: NetRoomState }
   | { type: 'room:left' }
   | { type: 'peer:left'; name: string }
+  | { type: 'room:emote'; emote: NetEmoteEvent }
   | { type: 'match:start'; room: NetRoomState }
   | { type: 'match:paddle'; from: NetRole; payload: NetPaddlePayload }
   | { type: 'match:snapshot'; payload: NetBallSnapshot }
   | { type: 'match:action'; from: NetRole; action: 'serve_or_swing' }
+  | { type: 'reward:claim'; claim: NetRewardClaim }
+  | { type: 'reward:rejected'; matchId: string; reason: string }
   | { type: 'pong'; ts: number }
   | { type: 'error'; message: string };
 
@@ -115,6 +171,9 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
         type: 'room:create',
         name: sanitizePlayerName(msg.name),
         targetScore: clampTargetScoreNet(msg.targetScore),
+        equalRackets: Boolean(msg.equalRackets),
+        ruleMode: msg.ruleMode === 'official' ? 'official' : 'casual',
+        winnerStays: msg.winnerStays === undefined ? true : Boolean(msg.winnerStays),
       };
     case 'room:join': {
       const code = normalizeRoomCode(msg.code);
@@ -125,6 +184,11 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
         name: sanitizePlayerName(msg.name),
       };
     }
+    case 'room:quick_match':
+      return {
+        type: 'room:quick_match',
+        name: sanitizePlayerName(msg.name),
+      };
     case 'room:leave':
       return { type: 'room:leave' };
     case 'room:list':
@@ -133,6 +197,11 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
       return { type: 'room:ready', ready: Boolean(msg.ready) };
     case 'room:start':
       return { type: 'room:start' };
+    case 'room:emote': {
+      const slot = Number(msg.slot);
+      if (slot !== 1 && slot !== 2 && slot !== 3 && slot !== 4) return null;
+      return { type: 'room:emote', slot };
+    }
     case 'match:paddle': {
       const p = msg.payload as Record<string, unknown> | undefined;
       if (!p || typeof p !== 'object') return null;
@@ -154,8 +223,8 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
         p.phase === 'servis' || p.phase === 'ralli' || p.phase === 'top_alma' || p.phase === 'bitti'
           ? p.phase
           : 'ralli';
-      const server: NetRole = p.server === 'guest' ? 'guest' : 'host';
-      const winner: NetRole | null =
+      const server = p.server === 'guest' ? 'guest' : 'host';
+      const winner: 'host' | 'guest' | null =
         p.winner === 'host' || p.winner === 'guest' ? p.winner : null;
       return {
         type: 'match:snapshot',
@@ -174,6 +243,9 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
           phase,
           winner,
           rally: Math.max(0, Math.floor(clampNetNum(p.rally, 0, 999, 0))),
+          ...(p.bestRally !== undefined
+            ? { bestRally: Math.max(0, Math.floor(clampNetNum(p.bestRally, 0, 999, 0))) }
+            : {}),
           lastPointMsg:
             typeof p.lastPointMsg === 'string'
               ? p.lastPointMsg.replace(/[\u0000-\u001f<>]/g, '').slice(0, 64)
@@ -185,6 +257,12 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
     case 'match:action':
       if (msg.action !== 'serve_or_swing') return null;
       return { type: 'match:action', action: 'serve_or_swing' };
+    case 'match:claim_reward': {
+      if (typeof msg.matchId !== 'string') return null;
+      const matchId = msg.matchId.trim();
+      if (matchId.length < 6 || matchId.length > 64) return null;
+      return { type: 'match:claim_reward', matchId };
+    }
     case 'match:rematch':
       return { type: 'match:rematch' };
     case 'ping':

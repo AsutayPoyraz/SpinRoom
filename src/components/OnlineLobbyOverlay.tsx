@@ -1,6 +1,13 @@
 import { useState } from 'react';
-import { Check, Copy, Play, RefreshCw, Users, Wifi, WifiOff, X } from 'lucide-react';
-import type { NetRole, NetRoomState, NetRoomSummary } from '../game/networkTypes';
+import { Check, Copy, Eye, Play, RefreshCw, Users, Wifi, WifiOff, X, Zap } from 'lucide-react';
+import {
+  ONLINE_EMOTES,
+  type EmoteSlot,
+  type NetEmoteEvent,
+  type NetRole,
+  type NetRoomState,
+  type NetRoomSummary,
+} from '../game/networkTypes';
 
 interface OnlineLobbyOverlayProps {
   connected: boolean;
@@ -10,13 +17,21 @@ interface OnlineLobbyOverlayProps {
   currentRoom: NetRoomState | null;
   role: NetRole | null;
   error: string | null;
+  emotes?: NetEmoteEvent[];
   onChangeName: (name: string) => void;
-  onCreateRoom: (targetScore: number) => void;
+  onCreateRoom: (
+    targetScore: number,
+    equalRackets: boolean,
+    ruleMode: 'casual' | 'official',
+    winnerStays: boolean,
+  ) => void;
   onJoinRoom: (code: string) => void;
+  onQuickMatch: () => void;
   onRefreshRooms: () => void;
   onToggleReady: () => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
+  onSendEmote?: (slot: EmoteSlot) => void;
   onClose: () => void;
 }
 
@@ -30,22 +45,30 @@ export function OnlineLobbyOverlay({
   currentRoom,
   role,
   error,
+  emotes = [],
   onChangeName,
   onCreateRoom,
   onJoinRoom,
+  onQuickMatch,
   onRefreshRooms,
   onToggleReady,
   onStartMatch,
   onLeaveRoom,
+  onSendEmote,
   onClose,
 }: OnlineLobbyOverlayProps) {
   const [joinCode, setJoinCode] = useState('');
   const [targetScore, setTargetScore] = useState(11);
+  const [equalRackets, setEqualRackets] = useState(false);
+  const [ruleMode, setRuleMode] = useState<'casual' | 'official'>('casual');
+  const [winnerStays, setWinnerStays] = useState(true);
   const [copied, setCopied] = useState(false);
 
   const me = currentRoom?.players.find((p) => p.role === role);
-  const hasTwoPlayers = (currentRoom?.players.length ?? 0) >= 2;
-  const guestReady = currentRoom?.players.find((p) => p.role === 'guest')?.ready ?? false;
+  const guest = currentRoom?.players.find((p) => p.role === 'guest');
+  const hasTwoPlayers = Boolean(currentRoom?.players.some((p) => p.role === 'host') && guest);
+  const guestReady = guest?.ready ?? false;
+  const spectators = currentRoom?.players.filter((p) => p.role === 'spectator') ?? [];
 
   const copyCode = async (code: string) => {
     try {
@@ -63,13 +86,18 @@ export function OnlineLobbyOverlay({
       data-ui-interactive="true"
     >
       <div
-        className="w-full max-w-lg rounded-2xl p-5 sm:p-6 text-white shadow-2xl border border-white/15"
-        style={{ background: 'linear-gradient(180deg, rgba(24,30,40,0.96) 0%, rgba(15,19,26,0.98) 100%)' }}
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl p-5 sm:p-6 text-white shadow-2xl border border-white/15"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(24,30,40,0.96) 0%, rgba(15,19,26,0.98) 100%)',
+        }}
       >
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/12">
           <div className="flex items-center gap-2.5">
             <Users className="w-5 h-5 text-sky-400" />
-            <h2 className="text-lg sm:text-xl font-bold tracking-tight">Çevrimiçi 1v1 Lobi</h2>
+            <h2 className="text-lg sm:text-xl font-bold tracking-tight">
+              Çevrimiçi Lobi (4 Kişilik)
+            </h2>
           </div>
           <div className="flex items-center gap-2">
             <span
@@ -115,6 +143,17 @@ export function OnlineLobbyOverlay({
               />
             </label>
 
+            {/* Quick Match */}
+            <button
+              type="button"
+              disabled={!connected}
+              onClick={onQuickMatch}
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:brightness-105 disabled:opacity-50 text-slate-950 text-sm font-black inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+            >
+              <Zap className="w-4 h-4 fill-slate-950" />
+              <span>Hızlı Eşleşme (Quick Match)</span>
+            </button>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Oda Kur */}
               <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
@@ -135,10 +174,46 @@ export function OnlineLobbyOverlay({
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-1.5">
+                  {(['casual', 'official'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setRuleMode(m)}
+                      className={`flex-1 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        ruleMode === m
+                          ? m === 'official'
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-sky-500/85 text-slate-950'
+                          : 'bg-white/10 text-white/75 hover:bg-white/15'
+                      }`}
+                    >
+                      {m === 'official' ? 'Resmi' : 'Rahat'}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-white/85 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={equalRackets}
+                    onChange={(e) => setEqualRackets(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-sky-400 rounded cursor-pointer"
+                  />
+                  <span>Eşit Raket (Standart İstatistik)</span>
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-white/85 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={winnerStays}
+                    onChange={(e) => setWinnerStays(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-amber-400 rounded cursor-pointer"
+                  />
+                  <span>Kazanan Kalır Rotasyonu</span>
+                </label>
                 <button
                   type="button"
                   disabled={!connected}
-                  onClick={() => onCreateRoom(targetScore)}
+                  onClick={() => onCreateRoom(targetScore, equalRackets, ruleMode, winnerStays)}
                   className="w-full py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-sm font-bold cursor-pointer"
                 >
                   Yeni Oda Oluştur
@@ -156,6 +231,9 @@ export function OnlineLobbyOverlay({
                   placeholder="ÖRN: AB12CD"
                   className="w-full px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-sm font-bold tracking-widest uppercase text-center text-white outline-none focus:ring-2 focus:ring-emerald-400"
                 />
+                <p className="text-[11px] text-white/55 leading-snug">
+                  İlk 2 kişi masaya geçer; 3. ve 4. kişiler koltuktan izler ve sırayla maça girer.
+                </p>
                 <button
                   type="button"
                   disabled={!connected || joinCode.trim().length < 4}
@@ -184,7 +262,7 @@ export function OnlineLobbyOverlay({
               </div>
               {rooms.length === 0 ? (
                 <div className="text-center py-4 text-xs text-white/55 bg-black/25 rounded-xl border border-white/8">
-                  Bekleyen açık oda yok. Yeni bir oda kurabilirsin.
+                  Bekleyen açık oda yok. Hızlı Eşleşme veya Yeni Oda kullanabilirsin.
                 </div>
               ) : (
                 <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
@@ -194,9 +272,20 @@ export function OnlineLobbyOverlay({
                       className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/5 border border-white/10"
                     >
                       <div className="min-w-0">
-                        <div className="text-sm font-bold truncate">{r.hostName}</div>
+                        <div className="text-sm font-bold truncate">
+                          {r.hostName}
+                          {r.status === 'playing' && (
+                            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                              Canlı
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-white/65 tabular-nums">
-                          Kod: {r.code} · Hedef: {r.targetScore} · {r.playerCount}/2
+                          Kod: {r.code} · Hedef: {r.targetScore}
+                          {r.ruleMode === 'official' ? ' · Resmi' : ' · Rahat'}
+                          {r.equalRackets ? ' · Eşit Raket' : ''}
+                          {r.winnerStays ? ' · Kazanan Kalır' : ''} · {r.playerCount}/
+                          {r.maxPlayers ?? 4}
                         </div>
                       </div>
                       <button
@@ -204,7 +293,7 @@ export function OnlineLobbyOverlay({
                         onClick={() => onJoinRoom(r.code)}
                         className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold cursor-pointer shrink-0"
                       >
-                        Katıl
+                        {r.playerCount >= 2 ? 'İzle' : 'Katıl'}
                       </button>
                     </li>
                   ))}
@@ -212,28 +301,51 @@ export function OnlineLobbyOverlay({
               )}
             </div>
             <p className="text-[11px] text-amber-200/80 text-center">
-              Online 1v1 galibiyeti +200 Coin kazandırır.
+              Online galibiyeti +200 Coin kazandırır · Maçta 1–4 tuşlarıyla ifade gönder.
             </p>
           </div>
         ) : (
           <div className="mt-4 space-y-4">
             <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-white/5 border border-white/12">
               <div>
-                <div className="text-xs text-white/65">Oda Kodu</div>
+                <div className="text-xs text-white/65">Oda Kodu ({currentRoom.players.length}/4)</div>
                 <div className="text-2xl font-black tracking-[0.2em] text-sky-300 tabular-nums">
                   {currentRoom.code}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
                 <span className="px-2.5 py-1 rounded-lg bg-white/10 text-xs font-semibold">
                   Hedef: {currentRoom.targetScore}
                 </span>
+                <span
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                    currentRoom.ruleMode === 'official'
+                      ? 'bg-amber-500/20 border-amber-400/45 text-amber-200'
+                      : 'bg-white/10 border-white/15 text-white/80'
+                  }`}
+                >
+                  {currentRoom.ruleMode === 'official' ? 'Resmi Kural' : 'Rahat Mod'}
+                </span>
+                {currentRoom.winnerStays && (
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-semibold">
+                    Kazanan Kalır
+                  </span>
+                )}
+                {currentRoom.equalRackets && (
+                  <span className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-semibold">
+                    Eşit Raket
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => copyCode(currentRoom.code)}
                   className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-300" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
                   {copied ? 'Kopyalandı' : 'Kopyala'}
                 </button>
               </div>
@@ -245,28 +357,89 @@ export function OnlineLobbyOverlay({
                   key={p.id}
                   className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/10"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        p.ready ? 'bg-emerald-400' : 'bg-amber-400'
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        p.role === 'spectator'
+                          ? 'bg-sky-400'
+                          : p.ready
+                            ? 'bg-emerald-400'
+                            : 'bg-amber-400'
                       }`}
                     />
-                    <span className="font-bold text-sm">{p.name}</span>
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-white/10 text-white/80">
-                      {p.role === 'host' ? 'Kurucu' : 'Misafir'}
+                    <span className="font-bold text-sm truncate">{p.name}</span>
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded shrink-0 ${
+                        p.role === 'spectator'
+                          ? 'bg-sky-500/20 text-sky-200'
+                          : 'bg-white/10 text-white/80'
+                      }`}
+                    >
+                      {p.role === 'host'
+                        ? 'Masa Kurucusu'
+                        : p.role === 'guest'
+                          ? 'Rakip'
+                          : `Koltuk İzleyici ${(p.seatIndex ?? 0) + 1}`}
                     </span>
                   </div>
-                  <span className={`text-xs font-bold ${p.ready ? 'text-emerald-300' : 'text-amber-300'}`}>
-                    {p.ready ? 'Hazır' : 'Bekliyor'}
+                  <span
+                    className={`text-xs font-bold shrink-0 ${
+                      p.role === 'spectator'
+                        ? 'text-sky-300'
+                        : p.ready
+                          ? 'text-emerald-300'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {p.role === 'spectator' ? 'İzliyor' : p.ready ? 'Hazır' : 'Bekliyor'}
                   </span>
                 </div>
               ))}
               {!hasTwoPlayers && (
                 <div className="px-3.5 py-3 rounded-xl border border-dashed border-white/20 text-center text-xs text-white/60">
-                  2. oyuncu bekleniyor... Oda kodunu arkadaşınla paylaş.
+                  2. oyuncu bekleniyor... Oda kodunu paylaş veya +2 izleyici koltuğunu doldur.
+                </div>
+              )}
+              {role === 'spectator' && (
+                <div className="px-3 py-2 rounded-xl bg-sky-500/15 border border-sky-400/35 text-xs text-sky-100 flex items-center gap-2">
+                  <Eye className="w-4 h-4 shrink-0 text-sky-300" />
+                  <span>
+                    3&apos;lü koltukta izleyici sırasındasın ({spectators.length}/2). Maç bittiğinde Kazanan Kalır rotasyonuyla masaya geçersin.
+                  </span>
                 </div>
               )}
             </div>
+
+            {/* Lobi Emote Bar & Son İfadeler */}
+            {onSendEmote && (
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                {emotes.length > 0 && (
+                  <div className="space-y-1 max-h-20 overflow-y-auto">
+                    {emotes.slice(-3).map((em) => (
+                      <div key={em.id} className="text-xs text-white/85 flex items-center gap-1.5">
+                        <span className="font-bold text-amber-300">{em.name}:</span>
+                        <span>{em.icon}</span>
+                        <span>{em.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {ONLINE_EMOTES.map((em) => (
+                    <button
+                      key={em.slot}
+                      type="button"
+                      onClick={() => onSendEmote(em.slot)}
+                      className="px-2 py-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer truncate"
+                      title={`[${em.slot}] ${em.text}`}
+                    >
+                      <span>{em.icon}</span>
+                      <span className="hidden sm:inline truncate">{em.text}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-2.5 pt-2">
               <button
@@ -284,9 +457,15 @@ export function OnlineLobbyOverlay({
                   className="flex-1 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-slate-950" />
-                  <span>{!hasTwoPlayers ? 'Rakip Bekleniyor' : !guestReady ? 'Rakip Hazır Değil' : 'Maçı Başlat'}</span>
+                  <span>
+                    {!hasTwoPlayers
+                      ? 'Rakip Bekleniyor'
+                      : !guestReady
+                        ? 'Rakip Hazır Değil'
+                        : 'Maçı Başlat'}
+                  </span>
                 </button>
-              ) : (
+              ) : role === 'guest' ? (
                 <button
                   type="button"
                   onClick={onToggleReady}
@@ -298,6 +477,10 @@ export function OnlineLobbyOverlay({
                 >
                   {me?.ready ? 'Hazır İptal' : 'Hazırım!'}
                 </button>
+              ) : (
+                <div className="flex-1 py-2.5 px-3 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-200 text-xs font-bold text-center">
+                  Maç Başlatılması Bekleniyor...
+                </div>
               )}
             </div>
           </div>

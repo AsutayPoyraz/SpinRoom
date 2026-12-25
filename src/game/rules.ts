@@ -1,4 +1,4 @@
-import type { MatchFormat, Side } from './types';
+import type { MatchFormat, RuleMode, Side } from './types';
 
 // Standard ITTF table dimensions (meters)
 export const TABLE_WIDTH = 1.525;
@@ -80,6 +80,43 @@ export function computeServer(
   const flip = Math.floor(swapCount) % 2 === 1;
   if (!flip) return initialServer;
   return initialServer === 'player' ? 'opponent' : 'player';
+}
+
+/**
+ * Checks whether both players have reached deuce threshold (>= target - 1 each).
+ */
+export function isDeuceScore(
+  playerScore: number,
+  opponentScore: number,
+  targetScore: number,
+): boolean {
+  const threshold = Math.max(1, targetScore - 1);
+  return playerScore >= threshold && opponentScore >= threshold;
+}
+
+/**
+ * Validates whether a serve crossed diagonally across the table centerline.
+ * Includes a small forgiveness margin around x = 0 so centerline hits aren't frustrating.
+ */
+export function isDiagonalServeValid(
+  serverStartX: number,
+  receiverBounceX: number,
+  centerMargin = 0.06,
+): boolean {
+  if (Math.abs(serverStartX) <= centerMargin || Math.abs(receiverBounceX) <= centerMargin) {
+    return true;
+  }
+  return serverStartX * receiverBounceX < 0;
+}
+
+/**
+ * Returns whether official rules enforce mandatory 2-point lead and diagonal/let rules.
+ */
+export function effectiveTwoPointLead(
+  ruleMode: RuleMode,
+  customTwoPointLead: boolean,
+): boolean {
+  return ruleMode === 'official' ? true : customTwoPointLead;
 }
 
 /**
@@ -185,6 +222,7 @@ export function evaluateServeBounce(
   ownBounceCount: number,
   oppBounceCount: number,
   grazedNet: boolean,
+  allowLet = true,
 ): ServeBounceOutcome {
   if (bounceSide === server) {
     if (ownBounceCount === 1 && oppBounceCount === 0) return 'continue';
@@ -193,7 +231,7 @@ export function evaluateServeBounce(
   // Bounced on opponent's half
   if (ownBounceCount === 0) return 'fault';
   if (oppBounceCount === 1) {
-    return grazedNet ? 'let' : 'ready_return';
+    return grazedNet && allowLet ? 'let' : 'ready_return';
   }
   return 'continue';
 }
@@ -208,11 +246,12 @@ export function evaluateServeEnd(
   oppBounceCount: number,
   hitNetAndFailed: boolean,
   grazedNet: boolean,
+  allowLet = true,
 ): 'let' | Side {
   const other: Side = server === 'player' ? 'opponent' : 'player';
   if (hitNetAndFailed) return other;
   if (ownBounceCount === 1 && oppBounceCount >= 1) {
-    return grazedNet ? 'let' : server;
+    return grazedNet && allowLet ? 'let' : server;
   }
   return other;
 }

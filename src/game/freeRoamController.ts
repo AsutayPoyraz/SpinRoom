@@ -39,8 +39,8 @@ export function createInitialFreeRoamState(): FreeRoamState {
   return {
     x,
     z,
-    // Masa tenisi masasına ve salona doğru baksın
-    yaw: Math.atan2(0 - x, -0.5 - z) * -1,
+    // Masa tenisi masasına ve salona doğru baksın (-sin(yaw) ~ -x, -cos(yaw) ~ -0.5 - z)
+    yaw: Math.atan2(x, 0.5 + z),
     pitch: -0.06,
     eyeHeight: FREE_ROAM_EYE_HEIGHT,
     bobTime: 0,

@@ -1,8 +1,11 @@
 import {
   WS_PATH,
   type ClientToServerMessage,
+  type EmoteSlot,
   type NetBallSnapshot,
+  type NetEmoteEvent,
   type NetPaddlePayload,
+  type NetRewardClaim,
   type NetRole,
   type NetRoomState,
   type NetRoomSummary,
@@ -13,13 +16,16 @@ export interface NetClientHandlers {
   onConnectionChange?: (connected: boolean) => void;
   onRoomList?: (rooms: NetRoomSummary[]) => void;
   onRoomJoined?: (room: NetRoomState, role: NetRole) => void;
-  onRoomUpdate?: (room: NetRoomState) => void;
+  onRoomUpdate?: (room: NetRoomState, role: NetRole | null) => void;
   onRoomLeft?: () => void;
   onPeerLeft?: (name: string) => void;
-  onMatchStart?: (room: NetRoomState) => void;
+  onEmote?: (emote: NetEmoteEvent) => void;
+  onMatchStart?: (room: NetRoomState, role: NetRole | null) => void;
   onRemotePaddle?: (from: NetRole, payload: NetPaddlePayload) => void;
   onSnapshot?: (snapshot: NetBallSnapshot) => void;
   onRemoteAction?: (from: NetRole, action: 'serve_or_swing') => void;
+  onRewardClaim?: (claim: NetRewardClaim) => void;
+  onRewardRejected?: (matchId: string, reason: string) => void;
   onPing?: (rttMs: number) => void;
   onError?: (message: string) => void;
 }
@@ -46,6 +52,13 @@ export class SpinRoomNetClient {
 
   public setHandlers(handlers: NetClientHandlers): void {
     this.handlers = handlers;
+  }
+
+  private syncMyRole(room: NetRoomState): NetRole | null {
+    if (!this.playerId) return this.role;
+    const me = room.players.find((p) => p.id === this.playerId);
+    if (me) this.role = me.role;
+    return this.role;
   }
 
   public connect(): void {
@@ -115,10 +128,12 @@ export class SpinRoomNetClient {
         this.role = msg.role;
         this.handlers.onRoomJoined?.(msg.room, msg.role);
         break;
-      case 'room:update':
+      case 'room:update': {
         this.currentRoom = msg.room;
-        this.handlers.onRoomUpdate?.(msg.room);
+        const myRole = this.syncMyRole(msg.room);
+        this.handlers.onRoomUpdate?.(msg.room, myRole);
         break;
+      }
       case 'room:left':
         this.currentRoom = null;
         this.role = null;
@@ -127,10 +142,15 @@ export class SpinRoomNetClient {
       case 'peer:left':
         this.handlers.onPeerLeft?.(msg.name);
         break;
-      case 'match:start':
-        this.currentRoom = msg.room;
-        this.handlers.onMatchStart?.(msg.room);
+      case 'room:emote':
+        this.handlers.onEmote?.(msg.emote);
         break;
+      case 'match:start': {
+        this.currentRoom = msg.room;
+        const myRole = this.syncMyRole(msg.room);
+        this.handlers.onMatchStart?.(msg.room, myRole);
+        break;
+      }
       case 'match:paddle':
         this.handlers.onRemotePaddle?.(msg.from, msg.payload);
         break;
@@ -139,6 +159,12 @@ export class SpinRoomNetClient {
         break;
       case 'match:action':
         this.handlers.onRemoteAction?.(msg.from, msg.action);
+        break;
+      case 'reward:claim':
+        this.handlers.onRewardClaim?.(msg.claim);
+        break;
+      case 'reward:rejected':
+        this.handlers.onRewardRejected?.(msg.matchId, msg.reason);
         break;
       case 'error':
         this.handlers.onError?.(msg.message);
@@ -171,12 +197,26 @@ export class SpinRoomNetClient {
     this.send({ type: 'room:list' });
   }
 
-  public createRoom(name: string, targetScore: number): void {
-    this.send({ type: 'room:create', name, targetScore });
+  public createRoom(
+    name: string,
+    targetScore: number,
+    equalRackets = false,
+    ruleMode: 'casual' | 'official' = 'casual',
+    winnerStays = true,
+  ): void {
+    this.send({ type: 'room:create', name, targetScore, equalRackets, ruleMode, winnerStays });
   }
 
   public joinRoom(code: string, name: string): void {
     this.send({ type: 'room:join', code, name });
+  }
+
+  public quickMatch(name: string): void {
+    this.send({ type: 'room:quick_match', name });
+  }
+
+  public sendEmote(slot: EmoteSlot): void {
+    this.send({ type: 'room:emote', slot });
   }
 
   public leaveRoom(): void {
@@ -197,6 +237,10 @@ export class SpinRoomNetClient {
 
   public sendAction(action: 'serve_or_swing'): void {
     this.send({ type: 'match:action', action });
+  }
+
+  public requestRewardClaim(matchId: string): void {
+    this.send({ type: 'match:claim_reward', matchId });
   }
 
   /** ~30 Hz sınırlandırılmış raket konumu yayını */

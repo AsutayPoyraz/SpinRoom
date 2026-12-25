@@ -146,6 +146,61 @@ export function rewardMatchOnce(
   };
 }
 
+/** Sunucu tarafından imzalanıp onaylanmış online ödülünü tek seferlik uygular. */
+export function applyVerifiedOnlineReward(claim: {
+  matchId: string;
+  base: number;
+  rallyBonus: number;
+  total: number;
+  reason: string;
+  signature: string;
+}): {
+  ok: boolean;
+  coins: number;
+  granted: number;
+  duplicate: boolean;
+  breakdown: MatchRewardBreakdown;
+} {
+  const current = loadEconomy();
+  if (
+    !claim ||
+    typeof claim.matchId !== 'string' ||
+    claim.matchId.trim().length < 6 ||
+    typeof claim.signature !== 'string' ||
+    claim.signature.length < 16 ||
+    !Number.isFinite(claim.total) ||
+    claim.total < 0
+  ) {
+    return {
+      ok: false,
+      coins: current.coins,
+      granted: 0,
+      duplicate: false,
+      breakdown: { base: 0, rallyBonus: 0, total: 0, reason: 'Geçersiz ödül imzası' },
+    };
+  }
+  const base = nonNegInt(claim.base);
+  const rallyBonus = nonNegInt(claim.rallyBonus);
+  const total = Math.min(500, Math.max(nonNegInt(claim.total), base));
+  const breakdown: MatchRewardBreakdown = {
+    base,
+    rallyBonus,
+    total,
+    reason: typeof claim.reason === 'string' && claim.reason ? claim.reason : 'Online 1v1 Galibiyeti',
+  };
+  const res = applyMatchReward(current, claim.matchId, breakdown);
+  if (!res.duplicate) {
+    saveEconomy(res.state);
+  }
+  return {
+    ok: !res.duplicate,
+    coins: res.state.coins,
+    granted: res.granted,
+    duplicate: res.duplicate,
+    breakdown,
+  };
+}
+
 export function spendCoins(
   state: EconomyState,
   amount: number,

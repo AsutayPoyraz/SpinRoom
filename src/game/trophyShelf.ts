@@ -21,7 +21,26 @@ export function createTrophyShelf() {
     return mesh;
   };
   const locked = mat(0x3a3a40, 0.1, 0.9);
-  add(group, new THREE.BoxGeometry(1.5, 0.035, 0.22), mat(0x5b3a24, 0, 0.7));
+  const shelfMat = mat(0x5b3a24, 0, 0.7);
+  add(group, new THREE.BoxGeometry(1.5, 0.035, 0.22), shelfMat);
+
+  // Altın Kupa Rafı dekorasyonu aktifken görünen vurgulu çerçeve ve ışık şeridi
+  const cabinetTrimGroup = new THREE.Group();
+  const goldTrimMat = mat(0xe8be5a, 0.85, 0.24);
+  const stripMat = new THREE.MeshStandardMaterial({
+    color: 0xffebb0,
+    emissive: 0xf5b942,
+    emissiveIntensity: 1.4,
+    roughness: 0.3,
+  });
+  mats.push(stripMat);
+  add(cabinetTrimGroup, new THREE.BoxGeometry(1.6, 0.028, 0.25), goldTrimMat, 0, -0.008);
+  add(cabinetTrimGroup, new THREE.BoxGeometry(0.03, 0.42, 0.24), goldTrimMat, -0.785, 0.19);
+  add(cabinetTrimGroup, new THREE.BoxGeometry(0.03, 0.42, 0.24), goldTrimMat, 0.785, 0.19);
+  add(cabinetTrimGroup, new THREE.BoxGeometry(1.6, 0.032, 0.24), goldTrimMat, 0, 0.41);
+  add(cabinetTrimGroup, new THREE.BoxGeometry(1.48, 0.016, 0.03), stripMat, 0, 0.385);
+  cabinetTrimGroup.visible = false;
+  group.add(cabinetTrimGroup);
 
   const awards = [0x3fae5a, 0xf0a030, 0xd94040, 0xe6b94a].map((color, i) => {
     const item = new THREE.Group();
@@ -46,6 +65,10 @@ export function createTrophyShelf() {
       awards.forEach(({ item, shiny }, i) => {
         item.children.forEach((c) => ((c as THREE.Mesh).material = open[i] > 0 ? shiny : locked));
       });
+    },
+    setCabinetHighlight(enabled: boolean) {
+      cabinetTrimGroup.visible = enabled;
+      shelfMat.color.setHex(enabled ? 0x6f4324 : 0x5b3a24);
     },
     dispose() {
       geos.forEach((g) => g.dispose());

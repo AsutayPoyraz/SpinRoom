@@ -7,7 +7,9 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { MainMenuOverlay } from './components/MainMenuOverlay';
 import { MatchHudOverlay } from './components/MatchHudOverlay';
 import { FreeRoamHudOverlay } from './components/FreeRoamHudOverlay';
+import { OfflineIndicator } from './components/PwaControls';
 import type { InteractableId, InteractablePoint } from './game/colliders';
+import { detectTouchEnvironment, isTouchUiActive } from './game/touchControls';
 
 const CharacterEditorOverlay = lazy(() =>
   import('./components/CharacterEditorOverlay').then((m) => ({
@@ -29,8 +31,30 @@ const OnlineLobbyOverlay = lazy(() =>
     default: m.OnlineLobbyOverlay,
   })),
 );
+const EquipmentShopOverlay = lazy(() =>
+  import('./components/EquipmentShopOverlay').then((m) => ({
+    default: m.EquipmentShopOverlay,
+  })),
+);
+const TrainingHudOverlay = lazy(() =>
+  import('./components/TrainingHudOverlay').then((m) => ({
+    default: m.TrainingHudOverlay,
+  })),
+);
+const PhoneTabletOverlay = lazy(() =>
+  import('./components/PhoneTabletOverlay').then((m) => ({
+    default: m.PhoneTabletOverlay,
+  })),
+);
+import type { PhoneTabId } from './components/PhoneTabletOverlay';
 import { SpinRoomNetClient } from './game/networkClient';
-import type { NetRole, NetRoomState, NetRoomSummary } from './game/networkTypes';
+import type {
+  EmoteSlot,
+  NetEmoteEvent,
+  NetRole,
+  NetRoomState,
+  NetRoomSummary,
+} from './game/networkTypes';
 import {
   DEFAULT_CHARACTER,
   OPPONENTS,
@@ -41,14 +65,42 @@ import {
 } from './game/data';
 import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
-import { loadProfile, recordTournamentTrophy, type Profile } from './game/profile';
+import {
+  claimDailyTaskReward,
+  loadProfile,
+  recordTournamentTrophy,
+  type DailyTaskKey,
+  type Profile,
+} from './game/profile';
 import { loadEconomy } from './game/economy';
+import { sharedLofiRadio } from './game/lofiRadio';
 import {
   loadArenaState,
   purchaseArena,
   selectArena,
   type ArenaStorageState,
 } from './game/arenas';
+import {
+  equipBlade,
+  equipRubber,
+  loadEquipmentState,
+  purchaseBlade,
+  purchaseRubber,
+  type BladeId,
+  type EquipmentStorageState,
+  type RubberId,
+} from './game/equipmentConfig';
+import {
+  loadDecorationState,
+  purchaseDecoration,
+  toggleDecoration,
+  type DecorationId,
+  type DecorationStorageState,
+} from './game/decorations';
+import {
+  DEFAULT_TRAINING_CONFIG,
+  type TrainingRobotConfig,
+} from './game/trainingRobot';
 import {
   applyTournamentResult,
   loadTournament,
@@ -75,6 +127,7 @@ import type {
   MatchFormat,
   MatchHudSnapshot,
   OpponentProfile,
+  RuleMode,
   ScreenMode,
 } from './game/types';
 
@@ -143,10 +196,27 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [shopOpen, setShopOpen] = useState<boolean>(false);
+  const [equipShopOpen, setEquipShopOpen] = useState<boolean>(false);
+  const [phoneOpen, setPhoneOpen] = useState<boolean>(false);
+  const [phoneTab, setPhoneTab] = useState<PhoneTabId>('stats');
+  const wasLockedBeforePhoneRef = useRef<boolean>(false);
   const [coins, setCoins] = useState<number>(() => loadEconomy().coins);
   const [arenaState, setArenaState] = useState<ArenaStorageState>(() => loadArenaState());
+  const [equipmentState, setEquipmentState] = useState<EquipmentStorageState>(() =>
+    loadEquipmentState(),
+  );
+  const [decorationState, setDecorationState] = useState<DecorationStorageState>(() =>
+    loadDecorationState(),
+  );
+  const [trainingActive, setTrainingActive] = useState<boolean>(false);
+  const [trainingRunning, setTrainingRunning] = useState<boolean>(false);
+  const [trainingConfig, setTrainingConfig] = useState<TrainingRobotConfig>(
+    DEFAULT_TRAINING_CONFIG,
+  );
   const [freeRoamNearest, setFreeRoamNearest] = useState<InteractablePoint | null>(null);
   const [freeRoamLocked, setFreeRoamLocked] = useState<boolean>(false);
+  const [detectedTouch, setDetectedTouch] = useState<boolean>(() => detectTouchEnvironment());
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [onlineOpen, setOnlineOpen] = useState<boolean>(false);
   const [netConnected, setNetConnected] = useState<boolean>(false);
   const [netRtt, setNetRtt] = useState<number | null>(null);
@@ -156,6 +226,7 @@ export default function App() {
   const [netRole, setNetRole] = useState<NetRole | null>(null);
   const [netError, setNetError] = useState<string | null>(null);
   const [onlineActive, setOnlineActive] = useState<boolean>(false);
+  const [onlineEmotes, setOnlineEmotes] = useState<NetEmoteEvent[]>([]);
   const netClientRef = useRef<SpinRoomNetClient | null>(null);
   const [hud, setHud] = useState<MatchHudSnapshot>(INITIAL_HUD);
   const [availableVoices, setAvailableVoices] = useState<VoiceOptionInfo[]>([]);
@@ -229,6 +300,17 @@ export default function App() {
     });
     syncEngineAssets();
 
+    const unsubRadio = sharedLofiRadio.subscribe((radioState) => {
+      const pct = Math.round(radioState.volume * 100);
+      setSettings((prev) => {
+        if ((prev.muzik_sesi ?? 42) === pct) return prev;
+        const next = { ...prev, muzik_sesi: pct };
+        saveGameSettings(next);
+        return next;
+      });
+    });
+    sharedLofiRadio.setVolume((initSettings.muzik_sesi ?? 42) / 100);
+
     // Support ?autostart=1 to jump directly into the match
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
@@ -237,6 +319,7 @@ export default function App() {
     }
 
     return () => {
+      unsubRadio();
       unsubVoices();
       unsubAssets();
       engine.dispose();
@@ -263,6 +346,58 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeRuleMode = useCallback((ruleMode: RuleMode) => {
+    setSettings((prev) => {
+      const next: GameSettings = {
+        ...prev,
+        kural_modu: ruleMode,
+        iki_fark_sarti: ruleMode === 'official' ? true : prev.iki_fark_sarti,
+      };
+      saveGameSettings(next);
+      engineRef.current?.setSettings(next);
+      return next;
+    });
+  }, []);
+
+  const enterOnlineMatch = useCallback(
+    (room: NetRoomState, role: NetRole | null, client: SpinRoomNetClient) => {
+      setNetError(null);
+      setNetRoom(room);
+      setOnlineOpen(false);
+      setSettingsOpen(false);
+      setShopOpen(false);
+      setPhoneOpen(false);
+      setCutsceneMode('none');
+      setRound(null);
+      recordedTournamentRef.current = false;
+      const myRole = role ?? client.role;
+      setNetRole(myRole);
+      setOnlineActive(true);
+      setTargetScore(room.targetScore);
+      engineRef.current?.unlockAudio();
+      engineRef.current?.setTargetScore(room.targetScore);
+      engineRef.current?.setEqualRackets(Boolean(room.equalRackets));
+      const specCount = room.players.filter((p) => p.role === 'spectator').length;
+      engineRef.current?.setOnlineSpectators(specCount);
+      if (room.ruleMode === 'official' || room.ruleMode === 'casual') {
+        setSettings((prev) => {
+          const next: GameSettings = {
+            ...prev,
+            kural_modu: room.ruleMode!,
+            iki_fark_sarti: room.ruleMode === 'official' ? true : prev.iki_fark_sarti,
+          };
+          saveGameSettings(next);
+          engineRef.current?.setSettings(next);
+          return next;
+        });
+      }
+      engineRef.current?.setOnlineSession(myRole, client, room.currentMatchId ?? null);
+      engineRef.current?.setMode('playing');
+      setMode('playing');
+    },
+    [],
+  );
+
   const ensureNetClient = useCallback((): SpinRoomNetClient => {
     if (netClientRef.current) return netClientRef.current;
     const client = new SpinRoomNetClient();
@@ -274,47 +409,51 @@ export default function App() {
         setNetError(null);
         setNetRoom(room);
         setNetRole(role);
+        engineRef.current?.setOnlineSpectators(
+          room.players.filter((p) => p.role === 'spectator').length,
+        );
+        if (room.status === 'playing') {
+          enterOnlineMatch(room, role, client);
+        }
       },
-      onRoomUpdate: (room) => {
+      onRoomUpdate: (room, myRole) => {
         setNetRoom(room);
+        if (myRole) setNetRole(myRole);
+        engineRef.current?.setOnlineSpectators(
+          room.players.filter((p) => p.role === 'spectator').length,
+        );
       },
       onRoomLeft: () => {
         setNetRoom(null);
         setNetRole(null);
         setOnlineActive(false);
+        setOnlineEmotes([]);
         engineRef.current?.setOnlineSession(null, null);
       },
       onPeerLeft: (name) => {
         setNetError(`${name} odadan ayrıldı.`);
-        setOnlineActive(false);
-        engineRef.current?.setOnlineSession(null, null);
         if (modeRef.current === 'playing' || modeRef.current === 'gameover') {
-          engineRef.current?.setMode('title');
-          setMode('title');
-          setOnlineOpen(true);
+          const room = client.currentRoom;
+          if (!room || room.status === 'waiting') {
+            setOnlineActive(false);
+            engineRef.current?.setOnlineSession(null, null);
+            engineRef.current?.setMode('title');
+            setMode('title');
+            setOnlineOpen(true);
+          }
         }
       },
-      onMatchStart: (room) => {
-        setNetError(null);
-        setNetRoom(room);
-        setOnlineOpen(false);
-        setSettingsOpen(false);
-        setShopOpen(false);
-        setCutsceneMode('none');
-        setRound(null);
-        recordedTournamentRef.current = false;
-        const myRole = client.role;
-        setNetRole(myRole);
-        setOnlineActive(true);
-        setTargetScore(room.targetScore);
-        engineRef.current?.unlockAudio();
-        engineRef.current?.setTargetScore(room.targetScore);
-        engineRef.current?.setOnlineSession(myRole, client);
-        engineRef.current?.setMode('playing');
-        setMode('playing');
+      onEmote: (emote) => {
+        setOnlineEmotes((prev) => [...prev.slice(-4), emote]);
+        window.setTimeout(() => {
+          setOnlineEmotes((prev) => prev.filter((item) => item.id !== emote.id));
+        }, 3000);
       },
-      onRemotePaddle: (_from, payload) => {
-        engineRef.current?.applyRemotePaddle(payload);
+      onMatchStart: (room, myRole) => {
+        enterOnlineMatch(room, myRole, client);
+      },
+      onRemotePaddle: (from, payload) => {
+        engineRef.current?.applyRemotePaddle(payload, from);
       },
       onSnapshot: (snap) => {
         engineRef.current?.applyNetworkSnapshot(snap);
@@ -322,11 +461,18 @@ export default function App() {
       onRemoteAction: (_from, action) => {
         engineRef.current?.applyRemoteAction(action);
       },
+      onRewardClaim: (claim) => {
+        engineRef.current?.applyVerifiedOnlineReward(claim);
+        setCoins(loadEconomy().coins);
+      },
+      onRewardRejected: (matchId, reason) => {
+        engineRef.current?.handleOnlineRewardRejected(matchId, reason);
+      },
       onError: (msg) => setNetError(msg),
     });
     netClientRef.current = client;
     return client;
-  }, []);
+  }, [enterOnlineMatch]);
 
   useEffect(() => {
     return () => {
@@ -389,12 +535,102 @@ export default function App() {
     setMode('freeroam');
   }, []);
 
+  const handleOpenEquipmentShop = useCallback((openDrawer = false) => {
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setOnlineOpen(false);
+    setCoins(loadEconomy().coins);
+    setEquipmentState(loadEquipmentState());
+    setDecorationState(loadDecorationState());
+    if (openDrawer) {
+      engineRef.current?.setSideboardDrawerOpen(true);
+    }
+    setEquipShopOpen(true);
+  }, []);
+
+  const handleCloseEquipmentShop = useCallback(() => {
+    setEquipShopOpen(false);
+    engineRef.current?.setSideboardDrawerOpen(false);
+  }, []);
+
+  const handleOpenPhone = useCallback((initialTab: PhoneTabId = 'stats') => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    wasLockedBeforePhoneRef.current = Boolean(document.pointerLockElement);
+    engineRef.current?.releasePointerLock();
+    setProfile(loadProfile());
+    setCoins(loadEconomy().coins);
+    setPhoneTab(initialTab);
+    setPhoneOpen(true);
+  }, []);
+
+  const handleClosePhone = useCallback(() => {
+    setPhoneOpen(false);
+    if (modeRef.current === 'freeroam' && wasLockedBeforePhoneRef.current) {
+      wasLockedBeforePhoneRef.current = false;
+      engineRef.current?.requestFreeRoamPointerLock();
+    }
+  }, []);
+
+  const handleClaimDaily = useCallback((key: DailyTaskKey) => {
+    const res = claimDailyTaskReward(key);
+    setProfile(res.profile);
+    setCoins(res.coins);
+  }, []);
+
+  const handleStartTraining = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setEquipShopOpen(false);
+    setOnlineOpen(false);
+    setCutsceneMode('none');
+    setRound(null);
+    setOnlineActive(false);
+    setTrainingActive(true);
+    setTrainingRunning(true);
+    engineRef.current?.unlockAudio();
+    engineRef.current?.startTraining(trainingConfig);
+    setMode('playing');
+  }, [trainingConfig]);
+
+  const handleStopTraining = useCallback(() => {
+    engineRef.current?.stopTraining();
+    setTrainingActive(false);
+    setTrainingRunning(false);
+    engineRef.current?.setMode('title');
+    setMode('title');
+  }, []);
+
+  const handleToggleTrainingRunning = useCallback(() => {
+    setTrainingRunning((prev) => {
+      const next = !prev;
+      engineRef.current?.setTrainingRunning(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangeTrainingConfig = useCallback((patch: Partial<TrainingRobotConfig>) => {
+    setTrainingConfig((prev) => {
+      const next = { ...prev, ...patch };
+      engineRef.current?.setTrainingConfig(next);
+      return next;
+    });
+  }, []);
+
   const handleFreeRoamInteract = useCallback(
     (id: InteractableId) => {
       if (id === 'table') {
         handleStartMatch();
-      } else if (id === 'wardrobe' || id === 'sideboard') {
+      } else if (id === 'training_robot') {
+        handleStartTraining();
+      } else if (id === 'wardrobe') {
         handleOpenEditor();
+      } else if (id === 'sideboard') {
+        handleOpenEquipmentShop(true);
       } else if (id === 'arena_board') {
         setCoins(loadEconomy().coins);
         setArenaState(loadArenaState());
@@ -402,9 +638,11 @@ export default function App() {
       } else if (id === 'sofa') {
         engineRef.current?.setMode('title');
         setMode('title');
+      } else if (id === 'tv_radio') {
+        handleOpenPhone('radio');
       }
     },
-    [handleStartMatch, handleOpenEditor],
+    [handleStartMatch, handleStartTraining, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
   );
   const handleFreeRoamInteractRef = useRef(handleFreeRoamInteract);
   handleFreeRoamInteractRef.current = handleFreeRoamInteract;
@@ -517,7 +755,7 @@ export default function App() {
       return;
     }
     if (onlineActive) {
-      if (netRole === 'host') {
+      if (netRole === 'host' || (netRole === 'guest' && hud.kazanan === 'player')) {
         netClientRef.current?.sendRematch();
       }
       return;
@@ -526,7 +764,7 @@ export default function App() {
     engineRef.current?.resetMatch(true);
     engineRef.current?.setMode('playing');
     setMode('playing');
-  }, [round, step, startRound, onlineActive, netRole]);
+  }, [round, step, startRound, onlineActive, netRole, hud.kazanan]);
 
   const handleReturnMenu = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -534,7 +772,15 @@ export default function App() {
     }
     setSettingsOpen(false);
     setShopOpen(false);
+    setEquipShopOpen(false);
+    setPhoneOpen(false);
     setOnlineOpen(false);
+    engineRef.current?.setSideboardDrawerOpen(false);
+    if (trainingActive) {
+      engineRef.current?.stopTraining();
+      setTrainingActive(false);
+      setTrainingRunning(false);
+    }
     if (onlineActive) {
       netClientRef.current?.leaveRoom();
       engineRef.current?.setOnlineSession(null, null);
@@ -547,7 +793,7 @@ export default function App() {
     setTournamentProgress(loadTournament(OPPONENTS.length));
     engineRef.current?.setMode('title');
     setMode('title');
-  }, [onlineActive]);
+  }, [onlineActive, trainingActive]);
 
   const handlePurchaseArena = useCallback((id: ArenaId) => {
     const res = purchaseArena(id);
@@ -565,10 +811,56 @@ export default function App() {
     engineRef.current?.setArena(next.selected);
   }, []);
 
+  const handleBuyOrEquipBlade = useCallback((id: BladeId) => {
+    const cur = loadEquipmentState();
+    if (cur.ownedBlades.includes(id)) {
+      const next = equipBlade(id);
+      setEquipmentState(next);
+      engineRef.current?.setEquipmentState(next);
+      return { ok: true };
+    }
+    const res = purchaseBlade(id);
+    setCoins(res.coins);
+    setEquipmentState(res.state);
+    if (res.ok) engineRef.current?.setEquipmentState(res.state);
+    return { ok: res.ok, reason: res.reason };
+  }, []);
+
+  const handleBuyOrEquipRubber = useCallback((id: RubberId) => {
+    const cur = loadEquipmentState();
+    if (cur.ownedRubbers.includes(id)) {
+      const next = equipRubber(id);
+      setEquipmentState(next);
+      engineRef.current?.setEquipmentState(next);
+      return { ok: true };
+    }
+    const res = purchaseRubber(id);
+    setCoins(res.coins);
+    setEquipmentState(res.state);
+    if (res.ok) engineRef.current?.setEquipmentState(res.state);
+    return { ok: res.ok, reason: res.reason };
+  }, []);
+
+  const handleBuyOrToggleDecoration = useCallback((id: DecorationId) => {
+    const cur = loadDecorationState();
+    if (cur.ownedIds.includes(id)) {
+      const next = toggleDecoration(id);
+      setDecorationState(next);
+      engineRef.current?.setDecorationState(next);
+      return { ok: true };
+    }
+    const res = purchaseDecoration(id);
+    setCoins(res.coins);
+    setDecorationState(res.state);
+    if (res.ok) engineRef.current?.setDecorationState(res.state);
+    return { ok: res.ok, reason: res.reason };
+  }, []);
+
   const handleSettingsChange = useCallback((next: GameSettings) => {
     setSettings(next);
     saveGameSettings(next);
     engineRef.current?.setSettings(next);
+    sharedLofiRadio.setVolume((next.muzik_sesi ?? 42) / 100);
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -582,6 +874,27 @@ export default function App() {
 
   const handleServeNow = useCallback(() => {
     engineRef.current?.triggerPlayerAction();
+  }, []);
+
+  const touchUiActive = isTouchUiActive(settings.dokunmatik_kontrol, detectedTouch);
+
+  useEffect(() => {
+    const refreshTouch = () => setDetectedTouch(detectTouchEnvironment());
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    window.addEventListener('resize', refreshTouch);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', refreshTouch);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
   }, []);
 
   const handleRotateEditor = useCallback((deltaRad: number) => {
@@ -599,8 +912,21 @@ export default function App() {
         return;
       }
 
+      if (phoneOpen) {
+        if (e.code === 'Escape' || e.code === 'KeyT' || e.code === 'Tab') {
+          e.preventDefault();
+          handleClosePhone();
+        }
+        return;
+      }
+
       if (onlineOpen) {
         if (e.code === 'Escape') setOnlineOpen(false);
+        return;
+      }
+
+      if (equipShopOpen) {
+        if (e.code === 'Escape') handleCloseEquipmentShop();
         return;
       }
 
@@ -615,9 +941,28 @@ export default function App() {
       }
 
       const cur = modeRef.current;
+      if (
+        (onlineActive || Boolean(netRoom)) &&
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4')
+      ) {
+        const slot = Number(e.code.replace('Digit', '')) as EmoteSlot;
+        ensureNetClient().sendEmote(slot);
+        return;
+      }
+
       if (cur === 'title') {
         // Hikaye kendi tuşlarını yönetir; odaktaki buton kendi Enter/Space'ini alır
-        if (intro || e.repeat || (e.target as HTMLElement | null)?.closest('button')) return;
+        if (intro) return;
+        if (!e.repeat && (e.code === 'KeyT' || e.code === 'Tab')) {
+          e.preventDefault();
+          handleOpenPhone('stats');
+          return;
+        }
+        if (e.repeat || (e.target as HTMLElement | null)?.closest('button')) return;
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
           handleStartMatch();
@@ -628,6 +973,11 @@ export default function App() {
           handleTogglePause();
         }
       } else if (cur === 'freeroam') {
+        if (!e.repeat && (e.code === 'KeyT' || e.code === 'Tab')) {
+          e.preventDefault();
+          handleOpenPhone('stats');
+          return;
+        }
         if (e.code === 'Escape') {
           e.preventDefault();
           handleReturnMenu();
@@ -645,9 +995,17 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [intro,
+    onlineActive,
+    netRoom,
+    ensureNetClient,
+    phoneOpen,
     onlineOpen,
+    equipShopOpen,
     shopOpen,
     settingsOpen,
+    handleOpenPhone,
+    handleClosePhone,
+    handleCloseEquipmentShop,
     handleStartMatch,
     handleTogglePause,
     handleCancelEditorReturn,
@@ -665,6 +1023,7 @@ export default function App() {
       />
 
       <AssetWarning />
+      <OfflineIndicator />
 
       {/* Screen Overlays */}
       {mode === 'title' && (
@@ -680,12 +1039,14 @@ export default function App() {
           selectedOpponent={selectedOpponent}
           targetScore={targetScore}
           matchFormat={settings.mac_formati}
+          ruleMode={settings.kural_modu}
           tournamentProgress={tournamentProgress}
           profile={profile}
           coins={coins}
           onSelectOpponent={handleSelectOpponent}
           onChangeTargetScore={handleTargetScore}
           onChangeMatchFormat={handleChangeMatchFormat}
+          onChangeRuleMode={handleChangeRuleMode}
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -694,8 +1055,11 @@ export default function App() {
             setArenaState(loadArenaState());
             setShopOpen(true);
           }}
+          onOpenEquipment={() => handleOpenEquipmentShop(false)}
           onOpenFreeRoam={handleOpenFreeRoam}
+          onStartTraining={handleStartTraining}
           onOpenOnline={handleOpenOnline}
+          onOpenPhone={() => handleOpenPhone('stats')}
           onReplayIntro={() => {
             engineRef.current?.prepareIntro();
             setCutsceneMode('intro');
@@ -704,17 +1068,37 @@ export default function App() {
         />
         )      )}
 
-      {mode === 'freeroam' && !shopOpen && (
+      {mode === 'freeroam' && !shopOpen && !equipShopOpen && !phoneOpen && (
         <FreeRoamHudOverlay
           nearest={freeRoamNearest}
           pointerLocked={freeRoamLocked}
+          touchUiActive={touchUiActive}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           onInteract={() => engineRef.current?.triggerFreeRoamInteract()}
+          onOpenPhone={() => handleOpenPhone('stats')}
           onExit={handleReturnMenu}
-          onVirtualMove={(fwd, str) => engineRef.current?.setFreeRoamVirtualMove(fwd, str)}
+          onVirtualMove={(fwd, str, spr) => engineRef.current?.setFreeRoamVirtualMove(fwd, str, spr)}
         />
       )}
 
-      {(mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
+      {trainingActive && (mode === 'playing' || mode === 'paused') && (
+        <Suspense fallback={null}>
+          <TrainingHudOverlay
+            config={trainingConfig}
+            running={trainingRunning}
+            ballsFired={engineRef.current?.getTrainingStats().ballsFired ?? 0}
+            returns={engineRef.current?.getTrainingStats().returns ?? 0}
+            speedKmh={hud.hiz?.kmh}
+            heat={engineRef.current?.getMatchStats().heat}
+            onChangeConfig={handleChangeTrainingConfig}
+            onToggleRunning={handleToggleTrainingRunning}
+            onExit={handleStopTraining}
+          />
+        </Suspense>
+      )}
+
+      {!trainingActive && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
           mode={mode}
           opponent={selectedOpponent}
@@ -744,11 +1128,23 @@ export default function App() {
               ? {
                   roomCode: netRoom.code,
                   rttMs: netRtt,
+                  hostName: netRoom.players.find((p) => p.role === 'host')?.name ?? 'Ev Sahibi',
                   opponentName:
-                    netRoom.players.find((p) => p.role !== netRole)?.name ?? 'Rakip',
+                    netRole === 'spectator'
+                      ? netRoom.players.find((p) => p.role === 'guest')?.name ?? 'Misafir'
+                      : netRoom.players.find((p) => p.role !== netRole && p.role !== 'spectator')
+                          ?.name ?? 'Rakip',
+                  role: netRole,
+                  spectatorCount: netRoom.players.filter((p) => p.role === 'spectator').length,
+                  winnerStays: Boolean(netRoom.winnerStays),
                 }
               : null
           }
+          onlineEmotes={onlineEmotes}
+          onSendEmote={(slot) => ensureNetClient().sendEmote(slot)}
+          touchUiActive={touchUiActive}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
         />
       )}
 
@@ -835,6 +1231,19 @@ export default function App() {
           />
         </Suspense>
       )}
+      {equipShopOpen && (
+        <Suspense fallback={null}>
+          <EquipmentShopOverlay
+            coins={coins}
+            equipment={equipmentState}
+            decorations={decorationState}
+            onBuyOrEquipBlade={handleBuyOrEquipBlade}
+            onBuyOrEquipRubber={handleBuyOrEquipRubber}
+            onBuyOrToggleDecoration={handleBuyOrToggleDecoration}
+            onClose={handleCloseEquipmentShop}
+          />
+        </Suspense>
+      )}
       {onlineOpen && (
         <Suspense fallback={null}>
           <OnlineLobbyOverlay
@@ -845,9 +1254,13 @@ export default function App() {
             currentRoom={netRoom}
             role={netRole}
             error={netError}
+            emotes={onlineEmotes}
             onChangeName={setNetName}
-            onCreateRoom={(score) => ensureNetClient().createRoom(netName, score)}
+            onCreateRoom={(score, eq, rm, ws) =>
+              ensureNetClient().createRoom(netName, score, eq, rm, ws)
+            }
             onJoinRoom={(code) => ensureNetClient().joinRoom(code, netName)}
+            onQuickMatch={() => ensureNetClient().quickMatch(netName)}
             onRefreshRooms={() => ensureNetClient().requestRoomList()}
             onToggleReady={() => {
               const cur = netRoom?.players.find((p) => p.role === netRole)?.ready ?? false;
@@ -855,7 +1268,19 @@ export default function App() {
             }}
             onStartMatch={() => ensureNetClient().startMatch()}
             onLeaveRoom={() => ensureNetClient().leaveRoom()}
+            onSendEmote={(slot) => ensureNetClient().sendEmote(slot)}
             onClose={() => setOnlineOpen(false)}
+          />
+        </Suspense>
+      )}
+      {phoneOpen && (
+        <Suspense fallback={null}>
+          <PhoneTabletOverlay
+            profile={profile}
+            coins={coins}
+            initialTab={phoneTab}
+            onClaimDaily={handleClaimDaily}
+            onClose={handleClosePhone}
           />
         </Suspense>
       )}

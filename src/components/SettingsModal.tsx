@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { Play, Sliders, Trash2, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import type { VoiceOptionInfo } from '../game/audio';
 import { ROOM_LIGHTING_THEMES } from '../game/data';
+import { PWAInstallButton } from './PwaControls';
 import type {
   CharacterKey,
   CharacterRenderMode,
@@ -14,6 +15,7 @@ import type {
   HitControlMode,
   OpponentProfile,
   RoomLightingTheme,
+  RuleMode,
   SpeechMode,
 } from '../game/types';
 
@@ -44,7 +46,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const QUALITY_LEVELS: GraphicsQuality[] = ['Düşük', 'Orta', 'Yüksek', 'Ultra'];
+const QUALITY_LEVELS: GraphicsQuality[] = ['Düşük', 'Orta', 'Yüksek', 'Ultra', 'Otomatik'];
 
 const RENDER_MODES: Array<{ id: CharacterRenderMode; label: string; hint: string }> = [
   { id: 'articulated_3d', label: 'Eklemli 3D Karakter', hint: 'Varsayılan · Tam eklem hiyerarşili 3D iskelet' },
@@ -60,6 +62,15 @@ const SPEECH_MODES: Array<{ id: SpeechMode; label: string; hint: string }> = [
 const HIT_MODES: Array<{ id: HitControlMode; label: string; hint: string }> = [
   { id: 'yardimli', label: 'Yardımlı (Varsayılan)', hint: 'Raket topa yakınsa otomatik karşılar; tıkla sert vur' },
   { id: 'manuel', label: 'Manuel Zamanlama', hint: 'Yalnızca Tık / Space / Vur zamanlamasıyla topa vur' },
+];
+
+const RULE_MODES: Array<{ id: RuleMode; label: string; hint: string }> = [
+  { id: 'casual', label: 'Rahat Mod', hint: 'Hızlı kurallar, isteğe bağlı 2 fark ve serbest servis' },
+  {
+    id: 'official',
+    label: 'Resmi Mod',
+    hint: '2 sayıda servis değişimi, 10-10 uzatma + 2 fark, çapraz servis ve Let tekrarı',
+  },
 ];
 
 const LIGHTING_THEME_IDS: RoomLightingTheme[] = ['afternoon', 'sunset', 'night'];
@@ -355,30 +366,74 @@ export function SettingsModal({
           {/* ── TAB 2: SES & REPLİKLER ── */}
           {tab === 'ses' && (
             <>
-              {/* Master Volume Slider */}
-              <div className="rounded-xl p-3.5 bg-white/5 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-white">Genel Ses / SFX Seviyesi</span>
-                  <span className="tabular-nums text-white/75">
-                    {settings.ses_acik ? `${settings.ses_seviyesi}%` : 'Sessiz'}
-                  </span>
+              {/* Master Volume, SFX Volume, Ambient/Lo-Fi Volume Sliders */}
+              <div className="rounded-xl p-3.5 bg-white/5 border border-white/10 space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">Ana Ses Seviyesi</span>
+                    <span className="tabular-nums text-white/75">
+                      {settings.ses_acik ? `${settings.ses_seviyesi}%` : 'Sessiz'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Ana Ses Seviyesi"
+                    min={0}
+                    max={100}
+                    value={settings.ses_acik ? settings.ses_seviyesi : 0}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      onChange({
+                        ...settings,
+                        ses_seviyesi: val,
+                        ses_acik: val > 0,
+                      });
+                    }}
+                    className="w-full accent-blue-500 cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  aria-label="Genel Ses Seviyesi"
-                  min={0}
-                  max={100}
-                  value={settings.ses_acik ? settings.ses_seviyesi : 0}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    onChange({
-                      ...settings,
-                      ses_seviyesi: val,
-                      ses_acik: val > 0,
-                    });
-                  }}
-                  className="w-full accent-blue-500 cursor-pointer"
-                />
+
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white/90">Vuruş &amp; Efekt Sesi (SFX)</span>
+                    <span className="tabular-nums text-white/75">{settings.efekt_sesi ?? 100}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Vuruş ve Efekt Sesi"
+                    min={0}
+                    max={100}
+                    value={settings.efekt_sesi ?? 100}
+                    onChange={(e) =>
+                      onChange({
+                        ...settings,
+                        efekt_sesi: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-sky-400 cursor-pointer"
+                  />
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white/90">Ortam &amp; Lo-Fi Müziği Sesi</span>
+                    <span className="tabular-nums text-white/75">{settings.muzik_sesi ?? 42}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Ortam Müziği Sesi"
+                    min={0}
+                    max={100}
+                    value={settings.muzik_sesi ?? 42}
+                    onChange={(e) =>
+                      onChange({
+                        ...settings,
+                        muzik_sesi: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-amber-400 cursor-pointer"
+                  />
+                </div>
               </div>
 
               {/* 3-Mode Speech Selector */}
@@ -626,9 +681,9 @@ export function SettingsModal({
             <div className="space-y-4">
               <div>
                 <span className="block text-sm font-medium text-white/85 mb-2">
-                  Görüntü & Gölge Kalitesi
+                  Görüntü &amp; Gölge Kalitesi
                 </span>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
                   {QUALITY_LEVELS.map((q) => {
                     const active = settings.grafik_kalitesi === q;
                     return (
@@ -637,7 +692,7 @@ export function SettingsModal({
                         type="button"
                         onClick={() => onChange({ ...settings, grafik_kalitesi: q })}
                         aria-pressed={active}
-                        className="py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                        className="py-2 px-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors"
                         style={{
                           background: active ? '#2563eb' : 'rgba(255,255,255,0.08)',
                           border: active
@@ -651,6 +706,9 @@ export function SettingsModal({
                     );
                   })}
                 </div>
+                <p className="text-[11px] text-white/55 mt-1.5">
+                  Adaptive DPR etkin: FPS 45&apos;in altına düşerse çözünürlük ölçeği kademeli olarak 1.0&apos;a düşürülüp akıcılık korunur.
+                </p>
               </div>
 
               <div className="pt-2 border-t border-white/10 space-y-2">
@@ -725,6 +783,47 @@ export function SettingsModal({
                 </div>
               </div>
 
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <span className="block text-sm font-medium text-white/85">
+                  Kural Modu
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {RULE_MODES.map((m) => {
+                    const active = settings.kural_modu === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...settings,
+                            kural_modu: m.id,
+                            iki_fark_sarti: m.id === 'official' ? true : settings.iki_fark_sarti,
+                          })
+                        }
+                        aria-pressed={active}
+                        className="text-left p-2.5 rounded-xl cursor-pointer transition-colors"
+                        style={{
+                          background: active
+                            ? m.id === 'official'
+                              ? 'rgba(217, 119, 6, 0.28)'
+                              : 'rgba(37, 99, 235, 0.28)'
+                            : 'rgba(255,255,255,0.05)',
+                          border: active
+                            ? m.id === 'official'
+                              ? '1px solid rgba(251, 191, 36, 0.85)'
+                              : '1px solid rgba(96, 165, 250, 0.85)'
+                            : '1px solid rgba(255,255,255,0.12)',
+                        }}
+                      >
+                        <div className="text-xs font-bold text-white leading-snug">{m.label}</div>
+                        <div className="text-[11px] text-white/60 mt-0.5">{m.hint}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="pt-2 border-t border-white/10 space-y-3">
                 {(
                   [
@@ -733,32 +832,153 @@ export function SettingsModal({
                     ['altyazi_acik', 'Sayı Sonrası Altyazılar'],
                     ['iki_fark_sarti', '2 Fark Kuralı (Deuce)'],
                   ] as const
-                ).map(([key, label]) => (
-                  <label
-                    key={key}
-                    className="flex items-center justify-between cursor-pointer select-none py-0.5"
-                  >
-                    <span className="text-sm text-white/88">{label}</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings[key]}
-                      aria-label={label}
-                      onClick={() => toggle(key)}
-                      className="w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer"
-                      style={{
-                        background: settings[key] ? '#2563eb' : 'rgba(255,255,255,0.2)',
-                      }}
+                ).map(([key, label]) => {
+                  const lockedOfficial = key === 'iki_fark_sarti' && settings.kural_modu === 'official';
+                  const checked = lockedOfficial ? true : settings[key];
+                  return (
+                    <label
+                      key={key}
+                      className={`flex items-center justify-between select-none py-0.5 ${
+                        lockedOfficial ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
                     >
-                      <span
-                        className="block w-5 h-5 rounded-full bg-white shadow transition-transform"
+                      <span className="text-sm text-white/88">
+                        {label}
+                        {lockedOfficial ? ' (Resmi modda açık)' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        disabled={lockedOfficial}
+                        aria-checked={checked}
+                        aria-label={label}
+                        onClick={() => !lockedOfficial && toggle(key)}
+                        className="w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer disabled:cursor-not-allowed"
                         style={{
-                          transform: settings[key] ? 'translateX(20px)' : 'translateX(0)',
+                          background: checked ? '#2563eb' : 'rgba(255,255,255,0.2)',
                         }}
-                      />
-                    </button>
-                  </label>
-                ))}
+                      >
+                        <span
+                          className="block w-5 h-5 rounded-full bg-white shadow transition-transform"
+                          style={{
+                            transform: checked ? 'translateX(20px)' : 'translateX(0)',
+                          }}
+                        />
+                      </button>
+                    </label>
+                  );
+                })}
+
+                <label className="flex items-center justify-between select-none py-0.5 cursor-pointer">
+                  <span className="text-sm text-white/88">Kamera Sarsıntısı (Vuruş Efekti)</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.kamera_sarsintisi !== false}
+                    aria-label="Kamera Sarsıntısı"
+                    onClick={() =>
+                      onChange({
+                        ...settings,
+                        kamera_sarsintisi: settings.kamera_sarsintisi === false,
+                      })
+                    }
+                    className="w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer"
+                    style={{
+                      background:
+                        settings.kamera_sarsintisi !== false ? '#2563eb' : 'rgba(255,255,255,0.2)',
+                    }}
+                  >
+                    <span
+                      className="block w-5 h-5 rounded-full bg-white shadow transition-transform"
+                      style={{
+                        transform:
+                          settings.kamera_sarsintisi !== false ? 'translateX(20px)' : 'translateX(0)',
+                      }}
+                    />
+                  </button>
+                </label>
+              </div>
+
+              {/* Mouse, Touch Controls & PWA Install */}
+              <div className="pt-2 border-t border-white/10 space-y-3">
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="font-semibold text-white/85">Fare Hassasiyeti (Raket &amp; Bakış)</span>
+                    <span className="tabular-nums text-white/75">
+                      %{settings.fare_hassasiyet ?? 100}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Fare Hassasiyeti"
+                    min={50}
+                    max={200}
+                    step={5}
+                    value={settings.fare_hassasiyet ?? 100}
+                    onChange={(e) =>
+                      onChange({ ...settings, fare_hassasiyet: Number(e.target.value) })
+                    }
+                    className="w-full accent-blue-500 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <span className="block text-sm font-medium text-white/85 mb-2">
+                    Dokunmatik Kontroller (Mobil &amp; Tablet)
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'oto', label: 'Otomatik' },
+                        { id: 'acik', label: 'Her Zaman Açık' },
+                        { id: 'kapali', label: 'Kapalı' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (settings.dokunmatik_kontrol ?? 'oto') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChange({ ...settings, dokunmatik_kontrol: opt.id })}
+                          aria-pressed={active}
+                          className="py-2 px-2 rounded-lg text-xs font-bold cursor-pointer transition-colors"
+                          style={{
+                            background: active ? '#2563eb' : 'rgba(255,255,255,0.08)',
+                            border: active
+                              ? '1px solid rgba(147,197,253,0.85)'
+                              : '1px solid rgba(255,255,255,0.16)',
+                            color: active ? '#fff' : 'rgba(255,255,255,0.8)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="font-semibold text-white/85">Dokunmatik Kaydırma Hassasiyeti</span>
+                    <span className="tabular-nums text-white/75">
+                      %{settings.dokunmatik_hassasiyet ?? 100}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Dokunmatik Hassasiyet"
+                    min={50}
+                    max={200}
+                    step={5}
+                    value={settings.dokunmatik_hassasiyet ?? 100}
+                    onChange={(e) =>
+                      onChange({ ...settings, dokunmatik_hassasiyet: Number(e.target.value) })
+                    }
+                    className="w-full accent-blue-500 cursor-pointer"
+                  />
+                </div>
+
+                <PWAInstallButton />
               </div>
             </div>
           )}

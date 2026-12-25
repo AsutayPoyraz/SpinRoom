@@ -87,12 +87,14 @@ function guessSubtitleFromFileName(fileName: string): string {
 export class TableTennisAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private sfxEnabled = true;
   private masterVolume = 0.85;
+  private sfxVolume = 1.0;
   private voiceEnabled = true;
   private speechMode: SpeechMode = 'auto_tts';
   private preferredVoiceURI = '';
@@ -304,6 +306,13 @@ export class TableTennisAudio {
         this.ctx.currentTime,
         0.015,
       );
+    }
+  }
+
+  public setSfxVolume(vol01: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, Number.isFinite(vol01) ? vol01 : 1.0));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.015);
     }
   }
 
@@ -540,6 +549,10 @@ export class TableTennisAudio {
         this.masterGain.gain.value = this.sfxEnabled ? this.masterVolume : 0;
         this.masterGain.connect(this.ctx.destination);
 
+        this.sfxGain = this.ctx.createGain();
+        this.sfxGain.gain.value = this.sfxVolume;
+        this.sfxGain.connect(this.masterGain);
+
         this.reverbNode = this.ctx.createConvolver();
         this.reverbNode.buffer = this.buildRoomImpulse(this.ctx, 0.24, 3.6);
         this.reverbSend = this.ctx.createGain();
@@ -651,6 +664,7 @@ export class TableTennisAudio {
     gainVal: number,
     rate: number = 1,
     useReverb = true,
+    isSfx = false,
   ): AudioBufferSourceNode | null {
     if (!this.ctx || !this.masterGain) return null;
     const src = this.ctx.createBufferSource();
@@ -659,7 +673,7 @@ export class TableTennisAudio {
     const g = this.ctx.createGain();
     g.gain.value = gainVal;
     src.connect(g);
-    g.connect(this.masterGain);
+    g.connect(isSfx && this.sfxGain ? this.sfxGain : this.masterGain);
     if (useReverb && this.reverbNode) g.connect(this.reverbNode);
     src.start();
     return src;
@@ -690,7 +704,7 @@ export class TableTennisAudio {
 
     src.connect(filter);
     filter.connect(g);
-    g.connect(this.masterGain);
+    g.connect(this.sfxGain ?? this.masterGain);
     if (useReverb && this.reverbNode) g.connect(this.reverbNode);
 
     src.start(now);
@@ -706,7 +720,7 @@ export class TableTennisAudio {
     const jitter = (0.94 + Math.random() * 0.12) * spinFactor;
     const real = this.sfxBuffers.paddle_hit;
     if (real) {
-      this.playBuffer(real, 0.55 * clamped, jitter * (isOpponent ? 0.96 : 1.0));
+      this.playBuffer(real, 0.55 * clamped, jitter * (isOpponent ? 0.96 : 1.0), true, true);
       return;
     }
 
@@ -731,7 +745,7 @@ export class TableTennisAudio {
     const jitter = (0.95 + Math.random() * 0.1) * spinShift;
     const real = this.sfxBuffers.table_hit;
     if (real) {
-      this.playBuffer(real, 0.5 * clamped, jitter);
+      this.playBuffer(real, 0.5 * clamped, jitter, true, true);
       return;
     }
 
@@ -747,7 +761,7 @@ export class TableTennisAudio {
     const clamped = Math.max(0.15, Math.min(0.85, intensity));
     const real = this.sfxBuffers.floor_bounce;
     if (real) {
-      this.playBuffer(real, 0.45 * clamped, 0.95 + Math.random() * 0.1);
+      this.playBuffer(real, 0.45 * clamped, 0.95 + Math.random() * 0.1, true, true);
       return;
     }
 
@@ -777,7 +791,7 @@ export class TableTennisAudio {
 
     const real = this.sfxBuffers.net_hit;
     if (real) {
-      this.playBuffer(real, 0.45, 0.96 + Math.random() * 0.08);
+      this.playBuffer(real, 0.45, 0.96 + Math.random() * 0.08, true, true);
       return;
     }
 
@@ -800,7 +814,7 @@ export class TableTennisAudio {
       gain.gain.linearRampToValueAtTime(0.055, t0 + 0.018);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
       osc.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.sfxGain ?? this.masterGain!);
       if (this.reverbNode) gain.connect(this.reverbNode);
       osc.start(t0);
       osc.stop(t0 + 0.26);
@@ -824,7 +838,7 @@ export class TableTennisAudio {
       gain.gain.linearRampToValueAtTime(0.075, t0 + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.36);
       osc.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.sfxGain ?? this.masterGain!);
       if (this.reverbNode) gain.connect(this.reverbNode);
       osc.start(t0);
       osc.stop(t0 + 0.4);

@@ -208,15 +208,22 @@ export const DEFAULT_SETTINGS: GameSettings = {
   konusma_modu: 'auto_tts',
   ses_acik: true,
   ses_seviyesi: 85,
+  efekt_sesi: 100,
+  muzik_sesi: 42,
   altyazi_acik: true,
   sesli_replik: true,
   secili_ses_uri: '',
   iki_fark_sarti: false,
+  kural_modu: 'casual',
   vurus_modu: 'yardimli',
   mac_formati: 'single',
   oda_temasi: 'afternoon',
   masa_temasi: 'mavi',
   kamera_acisi: 'birinci',
+  fare_hassasiyet: 100,
+  dokunmatik_kontrol: 'oto',
+  dokunmatik_hassasiyet: 100,
+  kamera_sarsintisi: true,
 };
 
 export const CAMERA_VIEWS = ['birinci', 'takip', 'tv'] as const;
@@ -361,6 +368,7 @@ export const GRAPHICS_PRESETS: Record<
   'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.011, dustCount: 24, lightShafts: false },
   'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, anisotropy: 8, fogDensity: 0.0085, dustCount: 44, lightShafts: true },
   'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
+  'Otomatik': { pixelRatioCap: 2, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0085, dustCount: 36, lightShafts: true },
 };
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -416,7 +424,8 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     src.grafik_kalitesi === 'Düşük' ||
     src.grafik_kalitesi === 'Orta' ||
     src.grafik_kalitesi === 'Yüksek' ||
-    src.grafik_kalitesi === 'Ultra'
+    src.grafik_kalitesi === 'Ultra' ||
+    src.grafik_kalitesi === 'Otomatik'
       ? src.grafik_kalitesi
       : DEFAULT_SETTINGS.grafik_kalitesi;
   const validMode =
@@ -441,16 +450,23 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     src.oda_temasi === 'afternoon' || src.oda_temasi === 'sunset' || src.oda_temasi === 'night'
       ? src.oda_temasi
       : DEFAULT_SETTINGS.oda_temasi;
+  const validRuleMode =
+    src.kural_modu === 'casual' || src.kural_modu === 'official'
+      ? src.kural_modu
+      : DEFAULT_SETTINGS.kural_modu;
   return {
     grafik_kalitesi: validQuality,
     karakter_modu: validMode,
     konusma_modu: validSpeech,
     ses_acik: typeof src.ses_acik === 'boolean' ? src.ses_acik : DEFAULT_SETTINGS.ses_acik,
     ses_seviyesi: clampPercent(src.ses_seviyesi, DEFAULT_SETTINGS.ses_seviyesi),
+    efekt_sesi: clampPercent(src.efekt_sesi, DEFAULT_SETTINGS.efekt_sesi ?? 100),
+    muzik_sesi: clampPercent(src.muzik_sesi, DEFAULT_SETTINGS.muzik_sesi ?? 42),
     altyazi_acik: typeof src.altyazi_acik === 'boolean' ? src.altyazi_acik : DEFAULT_SETTINGS.altyazi_acik,
     sesli_replik: typeof src.sesli_replik === 'boolean' ? src.sesli_replik : DEFAULT_SETTINGS.sesli_replik,
     secili_ses_uri: typeof src.secili_ses_uri === 'string' ? src.secili_ses_uri : DEFAULT_SETTINGS.secili_ses_uri,
     iki_fark_sarti: typeof src.iki_fark_sarti === 'boolean' ? src.iki_fark_sarti : DEFAULT_SETTINGS.iki_fark_sarti,
+    kural_modu: validRuleMode,
     vurus_modu: validHitMode,
     mac_formati: validFormat,
     oda_temasi: validTheme,
@@ -458,6 +474,24 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
       ? src.masa_temasi!
       : DEFAULT_SETTINGS.masa_temasi,
     kamera_acisi: CAMERA_VIEWS.includes(src.kamera_acisi!) ? src.kamera_acisi! : DEFAULT_SETTINGS.kamera_acisi,
+    fare_hassasiyet:
+      typeof src.fare_hassasiyet === 'number' && Number.isFinite(src.fare_hassasiyet)
+        ? Math.max(50, Math.min(200, Math.round(src.fare_hassasiyet)))
+        : DEFAULT_SETTINGS.fare_hassasiyet,
+    dokunmatik_kontrol:
+      src.dokunmatik_kontrol === 'acik' ||
+      src.dokunmatik_kontrol === 'kapali' ||
+      src.dokunmatik_kontrol === 'oto'
+        ? src.dokunmatik_kontrol
+        : DEFAULT_SETTINGS.dokunmatik_kontrol,
+    dokunmatik_hassasiyet:
+      typeof src.dokunmatik_hassasiyet === 'number' && Number.isFinite(src.dokunmatik_hassasiyet)
+        ? Math.max(50, Math.min(200, Math.round(src.dokunmatik_hassasiyet)))
+        : DEFAULT_SETTINGS.dokunmatik_hassasiyet,
+    kamera_sarsintisi:
+      typeof src.kamera_sarsintisi === 'boolean'
+        ? src.kamera_sarsintisi
+        : DEFAULT_SETTINGS.kamera_sarsintisi,
   };
 }
 

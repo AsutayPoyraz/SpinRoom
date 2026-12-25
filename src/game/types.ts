@@ -14,7 +14,7 @@ export type GameFlowState =
 
 export type OpponentLevel = 'Kolay' | 'Orta' | 'Zor';
 
-export type GraphicsQuality = 'Düşük' | 'Orta' | 'Yüksek' | 'Ultra';
+export type GraphicsQuality = 'Düşük' | 'Orta' | 'Yüksek' | 'Ultra' | 'Otomatik';
 
 export type Side = 'player' | 'opponent';
 
@@ -27,6 +27,8 @@ export type SpeechMode = 'auto_tts' | 'uploaded_only' | 'subtitle_only';
 export type HitControlMode = 'yardimli' | 'manuel';
 
 export type MatchFormat = 'single' | 'bo3' | 'bo5';
+
+export type RuleMode = 'casual' | 'official';
 
 export type RoomLightingTheme = 'afternoon' | 'sunset' | 'night';
 
@@ -103,16 +105,23 @@ export interface GameSettings {
   karakter_modu: CharacterRenderMode;
   konusma_modu: SpeechMode;
   ses_acik: boolean;
-  ses_seviyesi: number; // 0..100
+  ses_seviyesi: number; // 0..100 (Ana ses)
+  efekt_sesi?: number; // 0..100 (Vuruş / SFX sesi)
+  muzik_sesi?: number; // 0..100 (Ortam / Lo-Fi müziği)
   altyazi_acik: boolean;
   sesli_replik: boolean;
   secili_ses_uri: string;
   iki_fark_sarti: boolean;
+  kural_modu: RuleMode;
   vurus_modu: HitControlMode;
   mac_formati: MatchFormat;
   oda_temasi: RoomLightingTheme;
   masa_temasi: TableTheme;
   kamera_acisi: CameraView;
+  fare_hassasiyet?: number; // 50..200 (%)
+  dokunmatik_kontrol?: 'oto' | 'acik' | 'kapali';
+  dokunmatik_hassasiyet?: number; // 50..200 (%)
+  kamera_sarsintisi?: boolean;
 }
 
 export interface SubtitleState {
@@ -144,8 +153,12 @@ export interface MatchHudSnapshot {
   puan_mesaji: string;
   set_mesaji: string;
   let_tekrar: boolean;
+  kural_modu?: RuleMode;
+  uzatma?: boolean;
   vurus_geri_bildirimi: { label: TimingQuality; seq: number } | null;
   coin_odul?: { granted: number; totalCoins: number; reason: string; rallyBonus: number } | null;
+  coin_odul_bekliyor?: boolean;
+  coin_odul_red?: string | null;
 }
 
 export type ArenaId = 'living_room' | 'rooftop_night' | 'neon_loft' | 'sunny_park';

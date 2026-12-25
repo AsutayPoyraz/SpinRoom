@@ -16,10 +16,13 @@ import {
   computeOpponentAiShot,
   computeServer,
   computeSideCorridorWaypoint,
+  effectiveTwoPointLead,
   evaluateServeBounce,
   evaluateServeEnd,
   getTableSideAt,
   isBallStalledOrInvalid,
+  isDeuceScore,
+  isDiagonalServeValid,
   nextSetInitialServer,
   pickNonRepeatingIndex,
   resolveOutOrFloorWinner,
@@ -256,4 +259,29 @@ test('AI heatmap picks weak column and Kerem adapts returns and serves toward it
   assert.ok(keremShot.aimX > 0.35, 'Kerem should attack weak right column');
   const keremServe = computeOpponentServePlan('kerem', -1, () => 0.2);
   assert.ok(keremServe.aimX < -0.35, 'Kerem should serve to weak left column');
+});
+
+test('official rule mode: deuce detection, forced 2-point lead, diagonal serve, and let toggle', () => {
+  assert.equal(isDeuceScore(9, 10, 11), false);
+  assert.equal(isDeuceScore(10, 10, 11), true);
+  assert.equal(isDeuceScore(12, 11, 11), true);
+  assert.equal(isDeuceScore(4, 4, 5), true);
+
+  assert.equal(effectiveTwoPointLead('official', false), true);
+  assert.equal(effectiveTwoPointLead('casual', false), false);
+  assert.equal(effectiveTwoPointLead('casual', true), true);
+
+  // Diagonal serve validation with small centerline margin
+  assert.equal(isDiagonalServeValid(0.32, -0.28), true);
+  assert.equal(isDiagonalServeValid(-0.35, 0.25), true);
+  assert.equal(isDiagonalServeValid(0.32, 0.30), false);
+  assert.equal(isDiagonalServeValid(-0.32, -0.28), false);
+  assert.equal(isDiagonalServeValid(0.02, 0.35), true);
+
+  // allowLet=false in casual mode skips LET replay
+  assert.equal(evaluateServeBounce('player', 'opponent', 1, 1, true, false), 'ready_return');
+  assert.equal(evaluateServeEnd('player', 1, 1, false, true, false), 'player');
+  // allowLet=true in official mode triggers LET replay
+  assert.equal(evaluateServeBounce('player', 'opponent', 1, 1, true, true), 'let');
+  assert.equal(evaluateServeEnd('player', 1, 1, false, true, true), 'let');
 });

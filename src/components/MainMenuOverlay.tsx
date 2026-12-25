@@ -1,26 +1,32 @@
-import { Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Trophy, User, Users } from 'lucide-react';
+import { Bot, Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Smartphone, Trophy, User, Users } from 'lucide-react';
 import { OPPONENTS } from '../game/data';
 import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
 import { loadTournament, type TournamentProgress } from '../game/tournament';
-import type { MatchFormat, OpponentProfile } from '../game/types';
+import type { MatchFormat, OpponentProfile, RuleMode } from '../game/types';
+import { PWAInstallButton } from './PwaControls';
 
 interface MainMenuOverlayProps {
   selectedOpponent: OpponentProfile;
   targetScore: number;
   matchFormat?: MatchFormat;
+  ruleMode?: RuleMode;
   tournamentProgress?: TournamentProgress;
   profile?: Profile;
   coins?: number;
   onSelectOpponent: (opp: OpponentProfile) => void;
   onChangeTargetScore: (score: number) => void;
   onChangeMatchFormat?: (format: MatchFormat) => void;
+  onChangeRuleMode?: (mode: RuleMode) => void;
   onStartMatch: () => void;
   onOpenEditor: () => void;
   onOpenSettings: () => void;
   onOpenShop?: () => void;
+  onOpenEquipment?: () => void;
   onOpenFreeRoam?: () => void;
+  onStartTraining?: () => void;
   onOpenOnline?: () => void;
+  onOpenPhone?: () => void;
   onReplayIntro: () => void;
   onStartTournament: () => void;
 }
@@ -36,18 +42,23 @@ export function MainMenuOverlay({
   selectedOpponent,
   targetScore,
   matchFormat = 'single',
+  ruleMode = 'casual',
   tournamentProgress,
   profile: profileProp,
   coins = 0,
   onSelectOpponent,
   onChangeTargetScore,
   onChangeMatchFormat,
+  onChangeRuleMode,
   onStartMatch,
   onOpenEditor,
   onOpenSettings,
   onOpenShop,
+  onOpenEquipment,
   onOpenFreeRoam,
+  onStartTraining,
   onOpenOnline,
+  onOpenPhone,
   onReplayIntro,
   onStartTournament,
 }: MainMenuOverlayProps) {
@@ -57,7 +68,7 @@ export function MainMenuOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-20 flex flex-col items-center justify-between gap-4 overflow-y-auto px-3.5 py-4 sm:px-8 sm:py-6 pointer-events-none"
+      className="fixed inset-0 z-20 flex flex-col items-center justify-between gap-4 overflow-y-auto px-3.5 py-4 sm:px-8 sm:py-6 pointer-events-none safe-inset-pad"
       style={{
         background:
           'radial-gradient(ellipse at center, rgba(24, 30, 38, 0.08) 0%, rgba(16, 20, 26, 0.34) 100%)',
@@ -65,6 +76,7 @@ export function MainMenuOverlay({
     >
       {/* Top Right Utility Icons ONLY (no "< ANA MENÜ" on top-left per user instruction) */}
       <div className="w-full flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 pointer-events-auto shrink-0">
+        <PWAInstallButton compact />
         <div
           className="h-9 sm:h-10 px-3 rounded-lg inline-flex items-center gap-1.5 text-amber-200 font-bold text-xs sm:text-sm tabular-nums"
           style={{
@@ -84,6 +96,16 @@ export function MainMenuOverlay({
           >
             <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span>Çevrimiçi 1v1</span>
+          </button>
+        )}
+        {onOpenEquipment && (
+          <button
+            type="button"
+            onClick={onOpenEquipment}
+            className="h-9 sm:h-10 px-3 rounded-lg bg-rose-500/90 hover:bg-rose-400 transition-colors text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+          >
+            <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>Ekipman &amp; Dekor</span>
           </button>
         )}
         {onOpenShop && (
@@ -112,6 +134,22 @@ export function MainMenuOverlay({
         <button type="button" onClick={onReplayIntro} className="h-9 sm:h-10 px-3 rounded-lg bg-black/50 text-xs sm:text-sm text-white cursor-pointer whitespace-nowrap">
           Hikayeyi İzle
         </button>
+        {onOpenPhone && (
+          <button
+            type="button"
+            onClick={onOpenPhone}
+            aria-label="Telefon ve Görevler"
+            title="Telefon / Görevler / Radyo (T)"
+            className="w-10 h-10 rounded-lg flex items-center justify-center text-sky-300 hover:text-sky-200 transition-transform hover:scale-105 cursor-pointer"
+            style={{
+              background: 'rgba(32, 36, 42, 0.72)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+            }}
+          >
+            <Smartphone className="w-5 h-5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenSettings}
@@ -358,6 +396,45 @@ export function MainMenuOverlay({
               })}
             </div>
           )}
+
+          {/* Rule Mode Selector */}
+          {onChangeRuleMode && (
+            <div className="flex items-center gap-1.5 sm:pl-3 sm:ml-1 sm:border-l sm:border-white/15">
+              <span className="text-xs sm:text-sm font-medium text-white/78 mr-0.5">Kural:</span>
+              {(
+                [
+                  { id: 'casual', label: 'Rahat' },
+                  { id: 'official', label: 'Resmi' },
+                ] as const
+              ).map((rm) => {
+                const active = ruleMode === rm.id;
+                return (
+                  <button
+                    key={rm.id}
+                    type="button"
+                    onClick={() => onChangeRuleMode(rm.id)}
+                    aria-pressed={active}
+                    className="px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer"
+                    style={{
+                      background: active
+                        ? rm.id === 'official'
+                          ? 'linear-gradient(180deg, #10b981 0%, #059669 100%)'
+                          : 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)'
+                        : 'rgba(255, 255, 255, 0.08)',
+                      border: active
+                        ? rm.id === 'official'
+                          ? '1px solid rgba(110, 231, 183, 0.9)'
+                          : '1px solid rgba(147, 197, 253, 0.9)'
+                        : '1px solid rgba(255, 255, 255, 0.18)',
+                      color: active ? '#ffffff' : 'rgba(255, 255, 255, 0.86)',
+                    }}
+                  >
+                    {rm.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Compact Tournament Ladder Strip */}
@@ -425,6 +502,22 @@ export function MainMenuOverlay({
           >
             <Footprints className="w-4 h-4 text-emerald-300" />
             <span>Evde Gezin</span>
+          </button>
+        )}
+
+        {onStartTraining && (
+          <button
+            type="button"
+            onClick={onStartTraining}
+            className="flex items-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold text-sky-100 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            style={{
+              background: 'rgba(12, 74, 110, 0.86)',
+              border: '1px solid rgba(56, 189, 248, 0.55)',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <Bot className="w-4 h-4 text-sky-300" />
+            <span>Antrenman</span>
           </button>
         )}
 

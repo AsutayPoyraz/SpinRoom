@@ -10,6 +10,8 @@ import type { ProceduralTexturePack } from './textures';
 
 import type { RoomLightingTheme } from './types';
 import { ROOM_LIGHTING_THEMES } from './data';
+import { getBladeConfig, getRubberConfig, type BladeId, type RubberId } from './equipmentConfig';
+import type { DecorationStorageState, RugStyle } from './decorations';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -25,6 +27,9 @@ export interface RoomBuildResult {
   setDrawerOpen?: (amount: number) => void;
   setDrawerRacketsVisible?: (playerVis: boolean, oppVis: boolean) => void;
   setDrawerPlayerRacketStyle?: (styleIndex: number) => void;
+  setDrawerEquipment?: (ownedBlades: BladeId[], equippedBlade: BladeId, equippedRubber: RubberId) => void;
+  applyDecorations?: (state: DecorationStorageState) => void;
+  updateWallClock?: (date: Date) => void;
   applyTheme: (theme: RoomLightingTheme) => void;
   dispose: () => void;
 }
@@ -879,23 +884,31 @@ export function buildModernRoom(
   drawerHandle.position.set(-0.31, 0.01, 0);
   drawerGroup.add(drawerHandle);
 
-  const makeDrawerRacket = (zPos: number, bladeColor: number) => {
+  const makeDrawerRacket = (zPos: number, bladeColor: number, handleColor = 0x563922) => {
     const rg = new THREE.Group();
     rg.position.set(-0.06, -0.01, zPos);
     rg.rotation.set(0, Math.PI / 2, Math.PI / 2);
     const blade = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 16)),
-      trackMat(new THREE.MeshStandardMaterial({ color: bladeColor, roughness: 0.45 })),
+      trackMat(new THREE.MeshStandardMaterial({ color: bladeColor, roughness: 0.42 })),
     );
     blade.position.y = 0.08;
-    const hdl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.095, 0.018)), darkWoodMat);
+    const hdl = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.026, 0.095, 0.018)),
+      trackMat(new THREE.MeshStandardMaterial({ color: handleColor, roughness: 0.56 })),
+    );
     hdl.position.y = -0.02;
     rg.add(blade, hdl);
     return rg;
   };
-  const drawerPlayerRacket = makeDrawerRacket(-0.18, 0xb91c1c);
-  const drawerOppRacket = makeDrawerRacket(0.18, 0x1d4ed8);
-  drawerGroup.add(drawerPlayerRacket, drawerOppRacket);
+  const drawerPlayerRacket = makeDrawerRacket(-0.28, 0xb91c1c);
+  const drawerOppRacket = makeDrawerRacket(0.28, 0x1d4ed8);
+  const drawerExtraSlots = [
+    makeDrawerRacket(-0.09, 0x334155, 0x0f172a),
+    makeDrawerRacket(0.09, 0x854d27, 0x1e3a8a),
+  ];
+  drawerExtraSlots.forEach((r) => { r.visible = false; });
+  drawerGroup.add(drawerPlayerRacket, drawerOppRacket, ...drawerExtraSlots);
   sideboardGroup.add(drawerGroup);
   group.add(sideboardGroup);
 
@@ -914,6 +927,175 @@ export function buildModernRoom(
         styleIndex === 2 ? 0x1d4ed8 : styleIndex === 1 ? 0x9a3412 : 0xb91c1c,
       );
     }
+  };
+  const setDrawerEquipment = (
+    ownedBlades: BladeId[],
+    equippedBlade: BladeId,
+    equippedRubber: RubberId,
+  ): void => {
+    const eqRubber = getRubberConfig(equippedRubber);
+    const eqBlade = getBladeConfig(equippedBlade);
+    const pBladeMesh = drawerPlayerRacket.children[0] as THREE.Mesh | undefined;
+    const pHdlMesh = drawerPlayerRacket.children[1] as THREE.Mesh | undefined;
+    if (pBladeMesh?.material instanceof THREE.MeshStandardMaterial) {
+      pBladeMesh.material.color.setHex(eqRubber.rubberHex);
+    }
+    if (pHdlMesh?.material instanceof THREE.MeshStandardMaterial) {
+      pHdlMesh.material.color.setHex(eqBlade.handleHex);
+    }
+    const others = ownedBlades.filter((b) => b !== equippedBlade);
+    drawerExtraSlots.forEach((slot, idx) => {
+      const bId = others[idx];
+      slot.visible = Boolean(bId);
+      if (bId) {
+        const cfg = getBladeConfig(bId);
+        const bMesh = slot.children[0] as THREE.Mesh | undefined;
+        const hMesh = slot.children[1] as THREE.Mesh | undefined;
+        if (bMesh?.material instanceof THREE.MeshStandardMaterial) {
+          bMesh.material.color.setHex(cfg.woodHex);
+        }
+        if (hMesh?.material instanceof THREE.MeshStandardMaterial) {
+          hMesh.material.color.setHex(cfg.handleHex);
+        }
+      }
+    });
+  };
+
+  // =========================================================================
+  // EV DEKORASYONLARI (Minimal Duvar Saati, Komodin Lambası, Halı Desenleri)
+  // =========================================================================
+  const wallClockGroup = new THREE.Group();
+  wallClockGroup.name = 'decoWallClock';
+  wallClockGroup.position.set(4.11, 2.15, -3.95);
+  wallClockGroup.visible = false;
+  const clockRim = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 0.04, 28)),
+    darkMetalMat,
+  );
+  clockRim.rotation.z = Math.PI / 2;
+  wallClockGroup.add(clockRim);
+  const clockFace = new THREE.Mesh(
+    trackGeo(new THREE.CircleGeometry(0.21, 28)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 })),
+  );
+  clockFace.rotation.y = -Math.PI / 2;
+  clockFace.position.x = -0.022;
+  wallClockGroup.add(clockFace);
+  const hourHandPivot = new THREE.Group();
+  hourHandPivot.position.x = -0.028;
+  const hourHand = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.01, 0.11, 0.014)),
+    darkMetalMat,
+  );
+  hourHand.position.y = 0.045;
+  hourHandPivot.add(hourHand);
+  wallClockGroup.add(hourHandPivot);
+  const minHandPivot = new THREE.Group();
+  minHandPivot.position.x = -0.032;
+  const minHand = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.008, 0.16, 0.009)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.4 })),
+  );
+  minHand.position.y = 0.07;
+  minHandPivot.add(minHand);
+  wallClockGroup.add(minHandPivot);
+  group.add(wallClockGroup);
+
+  const sideboardLampGroup = new THREE.Group();
+  sideboardLampGroup.name = 'decoSideboardLamp';
+  sideboardLampGroup.position.set(3.84, 0.81, -1.78);
+  sideboardLampGroup.visible = false;
+  const sbBase = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.07, 0.09, 0.04, 16)),
+    darkMetalMat,
+  );
+  sbBase.position.y = 0.02;
+  const sbStem = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.24, 12)),
+    handleMat,
+  );
+  sbStem.position.y = 0.15;
+  const sbShade = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.08, 0.13, 0.16, 18, 1, true)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.65,
+        side: THREE.DoubleSide,
+      }),
+    ),
+  );
+  sbShade.position.y = 0.31;
+  sideboardLampGroup.add(sbBase, sbStem, sbShade);
+  group.add(sideboardLampGroup);
+
+  let activeRugStyle: RugStyle = 'classic';
+  let activeRugTex: THREE.CanvasTexture | null = null;
+
+  const buildRugTexture = (style: Exclude<RugStyle, 'classic'>): THREE.CanvasTexture => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 384;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      if (style === 'geometric') {
+        ctx.fillStyle = '#e7e0d4';
+        ctx.fillRect(0, 0, 512, 384);
+        ctx.strokeStyle = '#1e3a5f';
+        ctx.lineWidth = 10;
+        for (let x = -384; x < 640; x += 64) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + 256, 384);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = '#c29362';
+        ctx.lineWidth = 14;
+        ctx.strokeRect(18, 18, 476, 348);
+      } else {
+        ctx.fillStyle = '#0f4c45';
+        ctx.fillRect(0, 0, 512, 384);
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(24, 24, 464, 336);
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(48, 48, 416, 288);
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+
+  const applyDecorations = (state: DecorationStorageState): void => {
+    wallClockGroup.visible = state.enabledIds.includes('wall_clock');
+    sideboardLampGroup.visible = state.enabledIds.includes('sideboard_lamp');
+    if (state.rugStyle !== activeRugStyle) {
+      activeRugStyle = state.rugStyle;
+      if (activeRugTex) {
+        activeRugTex.dispose();
+        activeRugTex = null;
+      }
+      if (state.rugStyle === 'classic') {
+        rugMat.map = null;
+        rugMat.color.setHex(0xc4baaa);
+      } else {
+        activeRugTex = buildRugTexture(state.rugStyle);
+        rugMat.map = activeRugTex;
+        rugMat.color.setHex(0xffffff);
+      }
+      rugMat.needsUpdate = true;
+    }
+  };
+
+  const updateWallClock = (date: Date): void => {
+    if (!wallClockGroup.visible) return;
+    const mins = date.getMinutes() + date.getSeconds() / 60;
+    const hrs = (date.getHours() % 12) + mins / 60;
+    minHandPivot.rotation.x = -(mins / 60) * Math.PI * 2;
+    hourHandPivot.rotation.x = -(hrs / 12) * Math.PI * 2;
   };
 
   // =========================================================================
@@ -1386,8 +1568,15 @@ export function buildModernRoom(
     setDrawerOpen,
     setDrawerRacketsVisible,
     setDrawerPlayerRacketStyle,
+    setDrawerEquipment,
+    applyDecorations,
+    updateWallClock,
     applyTheme,
     dispose: () => {
+      if (activeRugTex) {
+        activeRugTex.dispose();
+        activeRugTex = null;
+      }
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       extraTextures.forEach((t) => t.dispose());

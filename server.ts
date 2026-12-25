@@ -7,6 +7,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { RoomManager } from './server/roomManager';
 import {
   MAX_MSG_BYTES,
+  ONLINE_EMOTES,
   WS_PATH,
   validateClientMessage,
   type ServerToClientMessage,
@@ -24,8 +25,10 @@ app.use(express.json({ limit: '16kb' }));
 const roomManager = new RoomManager();
 const sockets = new Map<string, WebSocket>();
 const rateState = new Map<string, { count: number; resetAt: number }>();
+const emoteRateState = new Map<string, number>();
 
 const MAX_MSGS_PER_SEC = 90;
+const EMOTE_COOLDOWN_MS = 1400;
 
 function send(ws: WebSocket | undefined, msg: ServerToClientMessage): void {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -65,6 +68,14 @@ function allowRate(playerId: string): boolean {
   }
   if (cur.count >= MAX_MSGS_PER_SEC) return false;
   cur.count += 1;
+  return true;
+}
+
+function allowEmoteRate(playerId: string): boolean {
+  const now = Date.now();
+  const last = emoteRateState.get(playerId) ?? 0;
+  if (now - last < EMOTE_COOLDOWN_MS) return false;
+  emoteRateState.set(playerId, now);
   return true;
 }
 
@@ -115,7 +126,14 @@ wss.on('connection', (ws) => {
         send(ws, { type: 'room:list', rooms: roomManager.listPublicRooms() });
         break;
       case 'room:create': {
-        const res = roomManager.createRoom(playerId, msg.name, msg.targetScore);
+        const res = roomManager.createRoom(
+          playerId,
+          msg.name,
+          msg.targetScore,
+          Boolean(msg.equalRackets),
+          msg.ruleMode === 'official' ? 'official' : 'casual',
+          msg.winnerStays ?? true,
+        );
         if (!res.ok) {
           send(ws, { type: 'error', message: res.error });
           return;
@@ -135,6 +153,19 @@ wss.on('connection', (ws) => {
         broadcastRoomList();
         break;
       }
+      case 'room:quick_match': {
+        const res = roomManager.quickMatch(playerId, msg.name);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        send(ws, { type: 'room:joined', room: res.room, role: res.role });
+        if (!res.created) {
+          broadcastRoom(res.memberIds, { type: 'room:update', room: res.room }, playerId);
+        }
+        broadcastRoomList();
+        break;
+      }
       case 'room:ready': {
         const res = roomManager.setReady(playerId, msg.ready);
         if (!res) return;
@@ -151,6 +182,31 @@ wss.on('connection', (ws) => {
         broadcastRoomList();
         break;
       }
+      case 'room:emote': {
+        const membership = roomManager.getRoomByPlayer(playerId);
+        if (!membership) return;
+        if (!allowEmoteRate(playerId)) {
+          send(ws, { type: 'error', message: 'Çok hızlı ifade gönderiyorsun, biraz bekle.' });
+          return;
+        }
+        const player = membership.room.players.find((p) => p.id === playerId);
+        const def = ONLINE_EMOTES.find((e) => e.slot === msg.slot);
+        if (!player || !def) return;
+        broadcastRoom(membership.memberIds, {
+          type: 'room:emote',
+          emote: {
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            playerId,
+            name: player.name,
+            role: membership.role,
+            slot: def.slot,
+            icon: def.icon,
+            text: def.text,
+            ts: Date.now(),
+          },
+        });
+        break;
+      }
       case 'room:leave': {
         const res = roomManager.leaveRoom(playerId);
         send(ws, { type: 'room:left' });
@@ -163,7 +219,9 @@ wss.on('connection', (ws) => {
       }
       case 'match:paddle': {
         const membership = roomManager.getRoomByPlayer(playerId);
-        if (!membership || membership.room.status !== 'playing') return;
+        if (!membership || membership.room.status !== 'playing' || membership.role === 'spectator') {
+          return;
+        }
         broadcastRoom(
           membership.memberIds,
           { type: 'match:paddle', from: membership.role, payload: msg.payload },
@@ -174,19 +232,44 @@ wss.on('connection', (ws) => {
       case 'match:snapshot': {
         const membership = roomManager.getRoomByPlayer(playerId);
         if (!membership || membership.role !== 'host') return;
-        if (msg.payload.phase === 'bitti') {
-          roomManager.markEnded(playerId);
-        }
+        roomManager.recordSnapshot(playerId, msg.payload);
         broadcastRoom(
           membership.memberIds,
           { type: 'match:snapshot', payload: msg.payload },
           playerId,
         );
+        if (msg.payload.phase === 'bitti') {
+          const outcome = roomManager.markEnded(playerId, msg.payload.winner, msg.payload);
+          if (outcome.ok) {
+            for (const claim of outcome.claims) {
+              send(sockets.get(claim.playerId), { type: 'reward:claim', claim });
+            }
+          } else if (outcome.rejectedPlayerIds.length > 0 && outcome.reason) {
+            for (const targetId of outcome.rejectedPlayerIds) {
+              send(sockets.get(targetId), {
+                type: 'reward:rejected',
+                matchId: outcome.matchId,
+                reason: outcome.reason,
+              });
+            }
+          }
+        }
+        break;
+      }
+      case 'match:claim_reward': {
+        const res = roomManager.claimReward(playerId, msg.matchId);
+        if (res.ok) {
+          send(ws, { type: 'reward:claim', claim: res.claim });
+        } else {
+          send(ws, { type: 'reward:rejected', matchId: res.matchId, reason: res.reason });
+        }
         break;
       }
       case 'match:action': {
         const membership = roomManager.getRoomByPlayer(playerId);
-        if (!membership || membership.room.status !== 'playing') return;
+        if (!membership || membership.room.status !== 'playing' || membership.role === 'spectator') {
+          return;
+        }
         broadcastRoom(
           membership.memberIds,
           { type: 'match:action', from: membership.role, action: msg.action },
@@ -197,7 +280,9 @@ wss.on('connection', (ws) => {
       case 'match:rematch': {
         const res = roomManager.rematch(playerId);
         if (!res) return;
+        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
         broadcastRoom(res.memberIds, { type: 'match:start', room: res.room });
+        broadcastRoomList();
         break;
       }
     }
@@ -206,6 +291,7 @@ wss.on('connection', (ws) => {
   const handleDisconnect = () => {
     sockets.delete(playerId);
     rateState.delete(playerId);
+    emoteRateState.delete(playerId);
     const res = roomManager.leaveRoom(playerId);
     if (res && res.room) {
       broadcastRoom(res.remainingIds, { type: 'peer:left', name: res.removedName });

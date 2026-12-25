@@ -1,9 +1,15 @@
 import { CAMERA_LABELS, CAMERA_VIEWS } from '../game/data';
 import { useEffect, useState } from 'react';
-import { HelpCircle, Pause,
-  Camera, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { HelpCircle, Maximize2, Minimize2, Pause,
+  Camera, RotateCcw, Smartphone, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { MatchStatsPanel } from './MatchStatsPanel';
 import { Subtitle } from './Subtitle';
+import {
+  ONLINE_EMOTES,
+  type EmoteSlot,
+  type NetEmoteEvent,
+  type NetRole,
+} from '../game/networkTypes';
 import type { MatchStats } from '../game/matchStats';
 import type {
   CharacterData,
@@ -13,6 +19,16 @@ import type {
   OpponentProfile,
   ScreenMode,
 } from '../game/types';
+
+export interface OnlineMatchHudInfo {
+  roomCode: string;
+  rttMs: number | null;
+  opponentName: string;
+  hostName?: string;
+  role: NetRole | null;
+  spectatorCount?: number;
+  winnerStays?: boolean;
+}
 
 interface MatchHudOverlayProps {
   mode: ScreenMode;
@@ -32,7 +48,12 @@ interface MatchHudOverlayProps {
   onServeNow: () => void;
   onJuggle: () => void;
   onOpenSettings: () => void;
-  onlineInfo?: { roomCode: string; rttMs: number | null; opponentName: string } | null;
+  onlineInfo?: OnlineMatchHudInfo | null;
+  onlineEmotes?: NetEmoteEvent[];
+  onSendEmote?: (slot: EmoteSlot) => void;
+  touchUiActive?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 const QUALITY_LEVELS: GraphicsQuality[] = ['Düşük', 'Orta', 'Yüksek', 'Ultra'];
@@ -91,8 +112,24 @@ export function MatchHudOverlay({
   onJuggle,
   onOpenSettings,
   onlineInfo,
+  onlineEmotes = [],
+  onSendEmote,
+  touchUiActive = false,
+  isFullscreen = false,
+  onToggleFullscreen,
 }: MatchHudOverlayProps) {
   const [showHelp, setShowHelp] = useState(false);
+  const [hideRotateHint, setHideRotateHint] = useState(false);
+  const [isPortraitMobile, setIsPortraitMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth && window.innerWidth < 640 : false,
+  );
+  useEffect(() => {
+    const check = () => {
+      setIsPortraitMobile(window.innerHeight > window.innerWidth && window.innerWidth < 640);
+    };
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
   const cycleCamera = () => {
     const i = CAMERA_VIEWS.indexOf(settings.kamera_acisi);
     onChangeSettings({ ...settings, kamera_acisi: CAMERA_VIEWS[(i + 1) % CAMERA_VIEWS.length] });
@@ -109,16 +146,27 @@ export function MatchHudOverlay({
   const showVictoryModal = mode === 'gameover' || hud.faz === 'bitti';
   const showPauseModal = mode === 'paused' && !showVictoryModal;
   const playerWon = hud.kazanan === 'player';
+  const isSpectator = onlineInfo?.role === 'spectator';
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none">
-      {/* Top-Center Compact Glass Scoreboard (Strictly top: 16px, never clipped!) */}
-      <header className="absolute top-4 inset-x-0 flex flex-col items-center px-2 sm:px-3">
+    <div className="fixed inset-0 z-20 pointer-events-none safe-inset-pad">
+      {/* Top Scoreboard: centered on portrait (<sm) and desktop (>=lg), left-aligned on landscape phones (sm..lg) so it never overlaps top-right utility buttons */}
+      <header className="absolute top-3 lg:top-4 inset-x-0 flex flex-col items-center sm:items-start sm:pl-3 lg:items-center lg:pl-0 px-2 sm:px-3 pointer-events-none">
         {onlineInfo && (
-          <div className="mb-1.5 px-3 py-0.5 rounded-full bg-slate-900/80 border border-sky-400/40 text-[11px] font-semibold text-sky-200 inline-flex items-center gap-2 tabular-nums">
+          <div className="mb-1.5 px-3 py-0.5 rounded-full bg-slate-900/80 border border-sky-400/40 text-[11px] font-semibold text-sky-200 inline-flex flex-wrap items-center justify-center gap-2 tabular-nums">
             <span>Online · {onlineInfo.roomCode}</span>
             <span className="text-white/40">|</span>
-            <span>vs {onlineInfo.opponentName}</span>
+            <span>
+              {isSpectator
+                ? `İzleyici (${onlineInfo.hostName ?? 'Ev Sahibi'} vs ${onlineInfo.opponentName})`
+                : `vs ${onlineInfo.opponentName}`}
+            </span>
+            {(onlineInfo.spectatorCount ?? 0) > 0 && (
+              <>
+                <span className="text-white/40">|</span>
+                <span className="text-amber-300">{onlineInfo.spectatorCount} izleyici</span>
+              </>
+            )}
             <span className="text-white/40">|</span>
             <span className="text-emerald-300">
               {onlineInfo.rttMs !== null ? `${onlineInfo.rttMs} ms` : '...'}
@@ -208,6 +256,28 @@ export function MatchHudOverlay({
           }}
         >
           <span>Hedef: {hud.hedef_skor}</span>
+          <span className="text-white/35">|</span>
+          <span
+            className={
+              (hud.kural_modu ?? settings.kural_modu) === 'official'
+                ? 'text-emerald-300 font-bold'
+                : 'text-sky-200/90'
+            }
+          >
+            {(hud.kural_modu ?? settings.kural_modu) === 'official' ? 'Resmi' : 'Rahat'}
+          </span>
+          {hud.uzatma && (hud.kural_modu ?? settings.kural_modu) === 'official' && (
+            <>
+              <span className="text-white/35">|</span>
+              <span className="text-amber-300 font-extrabold tracking-wide">UZATMA</span>
+            </>
+          )}
+          {hud.let_tekrar && (
+            <>
+              <span className="text-white/35">|</span>
+              <span className="text-rose-300 font-extrabold tracking-wide">LET</span>
+            </>
+          )}
           {hud.mac_formati !== 'single' && (
             <>
               <span className="text-white/35">|</span>
@@ -219,8 +289,8 @@ export function MatchHudOverlay({
         </div>
       </header>
 
-      {/* Top-Right Compact Utility Buttons (drops below scoreboard on mobile so it never overlaps) */}
-      <div className="absolute top-[92px] sm:top-4 right-3 sm:right-4 flex items-center gap-2 pointer-events-auto">
+      {/* Top-Right Compact Utility Buttons (drops below scoreboard on portrait mobile, compact row on landscape phones) */}
+      <div className="absolute top-[92px] sm:top-3 lg:top-4 right-3 lg:right-4 flex items-center gap-1.5 lg:gap-2 pointer-events-auto">
         <button
           type="button"
           onClick={(e) => {
@@ -285,6 +355,24 @@ export function MatchHudOverlay({
         >
           <Camera className="w-4 h-4" />
         </button>
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleFullscreen();
+            }}
+            aria-label={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran'}
+            title={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran'}
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-white/90 hover:text-white cursor-pointer"
+            style={{
+              background: 'rgba(28, 34, 42, 0.78)',
+              border: '1px solid rgba(255, 255, 255, 0.18)',
+            }}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+        )}
         <button
           type="button"
           onClick={(e) => {
@@ -375,8 +463,53 @@ export function MatchHudOverlay({
         </div>
       )}
 
+      {/* Online Emote / Chat Bubbles */}
+      {onlineInfo && onlineEmotes.length > 0 && (
+        <div className="absolute left-3 sm:left-4 top-28 sm:top-20 flex flex-col gap-1.5 pointer-events-none max-w-[260px]">
+          {onlineEmotes.slice(-4).map((em) => (
+            <div
+              key={em.id}
+              className="px-3 py-1.5 rounded-2xl text-xs text-white shadow-lg flex items-center gap-2 backdrop-blur-md"
+              style={{
+                background: 'rgba(18, 25, 36, 0.86)',
+                border: '1px solid rgba(96, 178, 255, 0.45)',
+              }}
+            >
+              <span className="text-base leading-none">{em.icon}</span>
+              <span className="min-w-0 truncate">
+                <strong className="text-amber-300 mr-1">{em.name}:</strong>
+                {em.text}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Online 1-4 Emote Quick Bar */}
+      {onlineInfo && onSendEmote && mode === 'playing' && (
+        <div className="absolute bottom-3 right-3 sm:right-4 pointer-events-auto flex items-center gap-1.5">
+          {ONLINE_EMOTES.map((em) => (
+            <button
+              key={em.slot}
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSendEmote(em.slot);
+              }}
+              title={`[${em.slot}] ${em.text}`}
+              className="h-9 px-2.5 rounded-xl bg-black/65 hover:bg-black/85 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer active:scale-95"
+            >
+              <span className="text-[10px] text-sky-300 font-mono">{em.slot}</span>
+              <span>{em.icon}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Subtle, small translucent serve hint (NO big blocking button over racket!) */}
       {mode === 'playing' &&
+        !touchUiActive &&
+        !isSpectator &&
         hud.faz === 'servis' &&
         hud.servis_kimde === 'player' &&
         !hud.altyazi?.active && (
@@ -401,17 +534,29 @@ export function MatchHudOverlay({
       {/* Post-Point Speaker Subtitle Bar (Responsive wrap, zero horizontal overflow) */}
       {hud.altyazi?.active && <Subtitle speaker={hud.altyazi.speaker} text={hud.altyazi.text} />}
 
-      {/* Mobile Touch Hit/Serve Button + Drag Hint (sm:hidden so desktop layout stays clean) */}
-      {mode === 'playing' && (
+      {/* Mobile Portrait Landscape Suggestion (dismissible) */}
+      {mode === 'playing' && touchUiActive && isPortraitMobile && !hideRotateHint && (
+        <div className="absolute top-[134px] left-1/2 -translate-x-1/2 pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/85 border border-sky-400/40 text-[11px] text-sky-100 whitespace-nowrap shadow-lg">
+          <Smartphone className="w-3.5 h-3.5 text-sky-300 rotate-90 shrink-0" />
+          <span>Yatay mod daha geniş görüş sağlar</span>
+          <button
+            type="button"
+            onClick={() => setHideRotateHint(true)}
+            className="text-white/70 hover:text-white font-bold px-1 cursor-pointer"
+            aria-label="İpucunu gizle"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Touch Hit/Serve Button + Swipe Spin Hint (shown on touch devices even in landscape) */}
+      {mode === 'playing' && !isSpectator && (
         <>
           <div
-            className="sm:hidden absolute bottom-4 left-3 px-2.5 py-1 rounded-md text-[11px] font-medium text-white/85 pointer-events-none"
-            style={{
-              background: 'rgba(18, 22, 28, 0.72)',
-              border: '1px solid rgba(255, 255, 255, 0.14)',
-            }}
+            className={`${touchUiActive ? 'block' : 'sm:hidden'} absolute bottom-4 left-3.5 px-2.5 py-1 rounded-md text-[11px] font-medium text-white/85 pointer-events-none bg-slate-950/75 border border-white/15`}
           >
-            Parmağını sürükle: Raket
+            Parmağını kaydır: Raket · Hızlı kaydır: Falso &amp; Vuruş
           </div>
           <button
             type="button"
@@ -421,14 +566,12 @@ export function MatchHudOverlay({
               e.stopPropagation();
               onServeNow();
             }}
-            className="sm:hidden absolute bottom-4 right-4 w-20 h-16 rounded-2xl flex items-center justify-center text-sm font-extrabold tracking-wide text-white active:scale-95 pointer-events-auto select-none touch-none"
+            className={`${touchUiActive ? 'flex' : 'flex sm:hidden'} absolute ${onlineInfo ? 'bottom-14' : 'bottom-4'} right-4 w-20 h-16 rounded-2xl items-center justify-center text-sm font-extrabold tracking-wide text-white active:scale-95 pointer-events-auto select-none touch-none border border-white/35 shadow-2xl cursor-pointer`}
             style={{
               background:
                 hud.faz === 'servis' && hud.servis_kimde === 'player'
                   ? 'linear-gradient(180deg, #10b981 0%, #059669 100%)'
                   : 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)',
-              border: '1px solid rgba(255, 255, 255, 0.35)',
-              boxShadow: '0 8px 22px rgba(0, 0, 0, 0.42)',
             }}
           >
             {hud.faz === 'servis' && hud.servis_kimde === 'player' ? 'SERVİS' : 'VUR'}
@@ -437,7 +580,7 @@ export function MatchHudOverlay({
       )}
 
       {/* Quiet flat control hint tucked cleanly in BOTTOM-LEFT corner */}
-      {mode === 'playing' && (
+      {mode === 'playing' && !touchUiActive && (
         <div
           className="hidden sm:block absolute bottom-3 left-4 px-2.5 py-1 rounded-md text-[11px] font-medium text-white/90 tracking-wide whitespace-nowrap"
           style={{
@@ -445,12 +588,14 @@ export function MatchHudOverlay({
             border: '1px solid rgba(255, 255, 255, 0.14)',
           }}
         >
-          Fare / A-D Raket · Tık / Space Servis &amp; Vuruş · Esc Duraklat
+          {isSpectator
+            ? 'Koltuktan İzleyici Modu · C Kamera · 1–4 İfade · Esc Duraklat'
+            : 'Fare / A-D Raket · Tık / Space Servis & Vuruş · Esc Duraklat'}
         </div>
       )}
 
       {/* Pause Modal with 1-Click Reset, Master SFX Volume, and Quality Selector */}
-      {mode === 'playing' && hud.sektirme_hazir && (
+      {mode === 'playing' && !isSpectator && hud.sektirme_hazir && (
         <button
           type="button"
           onClick={(e) => {
@@ -655,6 +800,16 @@ export function MatchHudOverlay({
                 )}
               </div>
             )}
+            {!hud.coin_odul && hud.coin_odul_bekliyor && (
+              <div className="mt-3 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-200 font-semibold text-xs">
+                Sunucu ödül onayı doğrulanıyor...
+              </div>
+            )}
+            {!hud.coin_odul && hud.coin_odul_red && (
+              <div className="mt-3 inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-rose-500/15 border border-rose-400/35 text-rose-200 font-semibold text-xs">
+                {hud.coin_odul_red}
+              </div>
+            )}
 
             <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">
@@ -697,19 +852,35 @@ export function MatchHudOverlay({
               >
                 Menüye Dön
               </button>
-              <button
-                type="button"
-                data-start="true"
-                onClick={onRestart}
-                className="flex-1 py-2.5 rounded-xl font-bold text-white cursor-pointer hover:brightness-110"
-                style={{
-                  background: 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)',
-                  border: '1px solid rgba(147, 197, 253, 0.8)',
-                }}
-              >
-                {restartLabel ?? 'Tekrar Oyna'}
-              </button>
+              {(!onlineInfo ||
+                onlineInfo.role === 'host' ||
+                (onlineInfo.role === 'guest' && playerWon)) && (
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={onRestart}
+                  className="flex-1 py-2.5 rounded-xl font-bold text-white cursor-pointer hover:brightness-110"
+                  style={{
+                    background: 'linear-gradient(180deg, #3b82f6 0%, #2563eb 100%)',
+                    border: '1px solid rgba(147, 197, 253, 0.8)',
+                  }}
+                >
+                  {restartLabel ??
+                    (onlineInfo?.winnerStays && (onlineInfo.spectatorCount ?? 0) > 0
+                      ? 'Sonraki Maç (Kazanan Kalır)'
+                      : 'Tekrar Oyna')}
+                </button>
+              )}
             </div>
+            {onlineInfo &&
+              (onlineInfo.role === 'spectator' ||
+                (onlineInfo.role === 'guest' && !playerWon)) && (
+                <p className="mt-2.5 text-xs text-sky-300/90">
+                  {onlineInfo.winnerStays && (onlineInfo.spectatorCount ?? 0) > 0
+                    ? 'Kazanan Kalır rotasyonu bekleniyor...'
+                    : 'Maç kurucusu yeni eli başlattığında devam edilecek.'}
+                </p>
+              )}
           </div>
         </div>
       )}

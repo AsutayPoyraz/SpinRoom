@@ -102,7 +102,14 @@ export function spinPairToOmega(spinX: number, spinZ: number, travelDirZ = -1): 
  * Yerçekimi, 3D vektörel Magnus spin sapması ve üstel hava direnci.
  * `pos` ve `vel` yerinde güncellenir.
  */
-export function integrateBall(pos: Vec3, vel: Vec3, spinZ: number, dt: number, spinX = 0): void {
+export function integrateBall(
+  pos: Vec3,
+  vel: Vec3,
+  spinZ: number,
+  dt: number,
+  spinX = 0,
+  magnusMult = 1,
+): void {
   const omega = spinPairToOmega(spinX, spinZ, vel.z <= 0 ? -1 : 1);
   const magnus = computeMagnusAccel(omega, vel);
   // Geriye dönük düşük hızlı testlerle tutarlılık için yanal ve dikey alt sınırı koru
@@ -114,9 +121,9 @@ export function integrateBall(pos: Vec3, vel: Vec3, spinZ: number, dt: number, s
   const sideAccel =
     Math.abs(magnus.x) > Math.abs(spinZ * 0.55) ? magnus.x : spinZ * 0.55;
 
-  vel.y += (GRAVITY + blendedMagnusY) * dt;
-  vel.x += sideAccel * dt;
-  vel.z += magnus.z * dt * 0.35;
+  vel.y += (GRAVITY + blendedMagnusY * magnusMult) * dt;
+  vel.x += sideAccel * magnusMult * dt;
+  vel.z += magnus.z * magnusMult * dt * 0.35;
 
   const drag = Math.exp(-AIR_DRAG_RATE * dt);
   vel.x *= drag;
