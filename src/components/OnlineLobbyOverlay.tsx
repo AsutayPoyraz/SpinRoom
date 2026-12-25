@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { Check, Copy, Eye, Play, RefreshCw, Users, Wifi, WifiOff, X, Zap } from 'lucide-react';
+import { Check, Copy, Eye, Mic, MicOff, Play, RefreshCw, Users, Volume2, VolumeX, Wifi, WifiOff, X, Zap } from 'lucide-react';
+import {
+  DEFAULT_PARTY_MODIFIERS,
+  countActivePartyModifiers,
+  listActivePartyLabels,
+  type PartyModifiers,
+} from '../game/partyModifiers';
 import {
   ONLINE_EMOTES,
   type EmoteSlot,
@@ -8,6 +14,9 @@ import {
   type NetRoomState,
   type NetRoomSummary,
 } from '../game/networkTypes';
+import type { DoublesTeam, RoomMode } from '../game/doublesRules';
+import { formatPttKeyLabel, type VoiceChatState } from '../game/voiceChat';
+import { PartyModifiersBar } from './PartyModifiersBar';
 
 interface OnlineLobbyOverlayProps {
   connected: boolean;
@@ -24,7 +33,11 @@ interface OnlineLobbyOverlayProps {
     equalRackets: boolean,
     ruleMode: 'casual' | 'official',
     winnerStays: boolean,
+    partyModifiers: PartyModifiers,
+    roomMode: RoomMode,
   ) => void;
+  onChangeTeam?: (team: DoublesTeam) => void;
+  onChangeModifiers?: (modifiers: PartyModifiers) => void;
   onJoinRoom: (code: string) => void;
   onQuickMatch: () => void;
   onRefreshRooms: () => void;
@@ -32,6 +45,10 @@ interface OnlineLobbyOverlayProps {
   onStartMatch: () => void;
   onLeaveRoom: () => void;
   onSendEmote?: (slot: EmoteSlot) => void;
+  voiceState?: VoiceChatState | null;
+  pttKey?: string;
+  onToggleVoice?: () => void;
+  onToggleMutePeer?: (peerId: string) => void;
   onClose: () => void;
 }
 
@@ -48,6 +65,8 @@ export function OnlineLobbyOverlay({
   emotes = [],
   onChangeName,
   onCreateRoom,
+  onChangeTeam,
+  onChangeModifiers,
   onJoinRoom,
   onQuickMatch,
   onRefreshRooms,
@@ -55,19 +74,32 @@ export function OnlineLobbyOverlay({
   onStartMatch,
   onLeaveRoom,
   onSendEmote,
+  voiceState,
+  pttKey,
+  onToggleVoice,
+  onToggleMutePeer,
   onClose,
 }: OnlineLobbyOverlayProps) {
   const [joinCode, setJoinCode] = useState('');
   const [targetScore, setTargetScore] = useState(11);
   const [equalRackets, setEqualRackets] = useState(false);
   const [ruleMode, setRuleMode] = useState<'casual' | 'official'>('casual');
+  const [roomMode, setRoomMode] = useState<RoomMode>('singles');
   const [winnerStays, setWinnerStays] = useState(true);
+  const [draftModifiers, setDraftModifiers] = useState<PartyModifiers>({ ...DEFAULT_PARTY_MODIFIERS });
   const [copied, setCopied] = useState(false);
 
+  const isDoublesRoom = currentRoom?.roomMode === 'doubles';
   const me = currentRoom?.players.find((p) => p.role === role);
   const guest = currentRoom?.players.find((p) => p.role === 'guest');
-  const hasTwoPlayers = Boolean(currentRoom?.players.some((p) => p.role === 'host') && guest);
-  const guestReady = guest?.ready ?? false;
+  const teamA = currentRoom?.players.filter((p) => p.team === 'A') ?? [];
+  const teamB = currentRoom?.players.filter((p) => p.team === 'B') ?? [];
+  const hasTwoPlayers = isDoublesRoom
+    ? teamA.length >= 1 && teamB.length >= 1
+    : Boolean(currentRoom?.players.some((p) => p.role === 'host') && guest);
+  const guestReady = isDoublesRoom
+    ? (currentRoom?.players.every((p) => p.role === 'host' || p.role === 'spectator' || p.ready) ?? false)
+    : (guest?.ready ?? false);
   const spectators = currentRoom?.players.filter((p) => p.role === 'spectator') ?? [];
 
   const copyCode = async (code: string) => {
@@ -192,6 +224,25 @@ export function OnlineLobbyOverlay({
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-1.5">
+                  {([
+                    { id: 'singles', label: '1v1 + İzleyici' },
+                    { id: 'doubles', label: '2v2 Çiftler' },
+                  ] as const).map((rm) => (
+                    <button
+                      key={rm.id}
+                      type="button"
+                      onClick={() => setRoomMode(rm.id)}
+                      className={`flex-1 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        roomMode === rm.id
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'bg-white/10 text-white/75 hover:bg-white/15'
+                      }`}
+                    >
+                      {rm.label}
+                    </button>
+                  ))}
+                </div>
                 <label className="flex items-center gap-2 text-[11px] text-white/85 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -201,19 +252,30 @@ export function OnlineLobbyOverlay({
                   />
                   <span>Eşit Raket (Standart İstatistik)</span>
                 </label>
-                <label className="flex items-center gap-2 text-[11px] text-white/85 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={winnerStays}
-                    onChange={(e) => setWinnerStays(e.target.checked)}
-                    className="w-3.5 h-3.5 accent-amber-400 rounded cursor-pointer"
-                  />
-                  <span>Kazanan Kalır Rotasyonu</span>
-                </label>
+                {roomMode === 'singles' && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/85 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={winnerStays}
+                      onChange={(e) => setWinnerStays(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-amber-400 rounded cursor-pointer"
+                    />
+                    <span>Kazanan Kalır Rotasyonu</span>
+                  </label>
+                )}
                 <button
                   type="button"
                   disabled={!connected}
-                  onClick={() => onCreateRoom(targetScore, equalRackets, ruleMode, winnerStays)}
+                  onClick={() =>
+                    onCreateRoom(
+                      targetScore,
+                      equalRackets,
+                      ruleMode,
+                      winnerStays,
+                      draftModifiers,
+                      roomMode,
+                    )
+                  }
                   className="w-full py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-sm font-bold cursor-pointer"
                 >
                   Yeni Oda Oluştur
@@ -244,6 +306,12 @@ export function OnlineLobbyOverlay({
                 </button>
               </div>
             </div>
+
+            <PartyModifiersBar
+              value={draftModifiers}
+              onChange={setDraftModifiers}
+              compact
+            />
 
             {/* Açık Odalar */}
             <div className="pt-2 border-t border-white/10">
@@ -282,9 +350,13 @@ export function OnlineLobbyOverlay({
                         </div>
                         <div className="text-[11px] text-white/65 tabular-nums">
                           Kod: {r.code} · Hedef: {r.targetScore}
+                          {r.roomMode === 'doubles' ? ' · 2v2 Çiftler' : ''}
                           {r.ruleMode === 'official' ? ' · Resmi' : ' · Rahat'}
                           {r.equalRackets ? ' · Eşit Raket' : ''}
-                          {r.winnerStays ? ' · Kazanan Kalır' : ''} · {r.playerCount}/
+                          {r.winnerStays ? ' · Kazanan Kalır' : ''}
+                          {r.partyModifiers && countActivePartyModifiers(r.partyModifiers) > 0
+                            ? ` · Party (${countActivePartyModifiers(r.partyModifiers)})`
+                            : ''} · {r.playerCount}/
                           {r.maxPlayers ?? 4}
                         </div>
                       </div>
@@ -336,6 +408,23 @@ export function OnlineLobbyOverlay({
                     Eşit Raket
                   </span>
                 )}
+                {currentRoom.partyModifiers &&
+                countActivePartyModifiers(currentRoom.partyModifiers) > 0 ? (
+                  <span
+                    className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 text-xs font-semibold"
+                    title={listActivePartyLabels(currentRoom.partyModifiers).join(', ')}
+                  >
+                    Party · ELO Yok
+                  </span>
+                ) : currentRoom.roomMode === 'doubles' ? (
+                  <span className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-semibold">
+                    2v2 · ELO Yok
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-lg bg-purple-500/20 border border-purple-400/45 text-purple-200 text-xs font-semibold">
+                    Dereceli (ELO)
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => copyCode(currentRoom.code)}
@@ -351,6 +440,67 @@ export function OnlineLobbyOverlay({
               </div>
             </div>
 
+            {isDoublesRoom ? (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(['A', 'B'] as const).map((teamId) => {
+                    const list = teamId === 'A' ? teamA : teamB;
+                    const accent = teamId === 'A' ? 'sky' : 'amber';
+                    const canSwitch = Boolean(onChangeTeam && list.length < 2 && currentRoom.status === 'waiting');
+                    return (
+                      <div
+                        key={teamId}
+                        className={`p-2.5 rounded-xl border ${
+                          accent === 'sky'
+                            ? 'bg-sky-500/10 border-sky-400/35'
+                            : 'bg-amber-500/10 border-amber-400/35'
+                        } space-y-2`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={`text-xs font-extrabold ${
+                              accent === 'sky' ? 'text-sky-300' : 'text-amber-300'
+                            }`}
+                          >
+                            Takım {teamId} ({list.length}/2)
+                          </span>
+                          {canSwitch && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeTeam?.(teamId)}
+                              className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white cursor-pointer"
+                            >
+                              Katıl
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-1.5">
+                          {list.map((p) => (
+                            <div
+                              key={p.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/10 flex items-center justify-between gap-1.5"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold truncate">{p.name}</div>
+                                <div className="text-[10px] text-white/60">
+                                  {p.doublesSlot ?? teamId} · {p.role === 'host' ? 'Kurucu' : p.ready ? 'Hazır' : 'Bekliyor'}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                          {list.length === 0 && (
+                            <div className="text-[10px] text-white/45 text-center py-2">Oyuncu bekleniyor</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-white/65 text-center">
+                  2v2 Çiftler kuralı: Aynı takımdaki oyuncular arka arkaya vuramaz; servis çapraz atılır ve sırayla döner.
+                </p>
+              </div>
+            ) : (
             <div className="space-y-2">
               {currentRoom.players.map((p) => (
                 <div
@@ -409,6 +559,71 @@ export function OnlineLobbyOverlay({
                 </div>
               )}
             </div>
+            )}
+
+            <PartyModifiersBar
+              value={currentRoom.partyModifiers ?? DEFAULT_PARTY_MODIFIERS}
+              onChange={(next) => onChangeModifiers?.(next)}
+              readOnly={role !== 'host' || !onChangeModifiers}
+              compact
+            />
+
+            {/* WebRTC Bas-Konuş Sesli Sohbet (Varsayılan Kapalı) */}
+            {onToggleVoice && voiceState && (
+              <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    {voiceState.enabled ? (
+                      <Mic className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <MicOff className="w-4 h-4 text-white/50" />
+                    )}
+                    <span>Sesli Sohbet (Bas-Konuş: {formatPttKeyLabel(pttKey)})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onToggleVoice}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      voiceState.enabled
+                        ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                        : 'bg-white/10 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    {voiceState.enabled ? 'Açık (Kapat)' : 'Aç'}
+                  </button>
+                </div>
+                {voiceState.error && (
+                  <p className="text-[11px] text-rose-300">{voiceState.error}</p>
+                )}
+                {voiceState.enabled && currentRoom.players.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {currentRoom.players.map((p) => {
+                      const isSpeaking = voiceState.speakingPeers.includes(p.id);
+                      const isMuted = voiceState.mutedPeers.includes(p.id);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => onToggleMutePeer?.(p.id)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer border ${
+                            isSpeaking
+                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                              : 'bg-black/30 border-white/10 text-white/75'
+                          }`}
+                        >
+                          {isMuted ? (
+                            <VolumeX className="w-3 h-3 text-rose-300" />
+                          ) : (
+                            <Volume2 className="w-3 h-3 text-sky-300" />
+                          )}
+                          <span className="truncate max-w-[90px]">{p.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Lobi Emote Bar & Son İfadeler */}
             {onSendEmote && (

@@ -1,4 +1,4 @@
-import type { MatchFormat, RuleMode, Side } from './types';
+import type { AiPlayStyle, MatchFormat, RuleMode, Side } from './types';
 
 // Standard ITTF table dimensions (meters)
 export const TABLE_WIDTH = 1.525;
@@ -364,11 +364,67 @@ export function computeOpponentAiShot(
   rallyCount: number,
   rng: () => number = Math.random,
   targetColumnBias: -1 | 0 | 1 | null = null,
+  aiStyle: AiPlayStyle = 'auto',
 ): OpponentShotPlan {
   const r1 = rng();
   const r2 = rng();
   const r3 = rng();
   const r4 = rng();
+
+  // Zorluktan bağımsız seçilen karakteristik AI stilleri
+  if (aiStyle !== 'auto') {
+    const paceScale = opponentId === 'can' ? 1.12 : opponentId === 'kerem' ? 0.9 : 1.0;
+
+    if (aiStyle === 'kesmeci') {
+      // Defansif: derin, süzülen yüksek backspin kesmeler; hata yapmayan sabırlı tempo
+      const aimX = (r1 - 0.5) * 2 * 0.42;
+      const aimZ = TABLE_HALF_L * (0.58 + r2 * 0.24);
+      const flightTime = (0.7 + r3 * 0.1) * paceScale;
+      return {
+        aimX,
+        aimZ,
+        flightTime,
+        minVy: 2.02,
+        spinZ: (r1 - 0.5) * 0.6,
+        spinX: -(0.78 + r4 * 0.68),
+        hitIntensity: 0.68,
+      };
+    }
+
+    if (aiStyle === 'smacci') {
+      // Agresif: yüksek hızda sert smaçlar ve köşe baskısı
+      const useBias = targetColumnBias !== null && r4 < 0.72;
+      const sideSign = useBias
+        ? (targetColumnBias === 0 ? (r1 < 0.5 ? -1 : 1) : targetColumnBias)
+        : (r1 < 0.5 ? -1 : 1);
+      const cornerOffset = 0.42 + r2 * 0.24;
+      const rallyPressure = Math.min(0.06, rallyCount * 0.009);
+      const flightTime = Math.max(0.35, (0.43 - rallyPressure + r3 * 0.04) * paceScale);
+      return {
+        aimX: sideSign * cornerOffset,
+        aimZ: TABLE_HALF_L * (0.64 + r2 * 0.26),
+        flightTime,
+        minVy: 1.24,
+        spinZ: -sideSign * (0.7 + r3 * 0.55),
+        spinX: 0.9 + r3 * 0.75,
+        hitIntensity: 1.12,
+      };
+    }
+
+    // kose_avcisi: yüksek sidespin + topspin ile sürekli sağ-sol köşe açar
+    const sideSign = rallyCount % 2 === 0 ? 1 : -1;
+    const cornerOffset = 0.52 + r2 * 0.2;
+    const flightTime = Math.max(0.42, (0.54 + r3 * 0.07) * paceScale);
+    return {
+      aimX: sideSign * cornerOffset,
+      aimZ: TABLE_HALF_L * (0.5 + r2 * 0.34),
+      flightTime,
+      minVy: 1.48,
+      spinZ: -sideSign * (1.55 + r3 * 0.85),
+      spinX: 0.55 + r4 * 0.75,
+      hitIntensity: 0.88,
+    };
+  }
 
   if (opponentId === 'can') {
     // Easy - Defensive: high loopy safe arcs toward mid-table, slow pace, mild spin

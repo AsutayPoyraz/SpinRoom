@@ -1,4 +1,6 @@
 import type { Side } from './types';
+import { sanitizePartyModifiers, type PartyModifiers } from './partyModifiers';
+import type { DoublesSlot, DoublesTeam, RoomMode } from './doublesRules';
 
 export const WS_PATH = '/ws';
 export const MAX_MSG_BYTES = 16384;
@@ -35,6 +37,8 @@ export interface NetPlayerInfo {
   ready: boolean;
   connected: boolean;
   seatIndex?: number;
+  team?: DoublesTeam;
+  doublesSlot?: DoublesSlot;
 }
 
 export interface NetRoomSummary {
@@ -43,7 +47,9 @@ export interface NetRoomSummary {
   targetScore: number;
   equalRackets?: boolean;
   ruleMode?: 'casual' | 'official';
+  roomMode?: RoomMode;
   winnerStays?: boolean;
+  partyModifiers?: PartyModifiers;
   playerCount: number;
   maxPlayers?: number;
   status: 'waiting' | 'playing' | 'ended';
@@ -54,7 +60,9 @@ export interface NetRoomState {
   targetScore: number;
   equalRackets?: boolean;
   ruleMode?: 'casual' | 'official';
+  roomMode?: RoomMode;
   winnerStays?: boolean;
+  partyModifiers?: PartyModifiers;
   currentMatchId?: string;
   status: 'waiting' | 'playing' | 'ended';
   players: NetPlayerInfo[];
@@ -97,6 +105,12 @@ export interface NetBallSnapshot {
   rally: number;
   bestRally?: number;
   lastPointMsg: string;
+  b2?: { x: number; y: number; z: number } | null;
+  doublesState?: {
+    activeSlot: DoublesSlot;
+    serverSlot: DoublesSlot;
+    warning: string;
+  };
   t: number;
 }
 
@@ -107,13 +121,17 @@ export type ClientToServerMessage =
       targetScore: number;
       equalRackets?: boolean;
       ruleMode?: 'casual' | 'official';
+      roomMode?: RoomMode;
       winnerStays?: boolean;
+      partyModifiers?: PartyModifiers;
     }
   | { type: 'room:join'; code: string; name: string }
   | { type: 'room:quick_match'; name: string }
   | { type: 'room:leave' }
   | { type: 'room:list' }
   | { type: 'room:ready'; ready: boolean }
+  | { type: 'room:team'; team: DoublesTeam }
+  | { type: 'room:modifiers'; modifiers: PartyModifiers }
   | { type: 'room:start' }
   | { type: 'room:emote'; slot: EmoteSlot }
   | { type: 'match:paddle'; payload: NetPaddlePayload }
@@ -121,6 +139,10 @@ export type ClientToServerMessage =
   | { type: 'match:action'; action: 'serve_or_swing' }
   | { type: 'match:claim_reward'; matchId: string }
   | { type: 'match:rematch' }
+  | { type: 'rtc:offer'; to: string; sdp: string }
+  | { type: 'rtc:answer'; to: string; sdp: string }
+  | { type: 'rtc:ice'; to: string; candidate: string }
+  | { type: 'rtc:speaking'; speaking: boolean }
   | { type: 'ping'; ts: number };
 
 export type ServerToClientMessage =
@@ -137,6 +159,10 @@ export type ServerToClientMessage =
   | { type: 'match:action'; from: NetRole; action: 'serve_or_swing' }
   | { type: 'reward:claim'; claim: NetRewardClaim }
   | { type: 'reward:rejected'; matchId: string; reason: string }
+  | { type: 'rtc:offer'; from: string; sdp: string }
+  | { type: 'rtc:answer'; from: string; sdp: string }
+  | { type: 'rtc:ice'; from: string; candidate: string }
+  | { type: 'rtc:speaking'; from: string; speaking: boolean }
   | { type: 'pong'; ts: number }
   | { type: 'error'; message: string };
 
@@ -166,8 +192,8 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
   if (!raw || typeof raw !== 'object') return null;
   const msg = raw as Record<string, unknown>;
   switch (msg.type) {
-    case 'room:create':
-      return {
+    case 'room:create': {
+      const base: Extract<ClientToServerMessage, { type: 'room:create' }> = {
         type: 'room:create',
         name: sanitizePlayerName(msg.name),
         targetScore: clampTargetScoreNet(msg.targetScore),
@@ -175,6 +201,14 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
         ruleMode: msg.ruleMode === 'official' ? 'official' : 'casual',
         winnerStays: msg.winnerStays === undefined ? true : Boolean(msg.winnerStays),
       };
+      if (msg.partyModifiers !== undefined) {
+        base.partyModifiers = sanitizePartyModifiers(msg.partyModifiers);
+      }
+      if (msg.roomMode !== undefined) {
+        base.roomMode = msg.roomMode === 'doubles' ? 'doubles' : 'singles';
+      }
+      return base;
+    }
     case 'room:join': {
       const code = normalizeRoomCode(msg.code);
       if (!code) return null;
@@ -195,6 +229,11 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
       return { type: 'room:list' };
     case 'room:ready':
       return { type: 'room:ready', ready: Boolean(msg.ready) };
+    case 'room:team':
+      if (msg.team !== 'A' && msg.team !== 'B') return null;
+      return { type: 'room:team', team: msg.team };
+    case 'room:modifiers':
+      return { type: 'room:modifiers', modifiers: sanitizePartyModifiers(msg.modifiers) };
     case 'room:start':
       return { type: 'room:start' };
     case 'room:emote': {
@@ -250,6 +289,17 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
             typeof p.lastPointMsg === 'string'
               ? p.lastPointMsg.replace(/[\u0000-\u001f<>]/g, '').slice(0, 64)
               : '',
+          ...(p.b2 && typeof p.b2 === 'object'
+            ? {
+                b2: {
+                  x: clampNetNum((p.b2 as Record<string, unknown>).x, -8, 8, 0),
+                  y: clampNetNum((p.b2 as Record<string, unknown>).y, -2, 6, 0.9),
+                  z: clampNetNum((p.b2 as Record<string, unknown>).z, -8, 8, 0),
+                },
+              }
+            : p.b2 === null
+              ? { b2: null }
+              : {}),
           t: clampNetNum(p.t, 0, 1e15, 0),
         },
       };
@@ -265,6 +315,44 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
     }
     case 'match:rematch':
       return { type: 'match:rematch' };
+    case 'rtc:offer':
+      if (
+        typeof msg.to !== 'string' ||
+        msg.to.length < 1 ||
+        msg.to.length > 64 ||
+        typeof msg.sdp !== 'string' ||
+        msg.sdp.length < 1 ||
+        msg.sdp.length > 12000
+      ) {
+        return null;
+      }
+      return { type: 'rtc:offer', to: msg.to, sdp: msg.sdp };
+    case 'rtc:answer':
+      if (
+        typeof msg.to !== 'string' ||
+        msg.to.length < 1 ||
+        msg.to.length > 64 ||
+        typeof msg.sdp !== 'string' ||
+        msg.sdp.length < 1 ||
+        msg.sdp.length > 12000
+      ) {
+        return null;
+      }
+      return { type: 'rtc:answer', to: msg.to, sdp: msg.sdp };
+    case 'rtc:ice':
+      if (
+        typeof msg.to !== 'string' ||
+        msg.to.length < 1 ||
+        msg.to.length > 64 ||
+        typeof msg.candidate !== 'string' ||
+        msg.candidate.length < 1 ||
+        msg.candidate.length > 2048
+      ) {
+        return null;
+      }
+      return { type: 'rtc:ice', to: msg.to, candidate: msg.candidate };
+    case 'rtc:speaking':
+      return { type: 'rtc:speaking', speaking: Boolean(msg.speaking) };
     case 'ping':
       return { type: 'ping', ts: clampNetNum(msg.ts, 0, 1e15, 0) };
     default:

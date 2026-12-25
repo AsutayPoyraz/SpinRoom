@@ -1,4 +1,5 @@
 import type {
+  AiPlayStyle,
   CharacterData,
   GameSettings,
   GraphicsQuality,
@@ -224,7 +225,21 @@ export const DEFAULT_SETTINGS: GameSettings = {
   dokunmatik_kontrol: 'oto',
   dokunmatik_hassasiyet: 100,
   kamera_sarsintisi: true,
+  ai_stili: 'auto',
+  hava_durumu: 'auto',
+  ptt_key: 'KeyV',
 };
+
+export const AI_PLAY_STYLES: ReadonlyArray<{
+  id: AiPlayStyle;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'auto', label: 'Varsayılan', hint: 'Rakibin doğal karakter stili' },
+  { id: 'kesmeci', label: 'Kesmeci', hint: 'Defansif: geri çekilip uzun backspin kesmeler gönderir' },
+  { id: 'smacci', label: 'Smaççı', hint: 'Agresif: yüksek topları sert smaçla köşelere vurur' },
+  { id: 'kose_avcisi', label: 'Köşe Avcısı', hint: 'Falsocu: yüksek sidespin/topspin ile köşe açar' },
+];
 
 export const CAMERA_VIEWS = ['birinci', 'takip', 'tv'] as const;
 export const CAMERA_LABELS = { birinci: '1. Şahıs', takip: 'Yakın Takip', tv: 'TV Yayını' } as const;
@@ -470,6 +485,18 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     vurus_modu: validHitMode,
     mac_formati: validFormat,
     oda_temasi: validTheme,
+    hava_durumu:
+      src.hava_durumu === 'clear' ||
+      src.hava_durumu === 'rain' ||
+      src.hava_durumu === 'sunset' ||
+      src.hava_durumu === 'night' ||
+      src.hava_durumu === 'auto'
+        ? src.hava_durumu
+        : 'auto',
+    ptt_key:
+      typeof src.ptt_key === 'string' && /^[A-Za-z0-9]{2,16}$/.test(src.ptt_key)
+        ? src.ptt_key
+        : 'KeyV',
     masa_temasi: Object.keys(TABLE_THEMES).includes(src.masa_temasi as string)
       ? src.masa_temasi!
       : DEFAULT_SETTINGS.masa_temasi,
@@ -492,6 +519,13 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
       typeof src.kamera_sarsintisi === 'boolean'
         ? src.kamera_sarsintisi
         : DEFAULT_SETTINGS.kamera_sarsintisi,
+    ai_stili:
+      src.ai_stili === 'kesmeci' ||
+      src.ai_stili === 'smacci' ||
+      src.ai_stili === 'kose_avcisi' ||
+      src.ai_stili === 'auto'
+        ? src.ai_stili
+        : DEFAULT_SETTINGS.ai_stili,
   };
 }
 

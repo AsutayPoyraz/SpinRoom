@@ -11,6 +11,8 @@ import {
   type NetRoomSummary,
   type ServerToClientMessage,
 } from './networkTypes';
+import type { PartyModifiers } from './partyModifiers';
+import type { DoublesTeam, RoomMode } from './doublesRules';
 
 export interface NetClientHandlers {
   onConnectionChange?: (connected: boolean) => void;
@@ -26,6 +28,10 @@ export interface NetClientHandlers {
   onRemoteAction?: (from: NetRole, action: 'serve_or_swing') => void;
   onRewardClaim?: (claim: NetRewardClaim) => void;
   onRewardRejected?: (matchId: string, reason: string) => void;
+  onRtcOffer?: (from: string, sdp: string) => void;
+  onRtcAnswer?: (from: string, sdp: string) => void;
+  onRtcIce?: (from: string, candidate: string) => void;
+  onRtcSpeaking?: (from: string, speaking: boolean) => void;
   onPing?: (rttMs: number) => void;
   onError?: (message: string) => void;
 }
@@ -166,6 +172,18 @@ export class SpinRoomNetClient {
       case 'reward:rejected':
         this.handlers.onRewardRejected?.(msg.matchId, msg.reason);
         break;
+      case 'rtc:offer':
+        this.handlers.onRtcOffer?.(msg.from, msg.sdp);
+        break;
+      case 'rtc:answer':
+        this.handlers.onRtcAnswer?.(msg.from, msg.sdp);
+        break;
+      case 'rtc:ice':
+        this.handlers.onRtcIce?.(msg.from, msg.candidate);
+        break;
+      case 'rtc:speaking':
+        this.handlers.onRtcSpeaking?.(msg.from, msg.speaking);
+        break;
       case 'error':
         this.handlers.onError?.(msg.message);
         break;
@@ -203,8 +221,27 @@ export class SpinRoomNetClient {
     equalRackets = false,
     ruleMode: 'casual' | 'official' = 'casual',
     winnerStays = true,
+    partyModifiers?: PartyModifiers,
+    roomMode?: RoomMode,
   ): void {
-    this.send({ type: 'room:create', name, targetScore, equalRackets, ruleMode, winnerStays });
+    this.send({
+      type: 'room:create',
+      name,
+      targetScore,
+      equalRackets,
+      ruleMode,
+      winnerStays,
+      ...(partyModifiers ? { partyModifiers } : {}),
+      ...(roomMode ? { roomMode } : {}),
+    });
+  }
+
+  public setTeam(team: DoublesTeam): void {
+    this.send({ type: 'room:team', team });
+  }
+
+  public setModifiers(modifiers: PartyModifiers): void {
+    this.send({ type: 'room:modifiers', modifiers });
   }
 
   public joinRoom(code: string, name: string): void {
@@ -241,6 +278,22 @@ export class SpinRoomNetClient {
 
   public requestRewardClaim(matchId: string): void {
     this.send({ type: 'match:claim_reward', matchId });
+  }
+
+  public sendRtcOffer(to: string, sdp: string): void {
+    this.send({ type: 'rtc:offer', to, sdp });
+  }
+
+  public sendRtcAnswer(to: string, sdp: string): void {
+    this.send({ type: 'rtc:answer', to, sdp });
+  }
+
+  public sendRtcIce(to: string, candidate: string): void {
+    this.send({ type: 'rtc:ice', to, candidate });
+  }
+
+  public sendRtcSpeaking(speaking: boolean): void {
+    this.send({ type: 'rtc:speaking', speaking });
   }
 
   /** ~30 Hz sınırlandırılmış raket konumu yayını */

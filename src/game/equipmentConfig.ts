@@ -2,7 +2,7 @@ import { loadEconomy, saveEconomy, spendCoins } from './economy';
 
 export const STORAGE_KEY_EQUIPMENT = 'spinroom.equipment';
 
-export type BladeId = 'classic_wood' | 'fast_carbon' | 'pro_allround';
+export type BladeId = 'classic_wood' | 'fast_carbon' | 'pro_allround' | 'golden_handle';
 export type RubberId = 'standard_control' | 'tacky_spin' | 'defensive_chop';
 
 export interface BladeConfig {
@@ -16,6 +16,7 @@ export interface BladeConfig {
   woodHex: number;
   handleHex: number;
   badgeColor: string;
+  tournamentOnly?: boolean;
 }
 
 export interface RubberConfig {
@@ -69,6 +70,19 @@ export const EQUIPMENT_CONFIG = {
       woodHex: 0x854d27,
       handleHex: 0x1e3a8a,
       badgeColor: '#38bdf8',
+    },
+    {
+      id: 'golden_handle',
+      name: 'Altın Saplı Raket',
+      desc: '8’li Turnuva Şampiyonlarına özel koleksiyon tahtası',
+      price: 0,
+      speedMult: 1.12,
+      spinMult: 1.15,
+      controlMult: 1.15,
+      woodHex: 0x78350f,
+      handleHex: 0xfacc15,
+      badgeColor: '#facc15',
+      tournamentOnly: true,
     },
   ] as readonly BladeConfig[],
   rubbers: [
@@ -301,6 +315,14 @@ export function purchaseBlade(bladeId: BladeId) {
     return { ok: true, coins: eco.coins, state: next };
   }
   const spent = spendCoins(eco, cfg.price);
+  if (cfg.tournamentOnly) {
+    return {
+      ok: false,
+      reason: 'Bu raket 8’li Turnuvayı kazanınca açılır.',
+      coins: eco.coins,
+      state: cur,
+    };
+  }
   if (!spent.ok) {
     return { ok: false, reason: 'Yetersiz Coin.', coins: eco.coins, state: cur };
   }

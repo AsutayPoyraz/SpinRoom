@@ -217,3 +217,21 @@ export function spendCoins(
     },
   };
 }
+
+/** Tek seferlik, duplicate korumalı ödül coin ekler (Trick Shot, Turnuva, Başarım). */
+export function grantIdempotentReward(
+  rewardId: string,
+  amount: number,
+): { coins: number; granted: number; duplicate: boolean } {
+  const current = loadEconomy();
+  const safeAmount = nonNegInt(amount);
+  if (!rewardId || safeAmount <= 0 || current.redeemedMatchIds.includes(rewardId)) {
+    return { coins: current.coins, granted: 0, duplicate: true };
+  }
+  const next: EconomyState = {
+    coins: current.coins + safeAmount,
+    redeemedMatchIds: [...current.redeemedMatchIds, rewardId].slice(-MAX_REDEEMED_IDS),
+  };
+  saveEconomy(next);
+  return { coins: next.coins, granted: safeAmount, duplicate: false };
+}

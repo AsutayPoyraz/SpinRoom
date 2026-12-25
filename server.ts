@@ -5,6 +5,8 @@ import path from 'node:path';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { RoomManager } from './server/roomManager';
+import { createLeaderboardStore } from './server/leaderboardStore';
+import { getCurrentWeekKey } from './src/game/elo';
 import {
   MAX_MSG_BYTES,
   ONLINE_EMOTES,
@@ -23,6 +25,7 @@ app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
 
 const roomManager = new RoomManager();
+const leaderboardStore = createLeaderboardStore();
 const sockets = new Map<string, WebSocket>();
 const rateState = new Map<string, { count: number; resetAt: number }>();
 const emoteRateState = new Map<string, number>();
@@ -87,6 +90,24 @@ app.get('/api/rooms', (_req, res) => {
   res.json({ rooms: roomManager.listPublicRooms() });
 });
 
+app.get('/api/leaderboard', async (req, res) => {
+  try {
+    const scope = req.query.scope === 'all' ? 'all' : 'weekly';
+    const rawLimit = Number(req.query.limit ?? 25);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 25;
+    const weekKey = getCurrentWeekKey();
+    const entries = await leaderboardStore.getTop({ scope, weekKey, limit });
+    res.json({
+      scope,
+      weekKey,
+      backend: leaderboardStore.backend,
+      entries,
+    });
+  } catch {
+    res.status(500).json({ error: 'Liderlik tablosu yüklenemedi.' });
+  }
+});
+
 const httpServer = http.createServer(app);
 const wss = new WebSocketServer({
   server: httpServer,
@@ -133,6 +154,8 @@ wss.on('connection', (ws) => {
           Boolean(msg.equalRackets),
           msg.ruleMode === 'official' ? 'official' : 'casual',
           msg.winnerStays ?? true,
+          msg.partyModifiers,
+          msg.roomMode ?? 'singles',
         );
         if (!res.ok) {
           send(ws, { type: 'error', message: res.error });
@@ -170,6 +193,26 @@ wss.on('connection', (ws) => {
         const res = roomManager.setReady(playerId, msg.ready);
         if (!res) return;
         broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
+        break;
+      }
+      case 'room:team': {
+        const res = roomManager.setTeam(playerId, msg.team);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
+        broadcastRoomList();
+        break;
+      }
+      case 'room:modifiers': {
+        const res = roomManager.setModifiers(playerId, msg.modifiers);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
+        broadcastRoomList();
         break;
       }
       case 'room:start': {
@@ -244,6 +287,11 @@ wss.on('connection', (ws) => {
             for (const claim of outcome.claims) {
               send(sockets.get(claim.playerId), { type: 'reward:claim', claim });
             }
+            if (outcome.ranked) {
+              void leaderboardStore.recordRankedResult(outcome.ranked).catch(() => {
+                // ELO kaydı başarısız olursa maç akışını engelleme
+              });
+            }
           } else if (outcome.rejectedPlayerIds.length > 0 && outcome.reason) {
             for (const targetId of outcome.rejectedPlayerIds) {
               send(sockets.get(targetId), {
@@ -283,6 +331,33 @@ wss.on('connection', (ws) => {
         broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
         broadcastRoom(res.memberIds, { type: 'match:start', room: res.room });
         broadcastRoomList();
+        break;
+      }
+      case 'rtc:offer':
+      case 'rtc:answer':
+      case 'rtc:ice': {
+        const membership = roomManager.getRoomByPlayer(playerId);
+        if (!membership || msg.to === playerId || !membership.memberIds.includes(msg.to)) {
+          return;
+        }
+        const targetWs = sockets.get(msg.to);
+        if (msg.type === 'rtc:offer') {
+          send(targetWs, { type: 'rtc:offer', from: playerId, sdp: msg.sdp });
+        } else if (msg.type === 'rtc:answer') {
+          send(targetWs, { type: 'rtc:answer', from: playerId, sdp: msg.sdp });
+        } else {
+          send(targetWs, { type: 'rtc:ice', from: playerId, candidate: msg.candidate });
+        }
+        break;
+      }
+      case 'rtc:speaking': {
+        const membership = roomManager.getRoomByPlayer(playerId);
+        if (!membership) return;
+        broadcastRoom(
+          membership.memberIds,
+          { type: 'rtc:speaking', from: playerId, speaking: msg.speaking },
+          playerId,
+        );
         break;
       }
     }

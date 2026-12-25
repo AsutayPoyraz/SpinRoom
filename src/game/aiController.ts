@@ -1,11 +1,30 @@
+import type { AiPlayStyle } from './types';
+import { OPPONENT_SAFE_BACK_Z } from './rules';
+
 /** Rakip karar mantığı (saf fonksiyonlar). */
 export function planReturn(errorRate: number, rallyCount: number, rng: () => number = Math.random): boolean {
   const fatigue = Math.min(0.18, rallyCount * 0.014);
   return rng() < errorRate + fatigue; // true: rakip hata yapacak
 }
 
-export function opponentMoveSpeed(id: string): number {
-  return id === 'can' ? 2.55 : id === 'kerem' ? 4.25 : 3.25;
+export function effectiveAiErrorRate(baseErrorRate: number, style: AiPlayStyle = 'auto'): number {
+  if (style === 'kesmeci') return Math.max(0.02, baseErrorRate * 0.72);
+  if (style === 'smacci') return Math.min(0.45, baseErrorRate * 1.12);
+  return baseErrorRate;
+}
+
+export function preferredBackZForAiStyle(style: AiPlayStyle = 'auto'): number {
+  if (style === 'kesmeci') return OPPONENT_SAFE_BACK_Z - 0.18;
+  if (style === 'smacci') return OPPONENT_SAFE_BACK_Z + 0.1;
+  return OPPONENT_SAFE_BACK_Z;
+}
+
+export function opponentMoveSpeed(id: string, style: AiPlayStyle = 'auto'): number {
+  const base = id === 'can' ? 2.55 : id === 'kerem' ? 4.25 : 3.25;
+  if (style === 'kesmeci') return base * 0.94;
+  if (style === 'smacci') return base * 1.08;
+  if (style === 'kose_avcisi') return base * 1.04;
+  return base;
 }
 
 export function predictTargetX(
@@ -54,10 +73,45 @@ export function computeOpponentServePlan(
   opponentId: 'can' | 'deniz' | 'kerem',
   targetColumnBias: -1 | 0 | 1 | null = null,
   rng: () => number = Math.random,
+  aiStyle: AiPlayStyle = 'auto',
 ): { aimX: number; aimZ: number; spinZ: number; spinX: number; flightTime: number } {
   const r1 = rng();
   const r2 = rng();
   const r3 = rng();
+
+  if (aiStyle === 'kesmeci') {
+    return {
+      aimX: (r1 - 0.5) * 0.48,
+      aimZ: 0.78 + r2 * 0.34,
+      spinZ: (r1 - 0.5) * 0.55,
+      spinX: -(0.75 + r3 * 0.55),
+      flightTime: 0.92 + r3 * 0.08,
+    };
+  }
+
+  if (aiStyle === 'smacci') {
+    const col = targetColumnBias !== null && r3 < 0.75 ? targetColumnBias : (r1 < 0.5 ? -1 : 1);
+    const aimX = col === 0 ? (r1 - 0.5) * 0.2 : col * (0.44 + r2 * 0.16);
+    return {
+      aimX,
+      aimZ: 0.88 + r2 * 0.28,
+      spinZ: (aimX >= 0 ? -1 : 1) * (0.55 + r3 * 0.45),
+      spinX: 0.85 + r3 * 0.5,
+      flightTime: 0.72 + r2 * 0.06,
+    };
+  }
+
+  if (aiStyle === 'kose_avcisi') {
+    const side = r1 < 0.5 ? -1 : 1;
+    const aimX = side * (0.5 + r2 * 0.18);
+    return {
+      aimX,
+      aimZ: 0.76 + r2 * 0.3,
+      spinZ: -side * (1.45 + r3 * 0.75),
+      spinX: 0.5 + r3 * 0.65,
+      flightTime: 0.8 + r2 * 0.06,
+    };
+  }
 
   if (opponentId === 'can') {
     return {

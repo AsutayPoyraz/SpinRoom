@@ -9,6 +9,9 @@ import { MatchHudOverlay } from './components/MatchHudOverlay';
 import { FreeRoamHudOverlay } from './components/FreeRoamHudOverlay';
 import { OfflineIndicator } from './components/PwaControls';
 import type { InteractableId, InteractablePoint } from './game/colliders';
+import type { ReplayHudSnapshot } from './game/replayBuffer';
+import type { DoublesHudSnapshot } from './game/doublesRules';
+import { VoiceChatManager, type VoiceChatState } from './game/voiceChat';
 import { detectTouchEnvironment, isTouchUiActive } from './game/touchControls';
 
 const CharacterEditorOverlay = lazy(() =>
@@ -44,6 +47,26 @@ const TrainingHudOverlay = lazy(() =>
 const PhoneTabletOverlay = lazy(() =>
   import('./components/PhoneTabletOverlay').then((m) => ({
     default: m.PhoneTabletOverlay,
+  })),
+);
+const TrickShotPickerModal = lazy(() =>
+  import('./components/TrickShotOverlay').then((m) => ({
+    default: m.TrickShotPickerModal,
+  })),
+);
+const TrickShotHudOverlay = lazy(() =>
+  import('./components/TrickShotOverlay').then((m) => ({
+    default: m.TrickShotHudOverlay,
+  })),
+);
+const TournamentBracketOverlay = lazy(() =>
+  import('./components/TournamentBracketOverlay').then((m) => ({
+    default: m.TournamentBracketOverlay,
+  })),
+);
+const TrophyShelfModal = lazy(() =>
+  import('./components/TournamentBracketOverlay').then((m) => ({
+    default: m.TrophyShelfModal,
   })),
 );
 import type { PhoneTabId } from './components/PhoneTabletOverlay';
@@ -117,8 +140,34 @@ import {
 import { AssetWarning } from './components/AssetWarning';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
+import {
+  DEFAULT_PARTY_MODIFIERS,
+  type PartyModifiers,
+} from './game/partyModifiers';
+import type { TrickShotHudSnapshot } from './game/trickShotLevels';
+import {
+  loadTrickShotProgress,
+  type TrickShotProgress,
+} from './game/trickShotState';
+import {
+  applyBracketPlayerResult,
+  awardTournamentChampionship,
+  createNewBracket,
+  getOpponentForMatch,
+  loadBracketState,
+  saveBracketState,
+  type BracketMatch,
+  type TournamentBracketState,
+} from './game/tournamentBracket';
+import {
+  loadAchievements,
+  recordAchievementMetrics,
+  type AchievementState,
+} from './game/achievements';
 import type {
+  AiPlayStyle,
   ArenaId,
+  CameraView,
   CharacterData,
   CharacterKey,
   CustomSfxKey,
@@ -194,6 +243,9 @@ export default function App() {
   const [character, setCharacter] = useState<CharacterData>(() => loadCharacterData());
   const [draftCharacter, setDraftCharacter] = useState<CharacterData>(() => loadCharacterData());
   const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
+  const [partyModifiers, setPartyModifiers] = useState<PartyModifiers>({
+    ...DEFAULT_PARTY_MODIFIERS,
+  });
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [shopOpen, setShopOpen] = useState<boolean>(false);
   const [equipShopOpen, setEquipShopOpen] = useState<boolean>(false);
@@ -212,6 +264,32 @@ export default function App() {
   const [trainingRunning, setTrainingRunning] = useState<boolean>(false);
   const [trainingConfig, setTrainingConfig] = useState<TrainingRobotConfig>(
     DEFAULT_TRAINING_CONFIG,
+  );
+  const [trickShotPickerOpen, setTrickShotPickerOpen] = useState<boolean>(false);
+  const [trickShotActive, setTrickShotActive] = useState<boolean>(false);
+  const [trickShotHud, setTrickShotHud] = useState<TrickShotHudSnapshot | null>(null);
+  const [trickShotProgress, setTrickShotProgress] = useState<TrickShotProgress>(() =>
+    loadTrickShotProgress(),
+  );
+  const [replayHud, setReplayHud] = useState<ReplayHudSnapshot | null>(null);
+  const [doublesHud, setDoublesHud] = useState<DoublesHudSnapshot | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceChatState>({
+    enabled: false,
+    transmitting: false,
+    speaking: false,
+    mutedPeers: [],
+    speakingPeers: [],
+    error: '',
+  });
+  const voiceRef = useRef<VoiceChatManager | null>(null);
+  const [bracketOpen, setBracketOpen] = useState<boolean>(false);
+  const [bracketMatchActive, setBracketMatchActive] = useState<boolean>(false);
+  const [bracketState, setBracketState] = useState<TournamentBracketState>(() =>
+    loadBracketState(),
+  );
+  const [trophyOpen, setTrophyOpen] = useState<boolean>(false);
+  const [achievementsState, setAchievementsState] = useState<AchievementState>(() =>
+    loadAchievements(),
   );
   const [freeRoamNearest, setFreeRoamNearest] = useState<InteractablePoint | null>(null);
   const [freeRoamLocked, setFreeRoamLocked] = useState<boolean>(false);
@@ -289,6 +367,27 @@ export default function App() {
       onFreeRoamInteract: (id) => {
         handleFreeRoamInteractRef.current(id);
       },
+      onCameraChange: (nextCam: CameraView) => {
+        setSettings((prev) => {
+          if (prev.kamera_acisi === nextCam) return prev;
+          const next = { ...prev, kamera_acisi: nextCam };
+          saveGameSettings(next);
+          return next;
+        });
+      },
+      onTrickShotUpdate: (snap) => {
+        setTrickShotHud(snap);
+        if (snap && snap.status === 'won') {
+          setTrickShotProgress(loadTrickShotProgress());
+          setCoins(loadEconomy().coins);
+        }
+      },
+      onReplayUpdate: (snap) => {
+        setReplayHud(snap);
+      },
+      onDoublesUpdate: (snap) => {
+        setDoublesHud(snap);
+      },
     });
     engineRef.current = engine;
 
@@ -359,6 +458,21 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeAiStyle = useCallback((aiStyle: AiPlayStyle) => {
+    setSettings((prev) => {
+      const next: GameSettings = { ...prev, ai_stili: aiStyle };
+      saveGameSettings(next);
+      engineRef.current?.setAiPlayStyle(aiStyle);
+      engineRef.current?.setSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleChangePartyModifiers = useCallback((next: PartyModifiers) => {
+    setPartyModifiers(next);
+    engineRef.current?.setPartyModifiers(next);
+  }, []);
+
   const enterOnlineMatch = useCallback(
     (room: NetRoomState, role: NetRole | null, client: SpinRoomNetClient) => {
       setNetError(null);
@@ -377,6 +491,7 @@ export default function App() {
       engineRef.current?.unlockAudio();
       engineRef.current?.setTargetScore(room.targetScore);
       engineRef.current?.setEqualRackets(Boolean(room.equalRackets));
+      engineRef.current?.setPartyModifiers(room.partyModifiers ?? DEFAULT_PARTY_MODIFIERS);
       const specCount = room.players.filter((p) => p.role === 'spectator').length;
       engineRef.current?.setOnlineSpectators(specCount);
       if (room.ruleMode === 'official' || room.ruleMode === 'casual') {
@@ -401,6 +516,17 @@ export default function App() {
   const ensureNetClient = useCallback((): SpinRoomNetClient => {
     if (netClientRef.current) return netClientRef.current;
     const client = new SpinRoomNetClient();
+    if (!voiceRef.current) {
+      voiceRef.current = new VoiceChatManager(
+        {
+          sendOffer: (to, sdp) => client.sendRtcOffer(to, sdp),
+          sendAnswer: (to, sdp) => client.sendRtcAnswer(to, sdp),
+          sendIce: (to, candidate) => client.sendRtcIce(to, candidate),
+          sendSpeaking: (speaking) => client.sendRtcSpeaking(speaking),
+        },
+        (next) => setVoiceState(next),
+      );
+    }
     client.setHandlers({
       onConnectionChange: (conn) => setNetConnected(conn),
       onPing: (rtt) => setNetRtt(rtt),
@@ -412,6 +538,7 @@ export default function App() {
         engineRef.current?.setOnlineSpectators(
           room.players.filter((p) => p.role === 'spectator').length,
         );
+        engineRef.current?.setPartyModifiers(room.partyModifiers ?? DEFAULT_PARTY_MODIFIERS);
         if (room.status === 'playing') {
           enterOnlineMatch(room, role, client);
         }
@@ -422,12 +549,14 @@ export default function App() {
         engineRef.current?.setOnlineSpectators(
           room.players.filter((p) => p.role === 'spectator').length,
         );
+        engineRef.current?.setPartyModifiers(room.partyModifiers ?? DEFAULT_PARTY_MODIFIERS);
       },
       onRoomLeft: () => {
         setNetRoom(null);
         setNetRole(null);
         setOnlineActive(false);
         setOnlineEmotes([]);
+        voiceRef.current?.disable();
         engineRef.current?.setOnlineSession(null, null);
       },
       onPeerLeft: (name) => {
@@ -468,6 +597,18 @@ export default function App() {
       onRewardRejected: (matchId, reason) => {
         engineRef.current?.handleOnlineRewardRejected(matchId, reason);
       },
+      onRtcOffer: (from, sdp) => {
+        void voiceRef.current?.handleOffer(from, sdp);
+      },
+      onRtcAnswer: (from, sdp) => {
+        void voiceRef.current?.handleAnswer(from, sdp);
+      },
+      onRtcIce: (from, candidate) => {
+        void voiceRef.current?.handleIce(from, candidate);
+      },
+      onRtcSpeaking: (from, speaking) => {
+        voiceRef.current?.handleRemoteSpeaking(from, speaking);
+      },
       onError: (msg) => setNetError(msg),
     });
     netClientRef.current = client;
@@ -475,7 +616,38 @@ export default function App() {
   }, [enterOnlineMatch]);
 
   useEffect(() => {
+    const pttCode = settings.ptt_key ?? 'KeyV';
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.code !== pttCode || isEditable(e.target)) return;
+      voiceRef.current?.setTransmitting(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== pttCode) return;
+      voiceRef.current?.setTransmitting(false);
+    };
+    const onBlur = () => {
+      voiceRef.current?.setTransmitting(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      voiceRef.current?.setTransmitting(false);
+    };
+  }, [settings.ptt_key]);
+
+  useEffect(() => {
+    return () => {
+      voiceRef.current?.dispose();
+      voiceRef.current = null;
       netClientRef.current?.disconnect();
       netClientRef.current = null;
     };
@@ -503,13 +675,15 @@ export default function App() {
     engineRef.current?.unlockAudio();
     engineRef.current?.setTargetScore(targetScore);
     engineRef.current?.setOpponent(selectedOpponent);
+    engineRef.current?.setAiPlayStyle(settings.ai_stili ?? 'auto');
+    engineRef.current?.setPartyModifiers(partyModifiers);
     if (engineRef.current?.startPostSelectCutscene()) {
       setCutsceneMode('post_select');
       return;
     }
     engineRef.current?.setMode('playing');
     setMode('playing');
-  }, [selectedOpponent, targetScore]);
+  }, [selectedOpponent, settings.ai_stili, targetScore, partyModifiers]);
 
   const handleOpenEditor = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -605,6 +779,40 @@ export default function App() {
     setMode('title');
   }, []);
 
+  const handleOpenTrickShotPicker = useCallback(() => {
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setEquipShopOpen(false);
+    setOnlineOpen(false);
+    setTrickShotProgress(loadTrickShotProgress());
+    setTrickShotPickerOpen(true);
+  }, []);
+
+  const handleStartTrickShot = useCallback((levelId: number) => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setTrickShotPickerOpen(false);
+    setTrainingActive(false);
+    setTrainingRunning(false);
+    setOnlineActive(false);
+    setCutsceneMode('none');
+    setRound(null);
+    setTrickShotActive(true);
+    engineRef.current?.unlockAudio();
+    engineRef.current?.startTrickShotLevel(levelId);
+    setMode('playing');
+  }, []);
+
+  const handleStopTrickShot = useCallback(() => {
+    engineRef.current?.stopTrickShot();
+    setTrickShotActive(false);
+    setTrickShotHud(null);
+    setTrickShotProgress(loadTrickShotProgress());
+    engineRef.current?.setMode('title');
+    setMode('title');
+  }, []);
+
   const handleToggleTrainingRunning = useCallback(() => {
     setTrainingRunning((prev) => {
       const next = !prev;
@@ -640,6 +848,10 @@ export default function App() {
         setMode('title');
       } else if (id === 'tv_radio') {
         handleOpenPhone('radio');
+      } else if (id === 'trophy_shelf') {
+        setAchievementsState(loadAchievements());
+        setBracketState(loadBracketState());
+        setTrophyOpen(true);
       }
     },
     [handleStartMatch, handleStartTraining, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
@@ -721,18 +933,88 @@ export default function App() {
   }, [handleSelectOpponent, targetScore]);
 
   const handleStartTournament = useCallback(() => {
-    const startIdx = tournamentProgress.inProgress ? tournamentProgress.currentRound : 0;
-    startRound(startIdx);
-  }, [tournamentProgress, startRound]);
+    setBracketState(loadBracketState());
+    setBracketOpen(true);
+  }, []);
+
+  const handleStartBracketMatch = useCallback(
+    (match: BracketMatch) => {
+      const oppSeed = getOpponentForMatch(match);
+      if (!oppSeed) return;
+      const baseOpp =
+        OPPONENTS.find((o) => o.id === oppSeed.modelId) ?? OPPONENTS[1];
+      const customizedOpp: OpponentProfile = {
+        ...baseOpp,
+        ad: oppSeed.name,
+        seviye: oppSeed.level,
+      };
+      setBracketOpen(false);
+      setBracketMatchActive(true);
+      setRound(null);
+      recordedTournamentRef.current = false;
+      setSelectedOpponent(customizedOpp);
+      engineRef.current?.unlockAudio();
+      engineRef.current?.setOpponent(customizedOpp);
+      engineRef.current?.setAiPlayStyle(oppSeed.style);
+      engineRef.current?.setTargetScore(targetScore);
+      engineRef.current?.resetMatch(false);
+      engineRef.current?.setMode('playing');
+      setMode('playing');
+    },
+    [targetScore],
+  );
+
+  const handleNewBracketTournament = useCallback(() => {
+    setBracketState((prev) => {
+      const fresh = createNewBracket(prev.championships, prev.goldenHandleUnlocked);
+      saveBracketState(fresh);
+      return fresh;
+    });
+  }, []);
 
   const step = round !== null && hud.kazanan
     ? tournamentStep(round, OPPONENTS.length, hud.kazanan === 'player')
     : null;
 
   useEffect(() => {
-    if (round === null || hud.faz !== 'bitti' || !hud.kazanan || recordedTournamentRef.current) {
+    if (hud.faz !== 'bitti' || !hud.kazanan || recordedTournamentRef.current) {
       return;
     }
+    const p = loadProfile();
+    const totalWins = Object.values(p.opponents).reduce((acc, r) => acc + r.wins, 0);
+    recordAchievementMetrics({
+      wins: totalWins,
+      bestStreak: p.bestStreak,
+    });
+    setAchievementsState(loadAchievements());
+    engineRef.current?.refreshTrophyShelf();
+
+    if (bracketMatchActive) {
+      recordedTournamentRef.current = true;
+      const won = hud.kazanan === 'player';
+      const scoreLabel = `${hud.oyuncu_skor}-${hud.rakip_skor}`;
+      setBracketState((prev) => {
+        let next = applyBracketPlayerResult(prev, won, scoreLabel);
+        if (next.status === 'won') {
+          const reward = awardTournamentChampionship(next);
+          next = reward.state;
+          recordTournamentTrophy();
+          recordAchievementMetrics({ championships: next.championships });
+          setCoins(loadEconomy().coins);
+          setEquipmentState(loadEquipmentState());
+          setAchievementsState(loadAchievements());
+          setProfile(loadProfile());
+          engineRef.current?.refreshTrophyShelf();
+        } else {
+          saveBracketState(next);
+        }
+        return next;
+      });
+      setBracketMatchActive(false);
+      return;
+    }
+
+    if (round === null) return;
     recordedTournamentRef.current = true;
     const won = hud.kazanan === 'player';
     setTournamentProgress((prev) => {
@@ -744,7 +1026,7 @@ export default function App() {
       }
       return res.state;
     });
-  }, [round, hud.faz, hud.kazanan]);
+  }, [round, bracketMatchActive, hud.faz, hud.kazanan, hud.oyuncu_skor, hud.rakip_skor]);
 
   const handleRestartMatch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -781,6 +1063,13 @@ export default function App() {
       setTrainingActive(false);
       setTrainingRunning(false);
     }
+    if (trickShotActive) {
+      engineRef.current?.stopTrickShot();
+      setTrickShotActive(false);
+      setTrickShotHud(null);
+    }
+    engineRef.current?.stopDoublesMatch();
+    setDoublesHud(null);
     if (onlineActive) {
       netClientRef.current?.leaveRoom();
       engineRef.current?.setOnlineSession(null, null);
@@ -793,7 +1082,7 @@ export default function App() {
     setTournamentProgress(loadTournament(OPPONENTS.length));
     engineRef.current?.setMode('title');
     setMode('title');
-  }, [onlineActive, trainingActive]);
+  }, [onlineActive, trainingActive, trickShotActive]);
 
   const handlePurchaseArena = useCallback((id: ArenaId) => {
     const res = purchaseArena(id);
@@ -935,6 +1224,21 @@ export default function App() {
         return;
       }
 
+      if (trickShotPickerOpen) {
+        if (e.code === 'Escape') setTrickShotPickerOpen(false);
+        return;
+      }
+
+      if (bracketOpen) {
+        if (e.code === 'Escape') setBracketOpen(false);
+        return;
+      }
+
+      if (trophyOpen) {
+        if (e.code === 'Escape') setTrophyOpen(false);
+        return;
+      }
+
       if (settingsOpen) {
         if (e.code === 'Escape') setSettingsOpen(false);
         return;
@@ -1002,6 +1306,9 @@ export default function App() {
     onlineOpen,
     equipShopOpen,
     shopOpen,
+    trickShotPickerOpen,
+    bracketOpen,
+    trophyOpen,
     settingsOpen,
     handleOpenPhone,
     handleClosePhone,
@@ -1040,6 +1347,8 @@ export default function App() {
           targetScore={targetScore}
           matchFormat={settings.mac_formati}
           ruleMode={settings.kural_modu}
+          aiStyle={settings.ai_stili ?? 'auto'}
+          partyModifiers={partyModifiers}
           tournamentProgress={tournamentProgress}
           profile={profile}
           coins={coins}
@@ -1047,6 +1356,8 @@ export default function App() {
           onChangeTargetScore={handleTargetScore}
           onChangeMatchFormat={handleChangeMatchFormat}
           onChangeRuleMode={handleChangeRuleMode}
+          onChangeAiStyle={handleChangeAiStyle}
+          onChangePartyModifiers={handleChangePartyModifiers}
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -1058,6 +1369,11 @@ export default function App() {
           onOpenEquipment={() => handleOpenEquipmentShop(false)}
           onOpenFreeRoam={handleOpenFreeRoam}
           onStartTraining={handleStartTraining}
+          onOpenTrickShot={handleOpenTrickShotPicker}
+          onStartLocalDoubles={() => {
+            engineRef.current?.startLocalDoublesMatch('fault');
+            setMode('playing');
+          }}
           onOpenOnline={handleOpenOnline}
           onOpenPhone={() => handleOpenPhone('stats')}
           onReplayIntro={() => {
@@ -1098,7 +1414,23 @@ export default function App() {
         </Suspense>
       )}
 
-      {!trainingActive && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
+      {trickShotActive && trickShotHud && !trickShotPickerOpen && (mode === 'playing' || mode === 'paused') && (
+        <Suspense fallback={null}>
+          <TrickShotHudOverlay
+            snapshot={trickShotHud}
+            onShoot={() => engineRef.current?.shootTrickShotBall()}
+            onRetry={() => engineRef.current?.retryTrickShot()}
+            onNextLevel={() => handleStartTrickShot(trickShotHud.levelId + 1)}
+            onOpenLevels={() => {
+              setTrickShotProgress(loadTrickShotProgress());
+              setTrickShotPickerOpen(true);
+            }}
+            onExit={handleStopTrickShot}
+          />
+        </Suspense>
+      )}
+
+      {!trainingActive && !trickShotActive && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
           mode={mode}
           opponent={selectedOpponent}
@@ -1106,6 +1438,11 @@ export default function App() {
           settings={settings}
           hud={hud}
           matchStats={mode === 'gameover' ? engineRef.current?.getMatchStats() ?? null : null}
+          partyModifiers={
+            onlineActive && netRoom
+              ? (netRoom.partyModifiers ?? DEFAULT_PARTY_MODIFIERS)
+              : partyModifiers
+          }
           muted={!settings.ses_acik}
           onToggleMute={handleToggleMute}
           onChangeSettings={handleSettingsChange}
@@ -1145,6 +1482,13 @@ export default function App() {
           touchUiActive={touchUiActive}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
+          replayHud={replayHud}
+          onWatchReplay={() => engineRef.current?.startLastReplay(false)}
+          onSkipReplay={() => engineRef.current?.skipReplay()}
+          onDownloadReplay={() => engineRef.current?.downloadReplayWebm()}
+          doublesHud={doublesHud}
+          voiceState={voiceState}
+          onVoiceTransmit={(active) => voiceRef.current?.setTransmitting(active)}
         />
       )}
 
@@ -1211,6 +1555,31 @@ export default function App() {
               await engineRef.current?.clearCustomSfx(key);
               syncEngineAssets();
             }}
+            onSaveImported={() => {
+              const nextChar = loadCharacterData();
+              const nextSettings = loadGameSettings();
+              const nextArenas = loadArenaState();
+              const nextEquip = loadEquipmentState();
+              const nextDeco = loadDecorationState();
+              setCharacter(nextChar);
+              setDraftCharacter(nextChar);
+              setSettings(nextSettings);
+              setCoins(loadEconomy().coins);
+              setArenaState(nextArenas);
+              setEquipmentState(nextEquip);
+              setDecorationState(nextDeco);
+              setProfile(loadProfile());
+              setTournamentProgress(loadTournament(OPPONENTS.length));
+              setTrickShotProgress(loadTrickShotProgress());
+              setBracketState(loadBracketState());
+              setAchievementsState(loadAchievements());
+              engineRef.current?.setCharacterData(nextChar);
+              engineRef.current?.setSettings(nextSettings);
+              engineRef.current?.setEquipmentState(nextEquip);
+              engineRef.current?.setDecorationState(nextDeco);
+              engineRef.current?.setArena(nextArenas.selected);
+              engineRef.current?.refreshTrophyShelf();
+            }}
             onClose={() => {
               if (document.activeElement instanceof HTMLElement) {
                 document.activeElement.blur();
@@ -1256,9 +1625,11 @@ export default function App() {
             error={netError}
             emotes={onlineEmotes}
             onChangeName={setNetName}
-            onCreateRoom={(score, eq, rm, ws) =>
-              ensureNetClient().createRoom(netName, score, eq, rm, ws)
+            onCreateRoom={(score, eq, rm, ws, mods, roomMode) =>
+              ensureNetClient().createRoom(netName, score, eq, rm, ws, mods, roomMode)
             }
+            onChangeTeam={(team) => ensureNetClient().setTeam(team)}
+            onChangeModifiers={(mods) => ensureNetClient().setModifiers(mods)}
             onJoinRoom={(code) => ensureNetClient().joinRoom(code, netName)}
             onQuickMatch={() => ensureNetClient().quickMatch(netName)}
             onRefreshRooms={() => ensureNetClient().requestRoomList()}
@@ -1269,7 +1640,54 @@ export default function App() {
             onStartMatch={() => ensureNetClient().startMatch()}
             onLeaveRoom={() => ensureNetClient().leaveRoom()}
             onSendEmote={(slot) => ensureNetClient().sendEmote(slot)}
+            voiceState={voiceState}
+            pttKey={settings.ptt_key}
+            onToggleVoice={() => {
+              const vc = voiceRef.current;
+              const client = ensureNetClient();
+              if (!vc) return;
+              if (voiceState.enabled) {
+                vc.disable();
+              } else {
+                const peerIds = (netRoom?.players ?? [])
+                  .map((p) => p.id)
+                  .filter((id) => id !== client.playerId);
+                void vc.enable(peerIds);
+              }
+            }}
+            onToggleMutePeer={(peerId) => {
+              const muted = voiceState.mutedPeers.includes(peerId);
+              voiceRef.current?.setPeerMuted(peerId, !muted);
+            }}
             onClose={() => setOnlineOpen(false)}
+          />
+        </Suspense>
+      )}
+      {trickShotPickerOpen && (
+        <Suspense fallback={null}>
+          <TrickShotPickerModal
+            progress={trickShotProgress}
+            onSelectLevel={handleStartTrickShot}
+            onClose={() => setTrickShotPickerOpen(false)}
+          />
+        </Suspense>
+      )}
+      {bracketOpen && (
+        <Suspense fallback={null}>
+          <TournamentBracketOverlay
+            bracket={bracketState}
+            onStartNextMatch={handleStartBracketMatch}
+            onNewTournament={handleNewBracketTournament}
+            onClose={() => setBracketOpen(false)}
+          />
+        </Suspense>
+      )}
+      {trophyOpen && (
+        <Suspense fallback={null}>
+          <TrophyShelfModal
+            achievements={achievementsState}
+            championships={bracketState.championships}
+            onClose={() => setTrophyOpen(false)}
           />
         </Suspense>
       )}
@@ -1280,6 +1698,31 @@ export default function App() {
             coins={coins}
             initialTab={phoneTab}
             onClaimDaily={handleClaimDaily}
+            onSaveImported={() => {
+              const nextChar = loadCharacterData();
+              const nextSettings = loadGameSettings();
+              const nextArenas = loadArenaState();
+              const nextEquip = loadEquipmentState();
+              const nextDeco = loadDecorationState();
+              setCharacter(nextChar);
+              setDraftCharacter(nextChar);
+              setSettings(nextSettings);
+              setCoins(loadEconomy().coins);
+              setArenaState(nextArenas);
+              setEquipmentState(nextEquip);
+              setDecorationState(nextDeco);
+              setProfile(loadProfile());
+              setTournamentProgress(loadTournament(OPPONENTS.length));
+              setTrickShotProgress(loadTrickShotProgress());
+              setBracketState(loadBracketState());
+              setAchievementsState(loadAchievements());
+              engineRef.current?.setCharacterData(nextChar);
+              engineRef.current?.setSettings(nextSettings);
+              engineRef.current?.setEquipmentState(nextEquip);
+              engineRef.current?.setDecorationState(nextDeco);
+              engineRef.current?.setArena(nextArenas.selected);
+              engineRef.current?.refreshTrophyShelf();
+            }}
             onClose={handleClosePhone}
           />
         </Suspense>

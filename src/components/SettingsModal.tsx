@@ -4,7 +4,9 @@ import { useRef, useState } from 'react';
 import { Play, Sliders, Trash2, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import type { VoiceOptionInfo } from '../game/audio';
 import { ROOM_LIGHTING_THEMES } from '../game/data';
+import { PTT_KEY_OPTIONS } from '../game/voiceChat';
 import { PWAInstallButton } from './PwaControls';
+import { SaveBackupSection } from './SaveBackupSection';
 import type {
   CharacterKey,
   CharacterRenderMode,
@@ -43,6 +45,7 @@ interface SettingsModalProps {
   onClearGlb: (key: CharacterKey) => Promise<void>;
   onUploadSfx: (key: CustomSfxKey, file: File) => Promise<boolean>;
   onClearSfx: (key: CustomSfxKey) => Promise<void>;
+  onSaveImported?: () => void;
   onClose: () => void;
 }
 
@@ -105,6 +108,7 @@ export function SettingsModal({
   onDeleteClip,
   onUploadGlb,
   onClearGlb,
+  onSaveImported,
   onUploadSfx,
   onClearSfx,
   onClose,
@@ -739,6 +743,62 @@ export function SettingsModal({
                     );
                   })}
                 </div>
+                <div className="pt-2">
+                  <span className="block text-xs font-semibold text-white/75 mb-1.5">
+                    Pencere Hava Durumu
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'auto', label: 'Oto (Saat)' },
+                        { id: 'clear', label: 'Açık' },
+                        { id: 'rain', label: 'Yağmurlu' },
+                        { id: 'sunset', label: 'Gün Batımı' },
+                        { id: 'night', label: 'Gece' },
+                      ] as const
+                    ).map((w) => {
+                      const active = (settings.hava_durumu ?? 'auto') === w.id;
+                      return (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => onChange({ ...settings, hava_durumu: w.id })}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-sky-500 text-slate-950'
+                              : 'bg-white/8 text-white/80 hover:bg-white/14 border border-white/12'
+                          }`}
+                        >
+                          {w.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-white/10">
+                  <span className="block text-xs font-semibold text-white/80 mb-1.5">
+                    Bas-Konuş Tuşu (Online Sesli Sohbet)
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PTT_KEY_OPTIONS.map((opt) => {
+                      const active = (settings.ptt_key ?? 'KeyV') === opt.code;
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          onClick={() => onChange({ ...settings, ptt_key: opt.code })}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-white/8 text-white/80 hover:bg-white/14 border border-white/12'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
 
               <label className="pt-2 border-t border-white/10 flex items-center justify-between gap-3 text-sm font-medium text-white/85">
@@ -979,6 +1039,7 @@ export function SettingsModal({
                 </div>
 
                 <PWAInstallButton />
+                <SaveBackupSection onImported={onSaveImported} />
               </div>
             </div>
           )}

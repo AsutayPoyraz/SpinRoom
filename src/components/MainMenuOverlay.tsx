@@ -1,9 +1,11 @@
-import { Bot, Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Smartphone, Trophy, User, Users } from 'lucide-react';
-import { OPPONENTS } from '../game/data';
+import { Bot, Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Smartphone, Target, Trophy, User, Users } from 'lucide-react';
+import { AI_PLAY_STYLES, OPPONENTS } from '../game/data';
 import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
 import { loadTournament, type TournamentProgress } from '../game/tournament';
-import type { MatchFormat, OpponentProfile, RuleMode } from '../game/types';
+import { DEFAULT_PARTY_MODIFIERS, type PartyModifiers } from '../game/partyModifiers';
+import type { AiPlayStyle, MatchFormat, OpponentProfile, RuleMode } from '../game/types';
+import { PartyModifiersBar } from './PartyModifiersBar';
 import { PWAInstallButton } from './PwaControls';
 
 interface MainMenuOverlayProps {
@@ -11,6 +13,8 @@ interface MainMenuOverlayProps {
   targetScore: number;
   matchFormat?: MatchFormat;
   ruleMode?: RuleMode;
+  aiStyle?: AiPlayStyle;
+  partyModifiers?: PartyModifiers;
   tournamentProgress?: TournamentProgress;
   profile?: Profile;
   coins?: number;
@@ -18,6 +22,8 @@ interface MainMenuOverlayProps {
   onChangeTargetScore: (score: number) => void;
   onChangeMatchFormat?: (format: MatchFormat) => void;
   onChangeRuleMode?: (mode: RuleMode) => void;
+  onChangeAiStyle?: (style: AiPlayStyle) => void;
+  onChangePartyModifiers?: (modifiers: PartyModifiers) => void;
   onStartMatch: () => void;
   onOpenEditor: () => void;
   onOpenSettings: () => void;
@@ -25,6 +31,8 @@ interface MainMenuOverlayProps {
   onOpenEquipment?: () => void;
   onOpenFreeRoam?: () => void;
   onStartTraining?: () => void;
+  onOpenTrickShot?: () => void;
+  onStartLocalDoubles?: () => void;
   onOpenOnline?: () => void;
   onOpenPhone?: () => void;
   onReplayIntro: () => void;
@@ -43,6 +51,8 @@ export function MainMenuOverlay({
   targetScore,
   matchFormat = 'single',
   ruleMode = 'casual',
+  aiStyle = 'auto',
+  partyModifiers = DEFAULT_PARTY_MODIFIERS,
   tournamentProgress,
   profile: profileProp,
   coins = 0,
@@ -50,6 +60,8 @@ export function MainMenuOverlay({
   onChangeTargetScore,
   onChangeMatchFormat,
   onChangeRuleMode,
+  onChangeAiStyle,
+  onChangePartyModifiers,
   onStartMatch,
   onOpenEditor,
   onOpenSettings,
@@ -57,6 +69,8 @@ export function MainMenuOverlay({
   onOpenEquipment,
   onOpenFreeRoam,
   onStartTraining,
+  onOpenTrickShot,
+  onStartLocalDoubles,
   onOpenOnline,
   onOpenPhone,
   onReplayIntro,
@@ -437,6 +451,49 @@ export function MainMenuOverlay({
           )}
         </div>
 
+        {/* AI Play Style Selector (independent of difficulty) */}
+        {onChangeAiStyle && (
+          <div
+            className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl pointer-events-auto"
+            style={{
+              background: 'rgba(26, 31, 38, 0.8)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+            }}
+          >
+            <span className="text-xs font-semibold text-white/75 mr-1">AI Stili:</span>
+            {AI_PLAY_STYLES.map((st) => {
+              const active = aiStyle === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  title={st.hint}
+                  onClick={() => onChangeAiStyle(st.id)}
+                  aria-pressed={active}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-amber-400 text-slate-950 border border-amber-200 shadow-sm'
+                      : 'bg-white/5 text-white/80 hover:bg-white/10 border border-white/15'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Party Modifiers Selector (combinable) */}
+        {onChangePartyModifiers && (
+          <div className="mt-2.5 w-full max-w-[820px] pointer-events-auto">
+            <PartyModifiersBar
+              value={partyModifiers}
+              onChange={onChangePartyModifiers}
+              compact
+            />
+          </div>
+        )}
+
         {/* Compact Tournament Ladder Strip */}
         {(tourney.inProgress || trophyCount > 0) && (
           <div
@@ -518,6 +575,38 @@ export function MainMenuOverlay({
           >
             <Bot className="w-4 h-4 text-sky-300" />
             <span>Antrenman</span>
+          </button>
+        )}
+
+        {onOpenTrickShot && (
+          <button
+            type="button"
+            onClick={onOpenTrickShot}
+            className="flex items-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold text-amber-100 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            style={{
+              background: 'rgba(120, 53, 15, 0.86)',
+              border: '1px solid rgba(251, 191, 36, 0.55)',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <Target className="w-4 h-4 text-amber-300" />
+            <span>Trick Shot</span>
+          </button>
+        )}
+
+        {onStartLocalDoubles && (
+          <button
+            type="button"
+            onClick={onStartLocalDoubles}
+            className="flex items-center gap-2 px-5 sm:px-6 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold text-sky-100 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            style={{
+              background: 'rgba(12, 74, 110, 0.88)',
+              border: '1px solid rgba(56, 189, 248, 0.55)',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <Users className="w-4 h-4 text-sky-300" />
+            <span>2v2 Çiftler</span>
           </button>
         )}
 

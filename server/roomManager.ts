@@ -1,6 +1,18 @@
 import crypto from 'node:crypto';
 import { calculateMatchReward } from '../src/game/economy';
 import {
+  DEFAULT_PARTY_MODIFIERS,
+  hasActivePartyModifiers,
+  sanitizePartyModifiers,
+  type PartyModifiers,
+} from '../src/game/partyModifiers';
+import {
+  assignDoublesSlots,
+  type DoublesTeam,
+  type RoomMode,
+} from '../src/game/doublesRules';
+import { isRankedMatchEligible } from '../src/game/elo';
+import {
   MAX_ROOM_PLAYERS,
   type NetBallSnapshot,
   type NetPlayerInfo,
@@ -17,6 +29,7 @@ interface ActiveMatchRecord {
   guestId: string;
   targetScore: number;
   ruleMode: 'casual' | 'official';
+  isPartyMatch: boolean;
   maxObservedRally: number;
   hostScore: number;
   guestScore: number;
@@ -30,7 +43,9 @@ interface InternalRoom {
   targetScore: number;
   equalRackets: boolean;
   ruleMode: 'casual' | 'official';
+  roomMode: RoomMode;
   winnerStays: boolean;
+  partyModifiers: PartyModifiers;
   lastWinner: 'host' | 'guest' | null;
   status: 'waiting' | 'playing' | 'ended';
   players: NetPlayerInfo[];
@@ -105,6 +120,24 @@ function reindexSpectatorSeats(players: NetPlayerInfo[]): void {
   }
 }
 
+function reindexDoublesTeams(room: InternalRoom): void {
+  if (room.roomMode !== 'doubles') {
+    for (const p of room.players) {
+      delete p.team;
+      delete p.doublesSlot;
+    }
+    return;
+  }
+  const map = assignDoublesSlots(room.players);
+  for (const p of room.players) {
+    const entry = map.get(p.id);
+    if (entry) {
+      p.team = entry.team;
+      p.doublesSlot = entry.slot;
+    }
+  }
+}
+
 export class RoomManager {
   private rooms = new Map<string, InternalRoom>();
   private playerRoom = new Map<string, string>();
@@ -128,6 +161,7 @@ export class RoomManager {
       guestId,
       targetScore: room.targetScore,
       ruleMode: room.ruleMode,
+      isPartyMatch: hasActivePartyModifiers(room.partyModifiers),
       maxObservedRally: 0,
       hostScore: 0,
       guestScore: 0,
@@ -143,7 +177,9 @@ export class RoomManager {
       targetScore: room.targetScore,
       equalRackets: room.equalRackets,
       ruleMode: room.ruleMode,
+      roomMode: room.roomMode,
       winnerStays: room.winnerStays,
+      partyModifiers: { ...room.partyModifiers },
       ...(room.activeMatch ? { currentMatchId: room.activeMatch.matchId } : {}),
       status: room.status,
       players: room.players.map((p) => ({ ...p })),
@@ -182,7 +218,9 @@ export class RoomManager {
           targetScore: room.targetScore,
           equalRackets: room.equalRackets,
           ruleMode: room.ruleMode,
+          roomMode: room.roomMode,
           winnerStays: room.winnerStays,
+          partyModifiers: { ...room.partyModifiers },
           playerCount: room.players.length,
           maxPlayers: MAX_ROOM_PLAYERS,
           status: room.status,
@@ -199,6 +237,8 @@ export class RoomManager {
     equalRackets = false,
     ruleMode: 'casual' | 'official' = 'casual',
     winnerStays = true,
+    partyModifiers: PartyModifiers = DEFAULT_PARTY_MODIFIERS,
+    roomMode: RoomMode = 'singles',
   ): { ok: true; room: NetRoomState; role: NetRole } | { ok: false; error: string } {
     this.leaveRoom(playerId);
     if (this.rooms.size >= MAX_ROOMS) {
@@ -210,12 +250,15 @@ export class RoomManager {
       code = generateCode();
     }
 
+    const resolvedMode: RoomMode = roomMode === 'doubles' ? 'doubles' : 'singles';
     const room: InternalRoom = {
       code,
       targetScore,
       equalRackets: Boolean(equalRackets),
       ruleMode: ruleMode === 'official' ? 'official' : 'casual',
-      winnerStays: Boolean(winnerStays),
+      roomMode: resolvedMode,
+      winnerStays: resolvedMode === 'doubles' ? false : Boolean(winnerStays),
+      partyModifiers: sanitizePartyModifiers(partyModifiers),
       lastWinner: null,
       status: 'waiting',
       players: [
@@ -225,6 +268,7 @@ export class RoomManager {
           role: 'host',
           ready: true,
           connected: true,
+          ...(resolvedMode === 'doubles' ? { team: 'A' as const, doublesSlot: 'A1' as const } : {}),
         },
       ],
       createdAt: Date.now(),
@@ -265,6 +309,30 @@ export class RoomManager {
     }
 
     this.leaveRoom(playerId);
+
+    if (room.roomMode === 'doubles') {
+      const teamACount = room.players.filter((p) => p.team === 'A').length;
+      const teamBCount = room.players.filter((p) => p.team === 'B').length;
+      const assignedTeam: DoublesTeam = teamBCount <= teamACount ? 'B' : 'A';
+      const assignedRole: NetRole = room.status === 'waiting' ? 'guest' : 'spectator';
+      room.players.push({
+        id: playerId,
+        name,
+        role: assignedRole,
+        ready: assignedRole === 'spectator',
+        connected: true,
+        team: assignedTeam,
+      });
+      reindexDoublesTeams(room);
+      reindexSpectatorSeats(room.players);
+      this.playerRoom.set(playerId, code);
+      return {
+        ok: true,
+        room: this.toState(room),
+        role: assignedRole,
+        memberIds: room.players.map((p) => p.id),
+      };
+    }
 
     const assignedRole: NetRole = !hasGuest && room.status === 'waiting' ? 'guest' : 'spectator';
     room.players.push({
@@ -338,6 +406,53 @@ export class RoomManager {
     return { room: this.toState(room), memberIds: room.players.map((p) => p.id) };
   }
 
+  public setModifiers(
+    playerId: string,
+    modifiers: PartyModifiers,
+  ): { ok: true; room: NetRoomState; memberIds: string[] } | { ok: false; error: string } {
+    const code = this.playerRoom.get(playerId);
+    if (!code) return { ok: false, error: 'Bir odada değilsin.' };
+    const room = this.rooms.get(code);
+    if (!room) return { ok: false, error: 'Oda bulunamadı.' };
+    const me = room.players.find((p) => p.id === playerId);
+    if (!me || me.role !== 'host') {
+      return { ok: false, error: 'Modifikatörleri yalnızca oda sahibi değiştirebilir.' };
+    }
+    if (room.status === 'playing') {
+      return { ok: false, error: 'Maç sürerken modifikatörler değiştirilemez.' };
+    }
+    room.partyModifiers = sanitizePartyModifiers(modifiers);
+    return { ok: true, room: this.toState(room), memberIds: room.players.map((p) => p.id) };
+  }
+
+  public setTeam(
+    playerId: string,
+    team: DoublesTeam,
+  ): { ok: true; room: NetRoomState; memberIds: string[] } | { ok: false; error: string } {
+    const code = this.playerRoom.get(playerId);
+    if (!code) return { ok: false, error: 'Bir odada değilsin.' };
+    const room = this.rooms.get(code);
+    if (!room) return { ok: false, error: 'Oda bulunamadı.' };
+    if (room.roomMode !== 'doubles') {
+      return { ok: false, error: 'Takım seçimi yalnızca 2v2 Çiftler odasında kullanılabilir.' };
+    }
+    if (room.status === 'playing') {
+      return { ok: false, error: 'Maç sürerken takım değiştirilemez.' };
+    }
+    const me = room.players.find((p) => p.id === playerId);
+    if (!me) return { ok: false, error: 'Oyuncu bulunamadı.' };
+    if (me.team === team) {
+      return { ok: true, room: this.toState(room), memberIds: room.players.map((p) => p.id) };
+    }
+    const targetCount = room.players.filter((p) => p.team === team).length;
+    if (targetCount >= 2) {
+      return { ok: false, error: `Takım ${team} dolu (2/2).` };
+    }
+    me.team = team;
+    reindexDoublesTeams(room);
+    return { ok: true, room: this.toState(room), memberIds: room.players.map((p) => p.id) };
+  }
+
   public startMatch(
     playerId: string,
     now = Date.now(),
@@ -351,6 +466,22 @@ export class RoomManager {
     const me = room.players.find((p) => p.id === playerId);
     if (!me || me.role !== 'host') {
       return { ok: false, error: 'Maçı yalnızca masa kurucusu (Host) başlatabilir.' };
+    }
+    if (room.roomMode === 'doubles') {
+      const teamA = room.players.filter((p) => p.team === 'A');
+      const teamB = room.players.filter((p) => p.team === 'B');
+      if (teamA.length === 0 || teamB.length === 0) {
+        return { ok: false, error: 'Her iki takımda en az 1 oyuncu olmalı.' };
+      }
+      const unready = room.players.find((p) => p.role !== 'host' && p.role !== 'spectator' && !p.ready);
+      if (unready) {
+        return { ok: false, error: `${unready.name} henüz hazır değil.` };
+      }
+      const guestRef = teamB[0];
+      room.lastWinner = null;
+      room.status = 'playing';
+      room.activeMatch = this.createActiveMatchRecord(room, me.id, guestRef.id, now);
+      return { ok: true, room: this.toState(room), memberIds: room.players.map((p) => p.id) };
     }
     const guest = room.players.find((p) => p.role === 'guest');
     if (!guest) {
@@ -416,6 +547,12 @@ export class RoomManager {
     claims: NetRewardClaim[];
     rejectedPlayerIds: string[];
     reason?: string;
+    ranked?: {
+      winnerId: string;
+      winnerName: string;
+      loserId: string;
+      loserName: string;
+    };
   } {
     const code = this.playerRoom.get(playerId);
     if (!code) return { ok: false, matchId: '', claims: [], rejectedPlayerIds: [], reason: 'Oda bulunamadı.' };
@@ -493,11 +630,35 @@ export class RoomManager {
     if (hostClaim) claims.push(hostClaim);
     if (guestClaim) claims.push(guestClaim);
 
+    const rankedEligible = isRankedMatchEligible({
+      isPartyMatch: match.isPartyMatch,
+      roomMode: room.roomMode,
+    });
+    const hostPlayer = room.players.find((p) => p.id === match.hostId);
+    const guestPlayer = room.players.find((p) => p.id === match.guestId);
+    const ranked =
+      rankedEligible && hostPlayer && guestPlayer
+        ? expectedWinner === 'host'
+          ? {
+              winnerId: hostPlayer.id,
+              winnerName: hostPlayer.name,
+              loserId: guestPlayer.id,
+              loserName: guestPlayer.name,
+            }
+          : {
+              winnerId: guestPlayer.id,
+              winnerName: guestPlayer.name,
+              loserId: hostPlayer.id,
+              loserName: hostPlayer.name,
+            }
+        : undefined;
+
     return {
       ok: true,
       matchId: match.matchId,
       claims,
       rejectedPlayerIds: [],
+      ...(ranked ? { ranked } : {}),
     };
   }
 
@@ -647,6 +808,7 @@ export class RoomManager {
       room.activeMatch = null;
     }
 
+    reindexDoublesTeams(room);
     reindexSpectatorSeats(room.players);
     return {
       removedName: removed.name,

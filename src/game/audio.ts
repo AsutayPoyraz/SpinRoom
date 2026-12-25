@@ -821,6 +821,34 @@ export class TableTennisAudio {
     });
   }
 
+  public playCupKnock(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    this.fireFilteredBurst(1350, 2.2, 0.22, 0.085, 'bandpass', false);
+    this.fireFilteredBurst(620, 1.4, 0.16, 0.12, 'lowpass', false);
+  }
+
+  public playRingPass(): void {
+    const ctx = this.getCtx();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const notes = [659.25, 880, 1174.66];
+    notes.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.055;
+      osc.frequency.setValueAtTime(f, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(0.06, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+      osc.connect(gain);
+      gain.connect(this.sfxGain ?? this.masterGain!);
+      osc.start(t0);
+      osc.stop(t0 + 0.22);
+    });
+  }
+
   public playMatchEndFanfare(playerWon: boolean): void {
     const ctx = this.getCtx();
     if (!ctx || !this.masterGain) return;

@@ -14,6 +14,8 @@ export type GameFlowState =
 
 export type OpponentLevel = 'Kolay' | 'Orta' | 'Zor';
 
+export type AiPlayStyle = 'auto' | 'kesmeci' | 'smacci' | 'kose_avcisi';
+
 export type GraphicsQuality = 'Düşük' | 'Orta' | 'Yüksek' | 'Ultra' | 'Otomatik';
 
 export type Side = 'player' | 'opponent';
@@ -122,6 +124,9 @@ export interface GameSettings {
   dokunmatik_kontrol?: 'oto' | 'acik' | 'kapali';
   dokunmatik_hassasiyet?: number; // 50..200 (%)
   kamera_sarsintisi?: boolean;
+  ai_stili?: AiPlayStyle;
+  hava_durumu?: 'auto' | 'clear' | 'rain' | 'sunset' | 'night';
+  ptt_key?: string;
 }
 
 export interface SubtitleState {

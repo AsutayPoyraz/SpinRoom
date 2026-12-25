@@ -3,6 +3,7 @@ import {
   Award,
   CheckCircle2,
   Coins,
+  Crown,
   Flame,
   Gauge,
   MapPin,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { getArenaById } from '../game/arenas';
+import type { LeaderboardEntry } from '../game/elo';
 import {
   LOFI_TRACKS,
   sharedLofiRadio,
@@ -34,14 +36,16 @@ import {
   type Profile,
 } from '../game/profile';
 import type { ArenaId } from '../game/types';
+import { SaveBackupSection } from './SaveBackupSection';
 
-export type PhoneTabId = 'stats' | 'daily' | 'radio';
+export type PhoneTabId = 'stats' | 'daily' | 'leaderboard' | 'radio';
 
 interface PhoneTabletOverlayProps {
   profile: Profile;
   coins: number;
   initialTab?: PhoneTabId;
   onClaimDaily: (key: DailyTaskKey) => void;
+  onSaveImported?: () => void;
   onClose: () => void;
 }
 
@@ -50,6 +54,7 @@ export function PhoneTabletOverlay({
   coins,
   initialTab = 'stats',
   onClaimDaily,
+  onSaveImported,
   onClose,
 }: PhoneTabletOverlayProps) {
   const [tab, setTab] = useState<PhoneTabId>(initialTab);
@@ -57,6 +62,11 @@ export function PhoneTabletOverlay({
     sharedLofiRadio.getState(),
   );
   const [claimFeedback, setClaimFeedback] = useState<string | null>(null);
+  const [lbScope, setLbScope] = useState<'weekly' | 'all'>('weekly');
+  const [lbWeekKey, setLbWeekKey] = useState('');
+  const [lbEntries, setLbEntries] = useState<LeaderboardEntry[]>([]);
+  const [lbLoading, setLbLoading] = useState(false);
+  const [lbError, setLbError] = useState('');
 
   useEffect(() => {
     setTab(initialTab);
@@ -71,6 +81,32 @@ export function PhoneTabletOverlay({
     const t = window.setTimeout(() => setClaimFeedback(null), 1800);
     return () => window.clearTimeout(t);
   }, [claimFeedback]);
+
+  useEffect(() => {
+    if (tab !== 'leaderboard') return;
+    let cancelled = false;
+    setLbLoading(true);
+    setLbError('');
+    fetch(`/api/leaderboard?scope=${lbScope}&limit=20`)
+      .then((res) => {
+        if (!res.ok) throw new Error('HTTP');
+        return res.json();
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setLbWeekKey(typeof data.weekKey === 'string' ? data.weekKey : '');
+        setLbEntries(Array.isArray(data.entries) ? data.entries : []);
+      })
+      .catch(() => {
+        if (!cancelled) setLbError('Liderlik tablosu alınamadı.');
+      })
+      .finally(() => {
+        if (!cancelled) setLbLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, lbScope]);
 
   const dateKey = today();
   const activeDaily = dailyFor(profile, dateKey);
@@ -228,6 +264,8 @@ export function PhoneTabletOverlay({
                   </div>
                 </div>
               )}
+
+              <SaveBackupSection compact onImported={onSaveImported} />
             </>
           )}
 
@@ -315,6 +353,84 @@ export function PhoneTabletOverlay({
                   );
                 })}
               </div>
+            </>
+          )}
+
+          {tab === 'leaderboard' && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-black tracking-tight">Lig &amp; Liderlik</h2>
+                  {lbScope === 'weekly' && lbWeekKey && (
+                    <span className="text-[10px] font-mono text-white/50">{lbWeekKey}</span>
+                  )}
+                </div>
+                <div className="flex gap-1 bg-white/5 p-0.5 rounded-lg border border-white/10">
+                  {([
+                    { id: 'weekly', label: 'Haftalık' },
+                    { id: 'all', label: 'Genel' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setLbScope(opt.id)}
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                        lbScope === opt.id
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'text-white/70 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {lbLoading ? (
+                <div className="py-8 text-center text-xs text-white/60">Yükleniyor...</div>
+              ) : lbError ? (
+                <div className="py-6 text-center text-xs text-rose-300 bg-rose-950/30 rounded-xl border border-rose-400/30">
+                  {lbError}
+                </div>
+              ) : lbEntries.length === 0 ? (
+                <div className="py-8 px-4 text-center space-y-1.5 rounded-2xl bg-white/5 border border-white/10">
+                  <Crown className="w-7 h-7 text-amber-300/60 mx-auto" />
+                  <div className="text-xs font-bold text-white/85">Henüz dereceli maç yok</div>
+                  <div className="text-[11px] text-white/55">
+                    Online 1v1 maçlar ELO puanını günceller (Party ve 2v2 hariç).
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {lbEntries.map((entry, idx) => (
+                    <div
+                      key={entry.playerId}
+                      className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 flex items-center justify-between gap-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-5 text-xs font-black tabular-nums text-white/60 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate">{entry.name}</div>
+                          <div className="text-[10px] text-white/55 tabular-nums">
+                            {entry.wins}G - {entry.losses}M
+                            {entry.streak >= 2 ? ` · ${entry.streak} seri` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${entry.league.badgeClass}`}>
+                          {entry.league.label}
+                        </span>
+                        <span className="text-xs font-black tabular-nums text-white">
+                          {entry.elo}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -437,11 +553,11 @@ export function PhoneTabletOverlay({
         </div>
 
         {/* Bottom Dock Navigation */}
-        <div className="px-3 py-2.5 border-t border-white/10 grid grid-cols-3 gap-1.5 bg-black/30">
+        <div className="px-2.5 py-2.5 border-t border-white/10 grid grid-cols-4 gap-1 bg-black/30">
           <button
             type="button"
             onClick={() => setTab('stats')}
-            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-bold cursor-pointer transition-colors ${
               tab === 'stats'
                 ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40'
                 : 'text-white/65 hover:text-white hover:bg-white/5 border border-transparent'
@@ -453,7 +569,7 @@ export function PhoneTabletOverlay({
           <button
             type="button"
             onClick={() => setTab('daily')}
-            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-bold cursor-pointer transition-colors ${
               tab === 'daily'
                 ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
                 : 'text-white/65 hover:text-white hover:bg-white/5 border border-transparent'
@@ -464,8 +580,20 @@ export function PhoneTabletOverlay({
           </button>
           <button
             type="button"
+            onClick={() => setTab('leaderboard')}
+            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-bold cursor-pointer transition-colors ${
+              tab === 'leaderboard'
+                ? 'bg-purple-500/25 text-purple-200 border border-purple-400/40'
+                : 'text-white/65 hover:text-white hover:bg-white/5 border border-transparent'
+            }`}
+          >
+            <Crown className="w-4 h-4" />
+            <span>Lig</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('radio')}
-            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer transition-colors ${
+            className={`py-2 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-bold cursor-pointer transition-colors ${
               tab === 'radio'
                 ? 'bg-violet-500/25 text-violet-200 border border-violet-400/40'
                 : 'text-white/65 hover:text-white hover:bg-white/5 border border-transparent'

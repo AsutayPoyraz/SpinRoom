@@ -109,6 +109,8 @@ export function integrateBall(
   dt: number,
   spinX = 0,
   magnusMult = 1,
+  gravityMult = 1,
+  dragMult = 1,
 ): void {
   const omega = spinPairToOmega(spinX, spinZ, vel.z <= 0 ? -1 : 1);
   const magnus = computeMagnusAccel(omega, vel);
@@ -121,11 +123,11 @@ export function integrateBall(
   const sideAccel =
     Math.abs(magnus.x) > Math.abs(spinZ * 0.55) ? magnus.x : spinZ * 0.55;
 
-  vel.y += (GRAVITY + blendedMagnusY * magnusMult) * dt;
+  vel.y += (GRAVITY * gravityMult + blendedMagnusY * magnusMult) * dt;
   vel.x += sideAccel * magnusMult * dt;
   vel.z += magnus.z * magnusMult * dt * 0.35;
 
-  const drag = Math.exp(-AIR_DRAG_RATE * dt);
+  const drag = Math.exp(-AIR_DRAG_RATE * dragMult * dt);
   vel.x *= drag;
   vel.y *= drag;
   vel.z *= drag;
@@ -419,8 +421,9 @@ export function bounceOnTable(
   vel: Vec3,
   spinZ: number,
   spinX = 0,
+  ballRadius = BALL_RADIUS,
 ): TableBounceResult | null {
-  const surfaceY = TABLE_HEIGHT + BALL_RADIUS;
+  const surfaceY = TABLE_HEIGHT + ballRadius;
   if (!(prevY >= surfaceY && pos.y < surfaceY && vel.y < 0)) return null;
   const side = getTableSideAt(pos.x, pos.z);
   if (!side) return null;

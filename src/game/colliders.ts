@@ -20,7 +20,8 @@ export type InteractableId =
   | 'arena_board'
   | 'sideboard'
   | 'sofa'
-  | 'tv_radio';
+  | 'tv_radio'
+  | 'trophy_shelf';
 
 export interface InteractablePoint {
   id: InteractableId;
@@ -121,6 +122,14 @@ export const LIVING_ROOM_INTERACTABLES: readonly InteractablePoint[] = [
     x: 0,
     z: -4.95,
     radius: 1.75,
+  },
+  {
+    id: 'trophy_shelf',
+    label: 'Kupa & Başarım Rafı',
+    actionHint: 'Kupaları İncele',
+    x: -0.95,
+    z: -4.85,
+    radius: 1.35,
   },
 ];
 

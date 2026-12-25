@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { ACHIEVEMENTS_CONFIG, type AchievementState } from './achievements';
 import type { Profile } from './profile';
 
-/** TV üstündeki duvar rafı: Can, Deniz, Kerem madalyaları ve turnuva kupası. */
+/** TV üstündeki duvar rafı: Can, Deniz, Kerem madalyaları, Şampiyona Kupası ve canlı başarım mini-kupaları. */
 export function createTrophyShelf() {
   const group = new THREE.Group();
   group.position.set(0, 2.02, -5.68);
@@ -12,10 +13,10 @@ export function createTrophyShelf() {
     mats.push(m);
     return m;
   };
-  const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0) => {
+  const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => {
     geos.push(geo);
     const mesh = new THREE.Mesh(geo, m);
-    mesh.position.set(x, y, 0);
+    mesh.position.set(x, y, z);
     mesh.castShadow = true;
     parent.add(mesh);
     return mesh;
@@ -58,13 +59,38 @@ export function createTrophyShelf() {
     return { item, shiny };
   });
 
+  // Compact row of live achievement mini-plaques along the front edge
+  const achNodes = ACHIEVEMENTS_CONFIG.map((def, i) => {
+    const activeMat = new THREE.MeshStandardMaterial({
+      color: def.colorHex,
+      emissive: def.colorHex,
+      emissiveIntensity: 0.55,
+      metalness: 0.65,
+      roughness: 0.28,
+    });
+    mats.push(activeMat);
+    const x = -0.58 + i * 0.232;
+    const mesh = add(group, new THREE.OctahedronGeometry(0.028, 0), locked, x, 0.052, 0.078);
+    return { id: def.id, mesh, activeMat };
+  });
+
   return {
     group,
-    update(p: Profile) {
-      const open = [p.opponents.can.wins, p.opponents.deniz.wins, p.opponents.kerem.wins, p.trophies];
+    update(p: Profile, achievements?: AchievementState, championships = 0) {
+      const open = [
+        p.opponents.can.wins,
+        p.opponents.deniz.wins,
+        p.opponents.kerem.wins,
+        p.trophies + championships,
+      ];
       awards.forEach(({ item, shiny }, i) => {
         item.children.forEach((c) => ((c as THREE.Mesh).material = open[i] > 0 ? shiny : locked));
       });
+      if (achievements) {
+        achNodes.forEach(({ id, mesh, activeMat }) => {
+          mesh.material = achievements.unlocked[id] ? activeMat : locked;
+        });
+      }
     },
     setCabinetHighlight(enabled: boolean) {
       cabinetTrimGroup.visible = enabled;

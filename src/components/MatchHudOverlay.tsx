@@ -1,7 +1,7 @@
 import { CAMERA_LABELS, CAMERA_VIEWS } from '../game/data';
 import { useEffect, useState } from 'react';
-import { HelpCircle, Maximize2, Minimize2, Pause,
-  Camera, RotateCcw, Smartphone, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { Download, Film, HelpCircle, Maximize2, Minimize2, Mic, Pause,
+  Camera, RotateCcw, SkipForward, Smartphone, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { MatchStatsPanel } from './MatchStatsPanel';
 import { Subtitle } from './Subtitle';
 import {
@@ -11,6 +11,10 @@ import {
   type NetRole,
 } from '../game/networkTypes';
 import type { MatchStats } from '../game/matchStats';
+import { listActivePartyLabels, type PartyModifiers } from '../game/partyModifiers';
+import type { ReplayHudSnapshot } from '../game/replayBuffer';
+import type { DoublesHudSnapshot } from '../game/doublesRules';
+import { formatPttKeyLabel, type VoiceChatState } from '../game/voiceChat';
 import type {
   CharacterData,
   GameSettings,
@@ -37,6 +41,7 @@ interface MatchHudOverlayProps {
   settings: GameSettings;
   hud: MatchHudSnapshot;
   matchStats?: MatchStats | null;
+  partyModifiers?: PartyModifiers | null;
   muted: boolean;
   onToggleMute: () => void;
   onChangeSettings: (next: GameSettings) => void;
@@ -54,6 +59,13 @@ interface MatchHudOverlayProps {
   touchUiActive?: boolean;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  replayHud?: ReplayHudSnapshot | null;
+  onWatchReplay?: () => void;
+  onSkipReplay?: () => void;
+  onDownloadReplay?: () => void;
+  doublesHud?: DoublesHudSnapshot | null;
+  voiceState?: VoiceChatState | null;
+  onVoiceTransmit?: (active: boolean) => void;
 }
 
 const QUALITY_LEVELS: GraphicsQuality[] = ['Düşük', 'Orta', 'Yüksek', 'Ultra'];
@@ -100,6 +112,7 @@ export function MatchHudOverlay({
   settings,
   hud,
   matchStats,
+  partyModifiers,
   muted,
   onToggleMute,
   onChangeSettings,
@@ -117,6 +130,13 @@ export function MatchHudOverlay({
   touchUiActive = false,
   isFullscreen = false,
   onToggleFullscreen,
+  replayHud,
+  onWatchReplay,
+  onSkipReplay,
+  onDownloadReplay,
+  doublesHud,
+  voiceState,
+  onVoiceTransmit,
 }: MatchHudOverlayProps) {
   const [showHelp, setShowHelp] = useState(false);
   const [hideRotateHint, setHideRotateHint] = useState(false);
@@ -134,17 +154,9 @@ export function MatchHudOverlay({
     const i = CAMERA_VIEWS.indexOf(settings.kamera_acisi);
     onChangeSettings({ ...settings, kamera_acisi: CAMERA_VIEWS[(i + 1) % CAMERA_VIEWS.length] });
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'KeyC' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || mode !== 'playing') return;
-      if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
-      cycleCamera();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
-  const showVictoryModal = mode === 'gameover' || hud.faz === 'bitti';
-  const showPauseModal = mode === 'paused' && !showVictoryModal;
+  const replayActive = Boolean(replayHud?.active);
+  const showVictoryModal = (mode === 'gameover' || hud.faz === 'bitti') && !replayActive;
+  const showPauseModal = mode === 'paused' && !showVictoryModal && !replayActive;
   const playerWon = hud.kazanan === 'player';
   const isSpectator = onlineInfo?.role === 'spectator';
 
@@ -171,6 +183,29 @@ export function MatchHudOverlay({
             <span className="text-emerald-300">
               {onlineInfo.rttMs !== null ? `${onlineInfo.rttMs} ms` : '...'}
             </span>
+            {voiceState?.enabled && (
+              <>
+                <span className="text-white/40">|</span>
+                <button
+                  type="button"
+                  onPointerDown={() => onVoiceTransmit?.(true)}
+                  onPointerUp={() => onVoiceTransmit?.(false)}
+                  onPointerLeave={() => onVoiceTransmit?.(false)}
+                  onPointerCancel={() => onVoiceTransmit?.(false)}
+                  aria-label="Bas-Konuş mikrofonunu basılı tutarak aç"
+                  className={`pointer-events-auto touch-none select-none inline-flex items-center gap-1 font-bold cursor-pointer px-1.5 py-0.5 rounded-full border transition ${
+                    voiceState.transmitting
+                      ? 'text-emerald-200 bg-emerald-500/25 border-emerald-400/60 animate-pulse'
+                      : 'text-white/80 bg-white/5 border-white/15 hover:bg-white/15'
+                  }`}
+                >
+                  <Mic className="w-3 h-3" />
+                  {voiceState.transmitting
+                    ? 'Konuşuyor...'
+                    : `[${formatPttKeyLabel(settings.ptt_key)}] Bas-Konuş`}
+                </button>
+              </>
+            )}
           </div>
         )}
         <div
@@ -287,6 +322,33 @@ export function MatchHudOverlay({
             </>
           )}
         </div>
+        {partyModifiers && (() => {
+          const labels = listActivePartyLabels(partyModifiers);
+          if (labels.length === 0) return null;
+          return (
+            <div className="mt-1 px-2.5 py-0.5 rounded-full bg-fuchsia-950/85 border border-fuchsia-400/45 text-[10px] font-bold text-fuchsia-200 max-w-[92vw] truncate">
+              Party: {labels.join(' · ')}
+            </div>
+          );
+        })()}
+        {doublesHud?.active && (
+          <div className="mt-1 flex flex-col items-center gap-1 max-w-[94vw]">
+            <div className="px-3 py-0.5 rounded-full bg-slate-950/85 border border-sky-400/45 text-[10px] sm:text-[11px] font-bold flex flex-wrap items-center justify-center gap-2 text-white">
+              <span className="text-sky-300">2v2 Çiftler</span>
+              <span className="text-white/35">|</span>
+              <span className="text-white/80">Servis: {doublesHud.serverSlot}</span>
+              <span className="text-white/35">|</span>
+              <span className={doublesHud.activeTeam === 'A' ? 'text-sky-300' : 'text-amber-300'}>
+                Vuruş Sırası: {doublesHud.slotNames[doublesHud.activeHitterSlot] ?? doublesHud.activeHitterSlot}
+              </span>
+            </div>
+            {doublesHud.warning && (
+              <div className="px-3 py-0.5 rounded-full bg-rose-950/90 border border-rose-400/55 text-[10px] font-bold text-rose-200">
+                {doublesHud.warning}
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Top-Right Compact Utility Buttons (drops below scoreboard on portrait mobile, compact row on landscape phones) */}
@@ -608,13 +670,76 @@ export function MatchHudOverlay({
         </button>
       )}
 
-      {mode === 'playing' && hud.hiz && (
+      {mode === 'playing' && !replayActive && hud.hiz && (
         <div
           key={hud.hiz.seq}
           className={`absolute right-3 bottom-24 px-3 py-1.5 rounded-lg text-sm font-black tabular-nums pointer-events-none ${hud.hiz.kmh >= 85 ? 'bg-amber-400 text-black' : 'bg-black/60 text-white'}`}
           style={{ animation: 'speed-badge 1.8s forwards' }}
         >
           {hud.hiz.kmh} km/s
+        </div>
+      )}
+
+      {/* Slow-Mo Instant Replay Banner */}
+      {replayActive && replayHud && (
+        <div
+          role="region"
+          aria-label="Slow-Mo Tekrar"
+          className="absolute bottom-5 left-1/2 -translate-x-1/2 w-[92vw] max-w-lg rounded-2xl px-4 py-3 pointer-events-auto shadow-2xl border border-amber-300/45 bg-slate-950/88 backdrop-blur-md"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold text-amber-300 truncate">
+                  0.3x Yavaş Çekim · {replayHud.reasonLabel}
+                </div>
+                <div className="text-[11px] text-white/75 tabular-nums">
+                  {replayHud.recording
+                    ? 'WebM klip kaydediliyor...'
+                    : `Anlık hız: ${replayHud.currentKmh} km/s (Tepe: ${replayHud.peakKmh} km/s)`}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onDownloadReplay && !replayHud.recording && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onDownloadReplay();
+                  }}
+                  title="Klibi .webm olarak indir"
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Klip İndir</span>
+                </button>
+              )}
+              {onSkipReplay && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSkipReplay();
+                  }}
+                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white bg-white/15 hover:bg-white/25 border border-white/20 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  Atla
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="mt-2 h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-amber-400 to-rose-400 transition-[width] duration-75"
+              style={{ width: `${Math.round(Math.min(1, Math.max(0, replayHud.progress)) * 100)}%` }}
+            />
+          </div>
+          {replayHud.recordError && (
+            <p className="mt-1.5 text-[11px] text-rose-300">{replayHud.recordError}</p>
+          )}
         </div>
       )}
 
@@ -729,6 +854,20 @@ export function MatchHudOverlay({
               >
                 Maçı Sıfırla
               </button>
+              {!onlineInfo && replayHud?.hasClip && onWatchReplay && (
+                <button
+                  type="button"
+                  onClick={onWatchReplay}
+                  className="w-full py-2 rounded-xl text-sm font-bold text-amber-200 cursor-pointer hover:bg-amber-400/20 inline-flex items-center justify-center gap-1.5"
+                  style={{
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                  }}
+                >
+                  <Film className="w-4 h-4" />
+                  Son Sayıyı Tekrar İzle
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenSettings}
@@ -838,7 +977,37 @@ export function MatchHudOverlay({
               </div>
             </div>
 
-            {matchStats && <MatchStatsPanel stats={matchStats} />}
+            {matchStats && (
+              <MatchStatsPanel stats={matchStats} aiPlayStyle={settings.ai_stili} />
+            )}
+
+            {!onlineInfo && replayHud?.hasClip && onWatchReplay && (
+              <div className="mt-4 flex flex-col gap-1.5">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={onWatchReplay}
+                    className="flex-1 py-2 rounded-xl text-xs sm:text-sm font-bold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Film className="w-4 h-4" />
+                    Son Sayıyı Tekrar İzle
+                  </button>
+                  {onDownloadReplay && (
+                    <button
+                      type="button"
+                      onClick={onDownloadReplay}
+                      className="px-3 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      .webm
+                    </button>
+                  )}
+                </div>
+                {replayHud.recordError && (
+                  <p className="text-[11px] text-rose-300">{replayHud.recordError}</p>
+                )}
+              </div>
+            )}
 
             <div className="mt-5 flex gap-3">
               <button
