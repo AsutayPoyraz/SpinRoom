@@ -1,115 +1,482 @@
 import * as THREE from 'three';
 import { createArticulatedCharacter, opponentToCharacterData, type ArticulatedCharacter } from './characterBuilder';
 import { OPPONENTS } from './data';
+import { OPPONENT_SAFE_BACK_Z, TABLE_HALF_L } from './rules';
 import type { CharacterData } from './types';
 
-export type CutscenePhase = 'intro_establishing' | 'intro_dialogue' | 'intro_transition' | 'opponent_select';
+export type CutscenePhase =
+  | 'INTRO_SEATING'
+  | 'INTRO_DIALOGUE'
+  | 'OPPONENT_SELECT'
+  | 'INTRO_STAND_AND_WALK'
+  | 'INTRO_DRAWER_GRAB'
+  | 'INTRO_MOVE_TO_TABLE'
+  | 'PLAYING';
+
 export const INTRO_LINES = [
-  { who: 'deniz', name: 'Deniz', text: 'Bugün bütün gün boş oturduk, bir şeyler mi yapsak?' },
-  { who: 'kerem', name: 'Kerem', text: 'Hava da tatsız zaten, dışarı çıkasım yok.' },
-  { who: 'can', name: 'Can', text: 'O zaman ne bekliyoruz, gelin masa tenisi yapalım!' },
-  { who: 'player', name: 'Sen', text: 'Olur, raketleri alın bakalım.' },
-];
-const DIALOGUE_AT = 5, LINE = 2.9, TRANSITION_AT = DIALOGUE_AT + LINE * 4;
-export const INTRO_END = TRANSITION_AT + 4.5; // 21.1 sn
+  { who: 'deniz', name: 'Deniz', text: 'Bugün evde boş oturduk, bir şeyler mi yapsak?' },
+  { who: 'kerem', name: 'Kerem', text: 'Dışarısı da serin, içeride takılalım.' },
+  { who: 'can', name: 'Can', text: 'Masa tenisi turnuvası yapalım! Raketler komodinde.' },
+  { who: 'player', name: 'Sen', text: 'Süper fikir, rakibimi seçeyim ve başlayalım!' },
+] as const;
+
+const SEATING_END = 3.6;
+const LINE_DUR = 2.7;
+const DIALOGUE_END = SEATING_END + INTRO_LINES.length * LINE_DUR; // 14.4s
+export const INTRO_END = DIALOGUE_END;
+
+const WALK_DUR = 2.8;
+const GRAB_DUR = 2.8;
+const MOVE_TABLE_DUR = 2.8;
+export const POST_SELECT_END = WALK_DUR + GRAB_DUR + MOVE_TABLE_DUR; // 8.4s
 
 export function introStateAt(t: number): { phase: CutscenePhase; line: number } {
-  if (t >= INTRO_END) return { phase: 'opponent_select', line: -1 };
-  if (t >= TRANSITION_AT) return { phase: 'intro_transition', line: -1 };
-  if (t < DIALOGUE_AT) return { phase: 'intro_establishing', line: -1 };
-  return { phase: 'intro_dialogue', line: Math.floor((t - DIALOGUE_AT) / LINE) };
+  if (t < SEATING_END) return { phase: 'INTRO_SEATING', line: -1 };
+  if (t < DIALOGUE_END) {
+    const idx = Math.min(INTRO_LINES.length - 1, Math.floor((t - SEATING_END) / LINE_DUR));
+    return { phase: 'INTRO_DIALOGUE', line: idx };
+  }
+  return { phase: 'OPPONENT_SELECT', line: -1 };
+}
+
+export function postSelectStateAt(t: number): {
+  phase: CutscenePhase;
+  localProgress: number;
+  drawerOpen: number;
+  drawerHasPlayerRacket: boolean;
+  drawerHasOppRacket: boolean;
+} {
+  if (t < WALK_DUR) {
+    return {
+      phase: 'INTRO_STAND_AND_WALK',
+      localProgress: THREE.MathUtils.clamp(t / WALK_DUR, 0, 1),
+      drawerOpen: 0,
+      drawerHasPlayerRacket: true,
+      drawerHasOppRacket: true,
+    };
+  }
+  if (t < WALK_DUR + GRAB_DUR) {
+    const p = THREE.MathUtils.clamp((t - WALK_DUR) / GRAB_DUR, 0, 1);
+    const drawerOpen =
+      p < 0.28
+        ? p / 0.28
+        : p < 0.72
+          ? 1
+          : Math.max(0, 1 - (p - 0.72) / 0.28);
+    return {
+      phase: 'INTRO_DRAWER_GRAB',
+      localProgress: p,
+      drawerOpen,
+      drawerHasPlayerRacket: p < 0.56,
+      drawerHasOppRacket: p < 0.44,
+    };
+  }
+  if (t < POST_SELECT_END) {
+    return {
+      phase: 'INTRO_MOVE_TO_TABLE',
+      localProgress: THREE.MathUtils.clamp((t - WALK_DUR - GRAB_DUR) / MOVE_TABLE_DUR, 0, 1),
+      drawerOpen: 0,
+      drawerHasPlayerRacket: false,
+      drawerHasOppRacket: false,
+    };
+  }
+  return {
+    phase: 'PLAYING',
+    localProgress: 1,
+    drawerOpen: 0,
+    drawerHasPlayerRacket: false,
+    drawerHasOppRacket: false,
+  };
+}
+
+export interface RoomCutsceneHooks {
+  accentChairGroup?: THREE.Group;
+  setDrawerOpen?: (amount: number) => void;
+  setDrawerRacketsVisible?: (playerVis: boolean, oppVis: boolean) => void;
+  setDrawerPlayerRacketStyle?: (styleIndex: number) => void;
+}
+
+export interface CutsceneAudioCue {
+  onDrawerOpen?: () => void;
+  onDrawerClose?: () => void;
+  onPostSelectDone?: () => void;
 }
 
 type Id = 'can' | 'deniz' | 'kerem' | 'player';
-const CHAT: Record<Id, [number, number]> = { can: [-1.15, -0.7], deniz: [0, -1.85], kerem: [1.15, -0.7], player: [-1.15, 0.7] };
-const SELECT: Record<Id, [number, number]> = { can: [-0.95, -1.9], deniz: [0, -1.95], kerem: [0.95, -1.9], player: [-1.3, 0.3] };
+
+// 3'lü koltuk minderleri (x=2.24, yüz -X yönüne bakar)
+const SOFA_SEATS: Record<'can' | 'deniz' | 'kerem', [number, number]> = {
+  can: [2.24, -4.98],
+  deniz: [2.24, -4.40],
+  kerem: [2.24, -3.82],
+};
+// Oyuncunun çektiği sandalye
+const PLAYER_CHAIR_POS: [number, number] = [1.02, -3.42];
+const PLAYER_CHAIR_PUSHED_POS: [number, number] = [0.84, -3.22];
+// Komodin önü (raket alma noktaları)
+const DRAWER_OPP_POS: [number, number] = [3.08, -1.32];
+const DRAWER_PLAYER_POS: [number, number] = [3.02, -1.78];
+// Masa başı hazır pozisyonları
+const TABLE_OPP_POS: [number, number] = [0, OPPONENT_SAFE_BACK_Z];
+const TABLE_PLAYER_POS: [number, number] = [0, TABLE_HALF_L + 0.52];
+
+// Yumuşak spline kamera yolu (INTRO_MOVE_TO_TABLE için)
+const TABLE_CAM_CURVE = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(1.55, 1.62, -0.45),
+  new THREE.Vector3(2.25, 1.85, 0.95),
+  new THREE.Vector3(0.85, 1.62, 2.35),
+  new THREE.Vector3(0, 1.44, 2.28),
+]);
+
+const TABLE_LOOK_CURVE = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(3.65, 0.72, -1.45),
+  new THREE.Vector3(1.4, 0.95, -1.2),
+  new THREE.Vector3(0.25, 0.96, -0.75),
+  new THREE.Vector3(0, 0.94, -0.58),
+]);
 
 export class CutsceneStage {
   readonly group = new THREE.Group();
   private actors = {} as Record<Id, ArticulatedCharacter>;
-  private t = -1; // <0: intro oynamıyor
-  private selected: Id = 'deniz';
+  private mode: 'idle' | 'intro' | 'select' | 'post_select' = 'idle';
+  private t = 0;
+  private selected: 'can' | 'deniz' | 'kerem' = 'deniz';
+  private playerRacketStyle = 0;
   private readyTime = 0;
+  private walkPhase = 0;
+  private drawerOpenPlayed = false;
+  private drawerClosePlayed = false;
+  private chairBasePos = new THREE.Vector3(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+  private hooks: RoomCutsceneHooks = {};
+  private audioCues: CutsceneAudioCue = {};
 
   constructor(textures: Parameters<typeof createArticulatedCharacter>[0], player: CharacterData) {
+    this.playerRacketStyle = player.raket_stili;
     const add = (id: Id, data: CharacterData) => {
       const actor = createArticulatedCharacter(textures, data);
-      actor.root.position.set(SELECT[id][0], 0, SELECT[id][1]);
       // 4 karakterde gölge yükünü sınırla
       actor.root.traverse((o) => { o.castShadow = false; });
+      actor.setRacketVisible(false);
       this.actors[id] = actor;
       this.group.add(actor.root);
     };
     OPPONENTS.forEach((o) => add(o.id as Id, opponentToCharacterData(o)));
     add('player', player);
+    this.placeSeated();
   }
 
-  setPlayer(data: CharacterData) { this.actors.player.applyAppearance(data); }
-  select(id: Id) { if (id !== this.selected) { this.selected = id; this.readyTime = 0.7; } }
-  prepareIntro() {
-    this.t = -2;
-    (Object.keys(CHAT) as Id[]).forEach((id, i) => {
+  public setRoomHooks(hooks: RoomCutsceneHooks): void {
+    this.hooks = hooks;
+    this.hooks.setDrawerPlayerRacketStyle?.(this.playerRacketStyle);
+    if (this.hooks.accentChairGroup) {
+      this.chairBasePos.copy(this.hooks.accentChairGroup.position);
+    }
+  }
+
+  public setAudioCues(cues: CutsceneAudioCue): void {
+    this.audioCues = cues;
+  }
+
+  public get phase(): CutscenePhase {
+    if (this.mode === 'intro') return introStateAt(this.t).phase;
+    if (this.mode === 'select') return 'OPPONENT_SELECT';
+    if (this.mode === 'post_select') return postSelectStateAt(this.t).phase;
+    return 'PLAYING';
+  }
+
+  public get isPostSelectRunning(): boolean {
+    return this.mode === 'post_select';
+  }
+
+  setPlayer(data: CharacterData) {
+    this.playerRacketStyle = data.raket_stili;
+    this.actors.player.applyAppearance(data);
+    this.hooks.setDrawerPlayerRacketStyle?.(data.raket_stili);
+  }
+
+  select(id: Id) {
+    if (id === 'player') return;
+    if (id !== this.selected) {
+      this.selected = id;
+      this.readyTime = 0.7;
+    }
+  }
+
+  private placeSeated(): void {
+    (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
       const a = this.actors[id];
-      const [x, z] = CHAT[id];
+      const [x, z] = SOFA_SEATS[id];
       a.root.position.set(x, 0, z);
-      a.root.rotation.set(0, Math.atan2(-x, -z), 0);
-      a.setPoseIdle(i * 1.7, id !== 'player');
+      a.root.rotation.set(0, -Math.PI / 2, 0);
+      a.setRacketVisible(false);
+      a.setPoseSeated(i * 1.2, i, false);
       a.setTalking(false, 0);
     });
+    const p = this.actors.player;
+    p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+    p.root.rotation.set(0, Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]), 0);
+    p.setRacketVisible(false);
+    p.setPoseSeated(0.6, 3, false);
+    p.setTalking(false, 0);
+    this.hooks.accentChairGroup?.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+    this.hooks.setDrawerOpen?.(0);
+    this.hooks.setDrawerRacketsVisible?.(true, true);
   }
+
+  prepareIntro() {
+    this.mode = 'intro';
+    this.t = 0;
+    this.drawerOpenPlayed = false;
+    this.drawerClosePlayed = false;
+    this.placeSeated();
+  }
+
   startIntro() {
     this.prepareIntro();
+    this.mode = 'intro';
     this.t = 0;
   }
-  endIntro() { this.t = -1; }
+
+  enterSelect() {
+    this.mode = 'select';
+    this.t = INTRO_END;
+    this.drawerOpenPlayed = false;
+    this.drawerClosePlayed = false;
+    this.placeSeated();
+  }
+
+  startPostSelect(oppId: 'can' | 'deniz' | 'kerem') {
+    this.selected = oppId;
+    this.mode = 'post_select';
+    this.t = 0;
+    this.walkPhase = 0;
+    this.drawerOpenPlayed = false;
+    this.drawerClosePlayed = false;
+    this.placeSeated();
+    this.hooks.setDrawerOpen?.(0);
+    this.hooks.setDrawerRacketsVisible?.(true, true);
+  }
+
+  /** Her an güvenli Atla (Skip): çekmeceyi kapatır, raketleri ellere verir, sandalyeyi toplar. */
+  endIntro() {
+    this.mode = 'select';
+    this.t = INTRO_END;
+    this.hooks.setDrawerOpen?.(0);
+    this.hooks.setDrawerRacketsVisible?.(false, false);
+    this.hooks.accentChairGroup?.position.copy(this.chairBasePos);
+    (['can', 'deniz', 'kerem', 'player'] as Id[]).forEach((id) => {
+      this.actors[id].setRacketVisible(true);
+      this.actors[id].setTalking(false, 0);
+    });
+    this.drawerOpenPlayed = false;
+    this.drawerClosePlayed = false;
+  }
 
   update(dt: number, now: number, camPos: THREE.Vector3, camLook: THREE.Vector3) {
-    if (this.t >= 0) this.t += dt;
-    const { phase, line } =
-      this.t === -2
-        ? { phase: 'intro_establishing' as CutscenePhase, line: -1 }
-        : this.t < 0
-          ? introStateAt(INTRO_END)
-          : introStateAt(this.t);
-    const speaker = line >= 0 ? (INTRO_LINES[line].who as Id) : null;
-    const chatting = phase === 'intro_establishing' || phase === 'intro_dialogue';
     this.readyTime = Math.max(0, this.readyTime - dt);
 
-    (Object.keys(this.actors) as Id[]).forEach((id, i) => {
-      const a = this.actors[id];
-      const p = a.root.position;
-      const [x, z] = (chatting ? CHAT : SELECT)[id];
-      p.x = THREE.MathUtils.damp(p.x, x, 1.6, dt);
-      p.z = THREE.MathUtils.damp(p.z, z, 1.6, dt);
-      a.root.rotation.y = THREE.MathUtils.damp(a.root.rotation.y, chatting ? Math.atan2(-p.x, -p.z) : 0, 4, dt);
-      const look = speaker && speaker !== id ? this.actors[speaker].root.position : null;
-      a.setLookTarget(look?.x ?? 0, 1.45, look?.z ?? (chatting ? 0 : 2.5), Math.min(1, dt * 5));
-      if (id === this.selected && this.readyTime > 0 && phase === 'opponent_select') {
-        a.setPoseSwing(Math.sin((1 - this.readyTime / 0.7) * Math.PI) * 0.4, true);
-      } else {
-        a.setPoseIdle(now + i * 1.7, id !== 'player');
-      }
-      a.setTalking(id === speaker, now);
-    });
+    if (this.mode === 'intro') {
+      this.t += dt;
+      const { phase, line } = introStateAt(this.t);
+      const speaker = line >= 0 ? (INTRO_LINES[line].who as Id) : null;
 
-    if (speaker) {
-      const s = this.actors[speaker].root.position;
-      const len = Math.hypot(s.x, s.z) || 1;
-      camPos.set(s.x - (s.x / len) * 1.7 + 0.15, 1.55, s.z - (s.z / len) * 1.7 + 0.25);
-      camLook.set(s.x, 1.3, s.z);
-    } else if (phase === 'intro_establishing') {
-      const elapsed = Math.max(0, this.t);
-      const k = THREE.MathUtils.smoothstep(elapsed / DIALOGUE_AT, 0, 1);
-      camPos.set(2.4 - 1.8 * k, 2.3 - 0.6 * k, 3.1 - 0.6 * k);
-      camLook.set(0, 0.95, -0.7);
-    } else if (phase === 'intro_transition') {
-      camPos.set(Math.sin(((this.t - TRANSITION_AT) / 4.5) * Math.PI) * 1.2, 1.6, 2.7);
-      camLook.set(0, 1, -1.2);
-    } else {
-      const x = SELECT[this.selected][0];
-      camPos.set(x * 0.55, 1.5, 2.2);
-      camLook.set(x * 0.7, 1, -1.7);
+      (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
+        const a = this.actors[id];
+        const [x, z] = SOFA_SEATS[id];
+        a.root.position.set(x, 0, z);
+        a.root.rotation.set(0, -Math.PI / 2, 0);
+        const look = speaker && speaker !== id ? this.actors[speaker].root.position : this.actors.player.root.position;
+        a.setLookTarget(look.x, 1.15, look.z, Math.min(1, dt * 5));
+        a.setPoseSeated(now + i * 0.9, i, id === speaker);
+        a.setTalking(id === speaker, now);
+      });
+
+      const p = this.actors.player;
+      p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+      p.root.rotation.set(0, Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]), 0);
+      const pLook = speaker && speaker !== 'player' ? this.actors[speaker].root.position : this.actors.deniz.root.position;
+      p.setLookTarget(pLook.x, 1.15, pLook.z, Math.min(1, dt * 5));
+      p.setPoseSeated(now + 2.1, 3, speaker === 'player');
+      p.setTalking(speaker === 'player', now);
+
+      if (phase === 'INTRO_SEATING') {
+        const k = THREE.MathUtils.smoothstep(this.t / SEATING_END, 0, 1);
+        camPos.set(THREE.MathUtils.lerp(-0.4, 0.35, k), THREE.MathUtils.lerp(1.78, 1.48, k), THREE.MathUtils.lerp(-2.2, -2.55, k));
+        camLook.set(2.05, 0.88, -4.25);
+      } else if (speaker) {
+        const s = this.actors[speaker].root.position;
+        if (speaker === 'player') {
+          camPos.set(2.05, 1.38, -2.45);
+          camLook.set(s.x, 0.95, s.z);
+        } else {
+          camPos.set(0.35, 1.36, s.z + 0.55);
+          camLook.set(s.x, 0.95, s.z);
+        }
+      } else {
+        camPos.set(0.18, 1.48, -2.3);
+        camLook.set(2.05, 0.92, -4.25);
+      }
+      return;
     }
+
+    if (this.mode === 'post_select') {
+      this.t += dt;
+      this.walkPhase += dt * 8.2;
+      const st = postSelectStateAt(this.t);
+      const opp = this.actors[this.selected];
+      const player = this.actors.player;
+      const [oppSeatX, oppSeatZ] = SOFA_SEATS[this.selected];
+
+      this.hooks.setDrawerOpen?.(st.drawerOpen);
+      this.hooks.setDrawerRacketsVisible?.(st.drawerHasPlayerRacket, st.drawerHasOppRacket);
+
+      // Diğer 2 rakip koltukta izleyici olarak kalır
+      (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
+        if (id === this.selected) return;
+        const a = this.actors[id];
+        a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
+        a.root.rotation.set(0, -Math.PI / 2, 0);
+        a.setRacketVisible(false);
+        a.setPoseSeated(now + i * 0.7, i, false);
+        a.setTalking(false, 0);
+      });
+
+      if (st.phase === 'INTRO_STAND_AND_WALK') {
+        const p = st.localProgress;
+        if (p < 0.34) {
+          // Kalkma ve sandalyeyi geriye itme
+          const s = p / 0.34;
+          opp.root.position.set(oppSeatX, 0, oppSeatZ);
+          opp.root.rotation.set(0, -Math.PI / 2, 0);
+          opp.setPoseStandUp(s);
+          player.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+          player.setPoseStandUp(s);
+          this.hooks.accentChairGroup?.position.set(
+            THREE.MathUtils.lerp(PLAYER_CHAIR_POS[0], PLAYER_CHAIR_PUSHED_POS[0], s),
+            0,
+            THREE.MathUtils.lerp(PLAYER_CHAIR_POS[1], PLAYER_CHAIR_PUSHED_POS[1], s),
+          );
+        } else {
+          // Komodine doğru yürüme (slat kenarından dolaşarak)
+          const w = (p - 0.34) / 0.66;
+          const oppWay = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(oppSeatX, 0, oppSeatZ),
+            new THREE.Vector3(1.28, 0, -2.65),
+            new THREE.Vector3(DRAWER_OPP_POS[0], 0, DRAWER_OPP_POS[1]),
+          ]);
+          const plyWay = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]),
+            new THREE.Vector3(1.38, 0, -2.15),
+            new THREE.Vector3(DRAWER_PLAYER_POS[0], 0, DRAWER_PLAYER_POS[1]),
+          ]);
+          const oPt = oppWay.getPoint(w);
+          const oTan = oppWay.getTangent(w);
+          opp.root.position.copy(oPt);
+          opp.root.rotation.set(0, Math.atan2(oTan.x, oTan.z), 0);
+          opp.setPoseWalk(this.walkPhase, 0.9);
+
+          const pPt = plyWay.getPoint(w);
+          const pTan = plyWay.getTangent(w);
+          player.root.position.copy(pPt);
+          player.root.rotation.set(0, Math.atan2(pTan.x, pTan.z), 0);
+          player.setPoseWalk(this.walkPhase + 1.1, 0.9);
+        }
+        camPos.lerp(new THREE.Vector3(0.95, 1.72, -0.55), Math.min(1, dt * 3.5));
+        camLook.lerp(new THREE.Vector3(2.85, 0.98, -2.0), Math.min(1, dt * 3.5));
+      } else if (st.phase === 'INTRO_DRAWER_GRAB') {
+        const p = st.localProgress;
+        if (!this.drawerOpenPlayed && p >= 0.04) {
+          this.drawerOpenPlayed = true;
+          this.audioCues.onDrawerOpen?.();
+        }
+        if (!this.drawerClosePlayed && p >= 0.72) {
+          this.drawerClosePlayed = true;
+          this.audioCues.onDrawerClose?.();
+        }
+
+        opp.root.position.set(DRAWER_OPP_POS[0], 0, DRAWER_OPP_POS[1]);
+        opp.root.rotation.set(0, Math.PI / 2, 0);
+        opp.setPoseReach(p, now);
+        opp.setRacketVisible(!st.drawerHasOppRacket);
+
+        player.root.position.set(DRAWER_PLAYER_POS[0], 0, DRAWER_PLAYER_POS[1]);
+        player.root.rotation.set(0, Math.PI / 2, 0);
+        player.setPoseReach(Math.max(0, p - 0.12), now + 0.5);
+        player.setRacketVisible(!st.drawerHasPlayerRacket);
+
+        camPos.lerp(new THREE.Vector3(1.55, 1.56, -0.45), Math.min(1, dt * 4.5));
+        camLook.lerp(new THREE.Vector3(3.65, 0.72, -1.45), Math.min(1, dt * 4.5));
+      } else if (st.phase === 'INTRO_MOVE_TO_TABLE') {
+        const p = st.localProgress;
+        const s = THREE.MathUtils.smoothstep(p, 0, 1);
+
+        opp.root.position.set(
+          THREE.MathUtils.lerp(DRAWER_OPP_POS[0], TABLE_OPP_POS[0], s),
+          0,
+          THREE.MathUtils.lerp(DRAWER_OPP_POS[1], TABLE_OPP_POS[1], s),
+        );
+        opp.root.rotation.set(0, s < 0.85 ? Math.atan2(TABLE_OPP_POS[0] - DRAWER_OPP_POS[0], TABLE_OPP_POS[1] - DRAWER_OPP_POS[1]) : 0, 0);
+        opp.setRacketVisible(true);
+        if (s < 0.9) opp.setPoseWalk(this.walkPhase, 0.95);
+        else opp.setPoseIdle(now, true);
+
+        player.root.position.set(
+          THREE.MathUtils.lerp(DRAWER_PLAYER_POS[0], TABLE_PLAYER_POS[0], s),
+          0,
+          THREE.MathUtils.lerp(DRAWER_PLAYER_POS[1], TABLE_PLAYER_POS[1], s),
+        );
+        player.root.rotation.set(0, s < 0.85 ? Math.atan2(TABLE_PLAYER_POS[0] - DRAWER_PLAYER_POS[0], TABLE_PLAYER_POS[1] - DRAWER_PLAYER_POS[1]) : Math.PI, 0);
+        player.setRacketVisible(true);
+        if (s < 0.9) player.setPoseWalk(this.walkPhase + 0.8, 0.95);
+        else player.setPoseIdle(now, true);
+
+        // Kesme olmadan yumuşak spline kamera geçişi
+        TABLE_CAM_CURVE.getPoint(s, camPos);
+        TABLE_LOOK_CURVE.getPoint(s, camLook);
+      } else {
+        this.endIntro();
+        this.audioCues.onPostSelectDone?.();
+      }
+      return;
+    }
+
+    // OPPONENT_SELECT: 3 rakip 3'lü koltukta oturur, seçili rakibe odaklanır
+    (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
+      const a = this.actors[id];
+      a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
+      a.root.rotation.set(0, -Math.PI / 2, 0);
+      a.setRacketVisible(false);
+      a.setLookTarget(0.2, 1.25, -3.5, Math.min(1, dt * 5));
+      a.setPoseSeated(now + i * 0.9, i, id === this.selected && this.readyTime > 0);
+      a.setTalking(false, 0);
+    });
+    const p = this.actors.player;
+    p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+    p.root.rotation.set(0, Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]), 0);
+    p.setRacketVisible(false);
+    p.setPoseSeated(now + 1.4, 3, false);
+
+    const selZ = SOFA_SEATS[this.selected][1];
+    camPos.set(0.15, 1.48, selZ + 1.35);
+    camLook.set(2.15, 0.94, selZ);
+  }
+
+  public poseSeatedLounge(dt: number, now: number): void {
+    (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
+      const a = this.actors[id];
+      a.root.visible = true;
+      a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
+      a.root.rotation.set(0, -Math.PI / 2, 0);
+      a.setRacketVisible(false);
+      a.setLookTarget(0.8, 1.45, -2.5, Math.min(1, dt * 3));
+      a.setPoseSeated(now + i * 0.9, i, false);
+      a.setTalking(false, 0);
+    });
+    this.actors.player.root.visible = false;
+  }
+
+  public setStagePlayerVisible(visible: boolean): void {
+    this.actors.player.root.visible = visible;
   }
 
   dispose() {

@@ -632,6 +632,16 @@ export function MatchHudOverlay({
               </p>
             )}
             {tournamentNote && <p className="mt-2 font-bold text-amber-300">{tournamentNote}</p>}
+            {hud.coin_odul && hud.coin_odul.granted > 0 && (
+              <div className="mt-3 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400/20 border border-amber-300/60 text-amber-200 font-extrabold text-sm animate-bounce shadow-lg">
+                <span>+{hud.coin_odul.granted} Coin</span>
+                {hud.coin_odul.rallyBonus > 0 && (
+                  <span className="text-[11px] font-semibold text-amber-100/80">
+                    (ralli +{hud.coin_odul.rallyBonus})
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl py-2.5 px-2 bg-white/5 border border-white/10">

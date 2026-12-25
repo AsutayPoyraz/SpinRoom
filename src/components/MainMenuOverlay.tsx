@@ -1,4 +1,4 @@
-import { Play, Settings, Shirt, Trophy, User } from 'lucide-react';
+import { Coins, Footprints, Play, Settings, Shirt, ShoppingBag, Trophy, User } from 'lucide-react';
 import { OPPONENTS } from '../game/data';
 import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profile';
 import { clampTargetScore } from '../game/rules';
@@ -11,12 +11,15 @@ interface MainMenuOverlayProps {
   matchFormat?: MatchFormat;
   tournamentProgress?: TournamentProgress;
   profile?: Profile;
+  coins?: number;
   onSelectOpponent: (opp: OpponentProfile) => void;
   onChangeTargetScore: (score: number) => void;
   onChangeMatchFormat?: (format: MatchFormat) => void;
   onStartMatch: () => void;
   onOpenEditor: () => void;
   onOpenSettings: () => void;
+  onOpenShop?: () => void;
+  onOpenFreeRoam?: () => void;
   onReplayIntro: () => void;
   onStartTournament: () => void;
 }
@@ -34,12 +37,15 @@ export function MainMenuOverlay({
   matchFormat = 'single',
   tournamentProgress,
   profile: profileProp,
+  coins = 0,
   onSelectOpponent,
   onChangeTargetScore,
   onChangeMatchFormat,
   onStartMatch,
   onOpenEditor,
   onOpenSettings,
+  onOpenShop,
+  onOpenFreeRoam,
   onReplayIntro,
   onStartTournament,
 }: MainMenuOverlayProps) {
@@ -57,6 +63,27 @@ export function MainMenuOverlay({
     >
       {/* Top Right Utility Icons ONLY (no "< ANA MENÜ" on top-left per user instruction) */}
       <div className="w-full flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 pointer-events-auto shrink-0">
+        <div
+          className="h-9 sm:h-10 px-3 rounded-lg inline-flex items-center gap-1.5 text-amber-200 font-bold text-xs sm:text-sm tabular-nums"
+          style={{
+            background: 'rgba(32, 36, 42, 0.78)',
+            border: '1px solid rgba(251, 191, 36, 0.45)',
+          }}
+          title="Coin Bakiyesi"
+        >
+          <Coins className="w-4 h-4 text-amber-300 shrink-0" />
+          <span>{coins}</span>
+        </div>
+        {onOpenShop && (
+          <button
+            type="button"
+            onClick={onOpenShop}
+            className="h-9 sm:h-10 px-3 rounded-lg bg-indigo-500/90 hover:bg-indigo-400 transition-colors text-xs sm:text-sm font-bold text-white cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5"
+          >
+            <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>Ortam Mağazası</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onStartTournament}
@@ -372,6 +399,22 @@ export function MainMenuOverlay({
           <Shirt className="w-4 h-4 text-white/90" />
           <span>Karakter Düzenle</span>
         </button>
+
+        {onOpenFreeRoam && (
+          <button
+            type="button"
+            onClick={onOpenFreeRoam}
+            className="flex items-center gap-2 px-5 sm:px-7 py-2.5 sm:py-3 rounded-xl text-sm sm:text-base font-semibold text-emerald-100 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            style={{
+              background: 'rgba(16, 72, 58, 0.86)',
+              border: '1px solid rgba(52, 211, 153, 0.5)',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            <Footprints className="w-4 h-4 text-emerald-300" />
+            <span>Evde Gezin</span>
+          </button>
+        )}
 
         <button
           type="button"

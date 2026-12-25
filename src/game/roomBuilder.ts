@@ -20,6 +20,11 @@ export interface RoomBuildResult {
   lightShaftsGroup: THREE.Group;
   dustPoints: THREE.Points;
   shadowPlane: THREE.Mesh;
+  drawerGroup?: THREE.Group;
+  accentChairGroup?: THREE.Group;
+  setDrawerOpen?: (amount: number) => void;
+  setDrawerRacketsVisible?: (playerVis: boolean, oppVis: boolean) => void;
+  setDrawerPlayerRacketStyle?: (styleIndex: number) => void;
   applyTheme: (theme: RoomLightingTheme) => void;
   dispose: () => void;
 }
@@ -40,6 +45,7 @@ export function buildModernRoom(
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const extraTextures: THREE.Texture[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -48,6 +54,10 @@ export function buildModernRoom(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    extraTextures.push(t);
+    return t;
   };
 
   // Shared high-detail PBR materials
@@ -799,6 +809,228 @@ export function buildModernRoom(
     }
   }
 
+  // Pullable wooden accent chair (used by Player during intro cutscene)
+  const accentChairGroup = new THREE.Group();
+  accentChairGroup.name = 'accentChair';
+  accentChairGroup.position.set(1.02, 0, -3.42);
+  accentChairGroup.rotation.y = Math.atan2(2.24 - 1.02, -4.35 - -3.42);
+  const chairSeat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.045, 0.46)), darkWoodMat);
+  chairSeat.position.y = 0.44;
+  chairSeat.castShadow = true;
+  chairSeat.receiveShadow = true;
+  accentChairGroup.add(chairSeat);
+  const chairPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.44, 0.03, 0.42)), cushionMat);
+  chairPad.position.y = 0.47;
+  accentChairGroup.add(chairPad);
+  const chairBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.36, 0.04)), darkWoodMat);
+  chairBack.position.set(0, 0.68, -0.2);
+  chairBack.rotation.x = -0.1;
+  chairBack.castShadow = true;
+  accentChairGroup.add(chairBack);
+  for (const lx of [-0.19, 0.19]) {
+    for (const lz of [-0.18, 0.18]) {
+      const cLeg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.019, 0.015, 0.44, 8)), darkWoodMat);
+      cLeg.position.set(lx, 0.22, lz);
+      cLeg.castShadow = true;
+      accentChairGroup.add(cLeg);
+    }
+  }
+  group.add(accentChairGroup);
+
+  // Sideboard cabinet with animated sliding drawer (komodin) along right wall
+  const sideboardGroup = new THREE.Group();
+  sideboardGroup.name = 'racketSideboard';
+  sideboardGroup.position.set(3.84, 0, -1.45);
+  addContactShadow(group, 3.84, -1.45, 0.88, 1.18);
+
+  const cabinetBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.72, 0.96)), darkWoodMat);
+  cabinetBody.position.set(0, 0.42, 0);
+  cabinetBody.castShadow = true;
+  cabinetBody.receiveShadow = true;
+  freezeStatic(cabinetBody);
+  sideboardGroup.add(cabinetBody);
+  const cabinetTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 0.04, 1.02)), woodSlatMat);
+  cabinetTop.position.set(0, 0.79, 0);
+  cabinetTop.receiveShadow = true;
+  freezeStatic(cabinetTop);
+  sideboardGroup.add(cabinetTop);
+  for (const lx of [-0.21, 0.21]) {
+    for (const lz of [-0.4, 0.4]) {
+      const sLeg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.015, 0.08, 8)), darkMetalMat);
+      sLeg.position.set(lx, 0.04, lz);
+      freezeStatic(sLeg);
+      sideboardGroup.add(sLeg);
+    }
+  }
+
+  // Sliding drawer box + brass handle + 2 rackets resting inside
+  const drawerGroup = new THREE.Group();
+  drawerGroup.name = 'sideboardDrawer';
+  drawerGroup.position.set(-0.02, 0.56, 0);
+  const drawerBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.5, 0.025, 0.84)), darkWoodMat);
+  drawerBase.position.y = -0.05;
+  drawerGroup.add(drawerBase);
+  const drawerFront = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.16, 0.88)), woodSlatMat);
+  drawerFront.position.set(-0.27, 0.01, 0);
+  drawerFront.castShadow = true;
+  drawerGroup.add(drawerFront);
+  const handleMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd8b15e, roughness: 0.28, metalness: 0.85 }));
+  const drawerHandle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.035, 0.022, 0.22)), handleMat);
+  drawerHandle.position.set(-0.31, 0.01, 0);
+  drawerGroup.add(drawerHandle);
+
+  const makeDrawerRacket = (zPos: number, bladeColor: number) => {
+    const rg = new THREE.Group();
+    rg.position.set(-0.06, -0.01, zPos);
+    rg.rotation.set(0, Math.PI / 2, Math.PI / 2);
+    const blade = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.012, 16)),
+      trackMat(new THREE.MeshStandardMaterial({ color: bladeColor, roughness: 0.45 })),
+    );
+    blade.position.y = 0.08;
+    const hdl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.026, 0.095, 0.018)), darkWoodMat);
+    hdl.position.y = -0.02;
+    rg.add(blade, hdl);
+    return rg;
+  };
+  const drawerPlayerRacket = makeDrawerRacket(-0.18, 0xb91c1c);
+  const drawerOppRacket = makeDrawerRacket(0.18, 0x1d4ed8);
+  drawerGroup.add(drawerPlayerRacket, drawerOppRacket);
+  sideboardGroup.add(drawerGroup);
+  group.add(sideboardGroup);
+
+  const setDrawerOpen = (amount: number): void => {
+    const k = THREE.MathUtils.clamp(amount, 0, 1);
+    drawerGroup.position.x = -0.02 - k * 0.36;
+  };
+  const setDrawerRacketsVisible = (playerVis: boolean, oppVis: boolean): void => {
+    drawerPlayerRacket.visible = playerVis;
+    drawerOppRacket.visible = oppVis;
+  };
+  const setDrawerPlayerRacketStyle = (styleIndex: number): void => {
+    const bladeMesh = drawerPlayerRacket.children[0] as THREE.Mesh | undefined;
+    if (bladeMesh?.material instanceof THREE.MeshStandardMaterial) {
+      bladeMesh.material.color.setHex(
+        styleIndex === 2 ? 0x1d4ed8 : styleIndex === 1 ? 0x9a3412 : 0xb91c1c,
+      );
+    }
+  };
+
+  // =========================================================================
+  // GARDIROP & BOY AYNASI (Free Roam Karakter Editörü etkileşim noktası)
+  // =========================================================================
+  const wardrobeGroup = new THREE.Group();
+  wardrobeGroup.name = 'wardrobeMirror';
+  wardrobeGroup.position.set(3.82, 0, 3.95);
+
+  const wBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.56, 2.08, 1.24)),
+    darkWoodMat,
+  );
+  wBody.position.set(0, 1.08, 0);
+  wBody.castShadow = true;
+  wBody.receiveShadow = true;
+  freezeStatic(wBody);
+  wardrobeGroup.add(wBody);
+
+  const wTopTrim = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.62, 0.06, 1.3)),
+    woodSlatMat,
+  );
+  wTopTrim.position.set(-0.01, 2.13, 0);
+  freezeStatic(wTopTrim);
+  wardrobeGroup.add(wTopTrim);
+
+  // Sol & sağ kapak panelleri ve pirinç kulplar
+  const wDoorGeo = trackGeo(new THREE.BoxGeometry(0.03, 1.94, 0.56));
+  const wKnobGeo = trackGeo(new THREE.BoxGeometry(0.035, 0.24, 0.024));
+  [-0.3, 0.3].forEach((dz) => {
+    const door = new THREE.Mesh(wDoorGeo, woodSlatMat);
+    door.position.set(-0.295, 1.08, dz);
+    freezeStatic(door);
+    wardrobeGroup.add(door);
+
+    const knob = new THREE.Mesh(wKnobGeo, handleMat);
+    knob.position.set(-0.325, 1.06, dz > 0 ? 0.08 : -0.08);
+    freezeStatic(knob);
+    wardrobeGroup.add(knob);
+  });
+
+  // Sağ kapak üstünde boy aynası paneli
+  const mirrorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.08,
+      metalness: 0.92,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.16,
+    }),
+  );
+  const mirrorPanel = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.015, 1.56, 0.4)),
+    mirrorMat,
+  );
+  mirrorPanel.position.set(-0.312, 1.12, 0.3);
+  freezeStatic(mirrorPanel);
+  wardrobeGroup.add(mirrorPanel);
+  addContactShadow(group, 3.82, 3.95, 0.95, 1.55);
+  group.add(wardrobeGroup);
+
+  // =========================================================================
+  // ORTAM PANOSU (Free Roam Arena Mağazası etkileşim noktası)
+  // =========================================================================
+  const boardCanvas = document.createElement('canvas');
+  boardCanvas.width = 512;
+  boardCanvas.height = 320;
+  const bCtx = boardCanvas.getContext('2d');
+  if (bCtx) {
+    bCtx.fillStyle = '#1e293b';
+    bCtx.fillRect(0, 0, 512, 320);
+    bCtx.fillStyle = '#f8fafc';
+    bCtx.font = 'bold 28px system-ui, sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.fillText('ORTAM PANOSU', 256, 46);
+    const cards = [
+      { label: 'Ev Salonu', color: '#b45309', x: 28, y: 74 },
+      { label: 'Gece Çatı', color: '#1d4ed8', x: 266, y: 74 },
+      { label: 'Neon Loft', color: '#9333ea', x: 28, y: 190 },
+      { label: 'Güneşli Park', color: '#15803d', x: 266, y: 190 },
+    ];
+    cards.forEach((c) => {
+      bCtx.fillStyle = c.color;
+      bCtx.fillRect(c.x, c.y, 218, 98);
+      bCtx.strokeStyle = 'rgba(255,255,255,0.45)';
+      bCtx.lineWidth = 3;
+      bCtx.strokeRect(c.x, c.y, 218, 98);
+      bCtx.fillStyle = '#ffffff';
+      bCtx.font = 'bold 22px system-ui, sans-serif';
+      bCtx.fillText(c.label, c.x + 109, c.y + 56);
+    });
+  }
+  const boardTex = trackTex(new THREE.CanvasTexture(boardCanvas));
+  boardTex.colorSpace = THREE.SRGBColorSpace;
+
+  const arenaBoardGroup = new THREE.Group();
+  arenaBoardGroup.name = 'arenaBoard';
+  arenaBoardGroup.position.set(4.12, 1.62, 2.15);
+
+  const boardFrame = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.055, 0.86, 1.3)),
+    darkWoodMat,
+  );
+  freezeStatic(boardFrame);
+  arenaBoardGroup.add(boardFrame);
+
+  const boardFace = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(1.18, 0.74)),
+    trackMat(new THREE.MeshBasicMaterial({ map: boardTex })),
+  );
+  boardFace.rotation.y = -Math.PI / 2;
+  boardFace.position.set(-0.032, 0, 0);
+  freezeStatic(boardFace);
+  arenaBoardGroup.add(boardFace);
+  group.add(arenaBoardGroup);
+
   // =========================================================================
   // REALISTIC INDOOR PLANTS (curved alpha-cutout leaf cards with veins!)
   // =========================================================================
@@ -1149,10 +1381,16 @@ export function buildModernRoom(
     lightShaftsGroup,
     dustPoints,
     shadowPlane,
+    drawerGroup,
+    accentChairGroup,
+    setDrawerOpen,
+    setDrawerRacketsVisible,
+    setDrawerPlayerRacketStyle,
     applyTheme,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      extraTextures.forEach((t) => t.dispose());
     },
   };
 }

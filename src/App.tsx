@@ -6,6 +6,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MainMenuOverlay } from './components/MainMenuOverlay';
 import { MatchHudOverlay } from './components/MatchHudOverlay';
+import { FreeRoamHudOverlay } from './components/FreeRoamHudOverlay';
+import type { InteractableId, InteractablePoint } from './game/colliders';
 
 const CharacterEditorOverlay = lazy(() =>
   import('./components/CharacterEditorOverlay').then((m) => ({
@@ -15,6 +17,11 @@ const CharacterEditorOverlay = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({
     default: m.SettingsModal,
+  })),
+);
+const ArenaShopOverlay = lazy(() =>
+  import('./components/ArenaShopOverlay').then((m) => ({
+    default: m.ArenaShopOverlay,
   })),
 );
 import {
@@ -28,6 +35,13 @@ import {
 import type { VoiceOptionInfo } from './game/audio';
 import { TableTennisEngine } from './game/engine';
 import { loadProfile, recordTournamentTrophy, type Profile } from './game/profile';
+import { loadEconomy } from './game/economy';
+import {
+  loadArenaState,
+  purchaseArena,
+  selectArena,
+  type ArenaStorageState,
+} from './game/arenas';
 import {
   applyTournamentResult,
   loadTournament,
@@ -45,6 +59,7 @@ import { AssetWarning } from './components/AssetWarning';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
 import type {
+  ArenaId,
   CharacterData,
   CharacterKey,
   CustomSfxKey,
@@ -92,9 +107,12 @@ export default function App() {
   const engineRef = useRef<TableTennisEngine | null>(null);
 
   const [mode, setMode] = useState<ScreenMode>('title');
-  const [intro, setIntro] = useState(
-    () => !hasSeenIntro() && new URLSearchParams(window.location.search).get('autostart') !== '1',
+  const [cutsceneMode, setCutsceneMode] = useState<'none' | 'intro' | 'post_select'>(() =>
+    !hasSeenIntro() && new URLSearchParams(window.location.search).get('autostart') !== '1'
+      ? 'intro'
+      : 'none',
   );
+  const intro = cutsceneMode !== 'none';
   const [round, setRound] = useState<number | null>(null); // null: turnuva yok
   const [tournamentProgress, setTournamentProgress] = useState<TournamentProgress>(() =>
     loadTournament(OPPONENTS.length),
@@ -104,7 +122,12 @@ export default function App() {
   const finishIntro = useCallback(() => {
     markIntroSeen();
     engineRef.current?.endIntro();
-    setIntro(false);
+    setCutsceneMode('none');
+  }, []);
+  const finishPostSelect = useCallback(() => {
+    setCutsceneMode((prev) => (prev === 'post_select' ? 'none' : prev));
+    engineRef.current?.skipPostSelectCutscene();
+    setMode('playing');
   }, []);
   const [selectedOpponent, setSelectedOpponent] = useState<OpponentProfile>(OPPONENTS[1]); // Deniz default
   const [targetScore, setTargetScore] = useState<number>(11);
@@ -112,6 +135,11 @@ export default function App() {
   const [draftCharacter, setDraftCharacter] = useState<CharacterData>(() => loadCharacterData());
   const [settings, setSettings] = useState<GameSettings>(() => loadGameSettings());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [shopOpen, setShopOpen] = useState<boolean>(false);
+  const [coins, setCoins] = useState<number>(() => loadEconomy().coins);
+  const [arenaState, setArenaState] = useState<ArenaStorageState>(() => loadArenaState());
+  const [freeRoamNearest, setFreeRoamNearest] = useState<InteractablePoint | null>(null);
+  const [freeRoamLocked, setFreeRoamLocked] = useState<boolean>(false);
   const [hud, setHud] = useState<MatchHudSnapshot>(INITIAL_HUD);
   const [availableVoices, setAvailableVoices] = useState<VoiceOptionInfo[]>([]);
   const [glbNames, setGlbNames] = useState<Record<CharacterKey, string>>(EMPTY_GLB_NAMES);
@@ -158,8 +186,20 @@ export default function App() {
         setHud(snap);
         if (snap.faz === 'bitti' && modeRef.current === 'playing') {
           setProfile(loadProfile());
+          setCoins(loadEconomy().coins);
           setMode('gameover');
         }
+      },
+      onPostSelectDone: () => {
+        setCutsceneMode((prev) => (prev === 'post_select' ? 'none' : prev));
+        setMode('playing');
+      },
+      onFreeRoamUpdate: (nearest, pointerLocked) => {
+        setFreeRoamNearest(nearest);
+        setFreeRoamLocked(pointerLocked);
+      },
+      onFreeRoamInteract: (id) => {
+        handleFreeRoamInteractRef.current(id);
       },
     });
     engineRef.current = engine;
@@ -216,6 +256,10 @@ export default function App() {
     engineRef.current?.unlockAudio();
     engineRef.current?.setTargetScore(targetScore);
     engineRef.current?.setOpponent(selectedOpponent);
+    if (engineRef.current?.startPostSelectCutscene()) {
+      setCutsceneMode('post_select');
+      return;
+    }
     engineRef.current?.setMode('playing');
     setMode('playing');
   }, [selectedOpponent, targetScore]);
@@ -231,6 +275,38 @@ export default function App() {
     engineRef.current?.setMode('editor');
     setMode('editor');
   }, []);
+
+  const handleOpenFreeRoam = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setCutsceneMode('none');
+    engineRef.current?.unlockAudio();
+    engineRef.current?.setMode('freeroam');
+    setMode('freeroam');
+  }, []);
+
+  const handleFreeRoamInteract = useCallback(
+    (id: InteractableId) => {
+      if (id === 'table') {
+        handleStartMatch();
+      } else if (id === 'wardrobe' || id === 'sideboard') {
+        handleOpenEditor();
+      } else if (id === 'arena_board') {
+        setCoins(loadEconomy().coins);
+        setArenaState(loadArenaState());
+        setShopOpen(true);
+      } else if (id === 'sofa') {
+        engineRef.current?.setMode('title');
+        setMode('title');
+      }
+    },
+    [handleStartMatch, handleOpenEditor],
+  );
+  const handleFreeRoamInteractRef = useRef(handleFreeRoamInteract);
+  handleFreeRoamInteractRef.current = handleFreeRoamInteract;
 
   const handleDraftChange = useCallback((next: CharacterData) => {
     setDraftCharacter(next);
@@ -350,11 +426,30 @@ export default function App() {
       document.activeElement.blur();
     }
     setSettingsOpen(false);
+    setShopOpen(false);
     setRound(null);
     setProfile(loadProfile());
+    setCoins(loadEconomy().coins);
+    setArenaState(loadArenaState());
     setTournamentProgress(loadTournament(OPPONENTS.length));
     engineRef.current?.setMode('title');
     setMode('title');
+  }, []);
+
+  const handlePurchaseArena = useCallback((id: ArenaId) => {
+    const res = purchaseArena(id);
+    setCoins(res.coins);
+    setArenaState(res.arenaState);
+    if (res.ok) {
+      engineRef.current?.setArena(id);
+    }
+    return { ok: res.ok, reason: res.reason };
+  }, []);
+
+  const handleSelectArena = useCallback((id: ArenaId) => {
+    const next = selectArena(id);
+    setArenaState(next);
+    engineRef.current?.setArena(next.selected);
   }, []);
 
   const handleSettingsChange = useCallback((next: GameSettings) => {
@@ -391,6 +486,11 @@ export default function App() {
         return;
       }
 
+      if (shopOpen) {
+        if (e.code === 'Escape') setShopOpen(false);
+        return;
+      }
+
       if (settingsOpen) {
         if (e.code === 'Escape') setSettingsOpen(false);
         return;
@@ -409,6 +509,11 @@ export default function App() {
           e.preventDefault();
           handleTogglePause();
         }
+      } else if (cur === 'freeroam') {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          handleReturnMenu();
+        }
       } else if (cur === 'editor') {
         if (e.code === 'Escape') {
           e.preventDefault();
@@ -421,12 +526,14 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [intro, 
+  }, [intro,
+    shopOpen,
     settingsOpen,
     handleStartMatch,
     handleTogglePause,
     handleCancelEditorReturn,
     handleSaveCharacterAndReturn,
+    handleReturnMenu,
   ]);
 
   return (
@@ -442,11 +549,12 @@ export default function App() {
 
       {/* Screen Overlays */}
       {mode === 'title' && (
-        intro ? (
+        cutsceneMode !== 'none' ? (
         <IntroCutsceneOverlay
+          mode={cutsceneMode}
           onStart={() => { engineRef.current?.unlockAudio(); engineRef.current?.startIntro(); }}
           onCue={(c) => engineRef.current?.playCue(c)}
-          onFinish={finishIntro}
+          onFinish={cutsceneMode === 'post_select' ? finishPostSelect : finishIntro}
         />
         ) : (
         <MainMenuOverlay
@@ -455,19 +563,36 @@ export default function App() {
           matchFormat={settings.mac_formati}
           tournamentProgress={tournamentProgress}
           profile={profile}
+          coins={coins}
           onSelectOpponent={handleSelectOpponent}
           onChangeTargetScore={handleTargetScore}
           onChangeMatchFormat={handleChangeMatchFormat}
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenShop={() => {
+            setCoins(loadEconomy().coins);
+            setArenaState(loadArenaState());
+            setShopOpen(true);
+          }}
+          onOpenFreeRoam={handleOpenFreeRoam}
           onReplayIntro={() => {
             engineRef.current?.prepareIntro();
-            setIntro(true);
+            setCutsceneMode('intro');
           }}
           onStartTournament={handleStartTournament}
         />
         )      )}
+
+      {mode === 'freeroam' && !shopOpen && (
+        <FreeRoamHudOverlay
+          nearest={freeRoamNearest}
+          pointerLocked={freeRoamLocked}
+          onInteract={() => engineRef.current?.triggerFreeRoamInteract()}
+          onExit={handleReturnMenu}
+          onVirtualMove={(fwd, str) => engineRef.current?.setFreeRoamVirtualMove(fwd, str)}
+        />
+      )}
 
       {(mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
@@ -566,6 +691,17 @@ export default function App() {
               }
               setSettingsOpen(false);
             }}
+          />
+        </Suspense>
+      )}
+      {shopOpen && (
+        <Suspense fallback={null}>
+          <ArenaShopOverlay
+            coins={coins}
+            arenaState={arenaState}
+            onPurchase={handlePurchaseArena}
+            onSelect={handleSelectArena}
+            onClose={() => setShopOpen(false)}
           />
         </Suspense>
       )}

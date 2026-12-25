@@ -288,7 +288,12 @@ export class TableTennisAudio {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(enabled ? this.masterVolume : 0, this.ctx.currentTime, 0.015);
     }
-    if (!enabled) this.stopSpeech();
+    if (!enabled) {
+      this.stopSpeech();
+      this.stopOutdoorAmbience();
+    } else if (this.outdoorAmbienceWant) {
+      this.setOutdoorAmbience(true);
+    }
   }
 
   public setMasterVolume(vol01: number): void {
@@ -1060,8 +1065,118 @@ export class TableTennisAudio {
     }
   }
 
+  public playDrawerSlide(opening: boolean): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const dur = 0.42;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.08 * white) / 1.08;
+        const env = Math.sin((i / len) * Math.PI);
+        // Hafif ahşap sürtünme tırtığı
+        const grain = 0.72 + 0.28 * Math.sin(i * 0.032);
+        data[i] = last * env * grain * 2.8;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(opening ? 320 : 280, now);
+      filter.frequency.linearRampToValueAtTime(opening ? 480 : 210, now + dur);
+      filter.Q.value = 1.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.32, now + 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      src.start(now);
+      src.stop(now + dur + 0.02);
+    } catch {
+      // ignore audio error
+    }
+  }
+
+  private outdoorAmbienceWant = false;
+  private outdoorAmbienceSrc: AudioBufferSourceNode | null = null;
+  private outdoorAmbienceGain: GainNode | null = null;
+
+  public setOutdoorAmbience(active: boolean): void {
+    this.outdoorAmbienceWant = active;
+    if (!active || !this.sfxEnabled) {
+      this.stopOutdoorAmbience();
+      return;
+    }
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    if (this.outdoorAmbienceSrc) {
+      if (this.outdoorAmbienceGain) {
+        this.outdoorAmbienceGain.gain.setTargetAtTime(0.032, ctx.currentTime, 0.25);
+      }
+      return;
+    }
+    try {
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.025 * white) / 1.025;
+        data[i] = last * 2.2;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 520;
+      filter.Q.value = 0.6;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0001;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      src.start();
+      gain.gain.setTargetAtTime(0.032, ctx.currentTime, 0.45);
+      this.outdoorAmbienceSrc = src;
+      this.outdoorAmbienceGain = gain;
+    } catch {
+      // tarayıcı ses politikası
+    }
+  }
+
+  private stopOutdoorAmbience(): void {
+    if (this.outdoorAmbienceSrc) {
+      try {
+        this.outdoorAmbienceSrc.stop();
+        this.outdoorAmbienceSrc.disconnect();
+      } catch {
+        // already stopped
+      }
+      this.outdoorAmbienceSrc = null;
+    }
+    if (this.outdoorAmbienceGain) {
+      try {
+        this.outdoorAmbienceGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.outdoorAmbienceGain = null;
+    }
+  }
+
   public dispose(): void {
     this.stopSpeech();
+    this.stopOutdoorAmbience();
     this.clearSfxTimers();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.boundVoicesChanged) {
       window.speechSynthesis.removeEventListener?.('voiceschanged', this.boundVoicesChanged);

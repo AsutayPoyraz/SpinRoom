@@ -1,7 +1,17 @@
-import { FixedStepper } from './physics';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bounceOnTable, checkNetCollision, collideNet, integrateBall } from './physics';
+import {
+  FixedStepper,
+  PaddleKinematics,
+  bounceOnTable,
+  checkNetCollision,
+  collideNet,
+  computeMagnusAccel,
+  integrateBall,
+  resolvePaddleImpact,
+  spinPairToOmega,
+  sweptPaddleBallHit,
+} from './physics';
 import { opponentMoveSpeed, planReturn, predictTargetX } from './aiController';
 import { BALL_RADIUS, NET_HEIGHT, TABLE_HEIGHT } from './rules';
 
@@ -176,3 +186,82 @@ test('topspin backspine göre daha alçak ve hızlı seker', () => {
   assert.ok(top.y < back.y);
   assert.ok(Math.abs(top.z) > Math.abs(back.z));
 });
+
+test('3D vektörel Magnus kuvveti (ω × v) topspin dalış, backspin süzülme ve yan kavis üretir', () => {
+  const velForward = { x: 0, y: 0, z: -8 };
+  const topOmega = spinPairToOmega(2.0, 0, -1);
+  const backOmega = spinPairToOmega(-2.0, 0, -1);
+  const rightOmega = spinPairToOmega(0, 2.0, -1);
+
+  const aTop = computeMagnusAccel(topOmega, velForward);
+  const aBack = computeMagnusAccel(backOmega, velForward);
+  const aRight = computeMagnusAccel(rightOmega, velForward);
+
+  assert.ok(aTop.y < 0, 'topspin dives downward (-Y)');
+  assert.ok(aBack.y > 0, 'backspin floats upward (+Y)');
+  assert.ok(aRight.x > 0, 'positive sidespin curves toward +X');
+});
+
+test('swept-segment CCD hızlı smaçta raket içinden tünellemeyi önler', () => {
+  const hit = sweptPaddleBallHit(
+    { x: 0, y: 1.0, z: 0.9 },
+    { x: 0, y: 1.0, z: 1.9 },
+    { x: 0, y: 1.0, z: 1.55 },
+    { x: 0, y: 1.0, z: 1.4 },
+    { x: 0, y: 0, z: -1 },
+    0.25,
+    0.25,
+  );
+  assert.equal(hit.hit, true);
+  assert.ok(hit.t >= 0 && hit.t <= 1);
+  assert.ok(hit.contact.z > 0.9 && hit.contact.z < 1.9);
+
+  const miss = sweptPaddleBallHit(
+    { x: 0.85, y: 1.0, z: 0.9 },
+    { x: 0.85, y: 1.0, z: 1.9 },
+    { x: 0, y: 1.0, z: 1.45 },
+    { x: 0, y: 1.0, z: 1.45 },
+    { x: 0, y: 0, z: -1 },
+    0.25,
+    0.25,
+  );
+  assert.equal(miss.hit, false);
+});
+
+test('PaddleKinematics doğrusal ve açısal raket hızını yumuşatıp hesaplar', () => {
+  const kin = new PaddleKinematics(4);
+  kin.update({ x: 0, y: 1, z: 1.5 }, { x: 0, y: 0, z: 0 }, 1 / 60);
+  kin.update({ x: 0.05, y: 1.04, z: 1.46 }, { x: -0.05, y: 0.04, z: 0 }, 1 / 60);
+  kin.update({ x: 0.1, y: 1.08, z: 1.42 }, { x: -0.1, y: 0.08, z: 0 }, 1 / 60);
+
+  assert.ok(kin.linearVel.x > 0 && kin.linearVel.y > 0 && kin.linearVel.z < 0);
+  assert.ok(kin.angularVel.x < 0 && kin.angularVel.y > 0);
+  assert.ok(Number.isFinite(kin.linearVel.x) && Math.abs(kin.linearVel.x) <= 18);
+  kin.reset();
+  assert.equal(kin.linearVel.x, 0);
+});
+
+test('resolvePaddleImpact normal ve teğetsel impulsu ayırıp taramaya göre spin üretir', () => {
+  const baseBall = { x: 0, y: -0.5, z: 5.5 };
+  const normal = { x: 0, y: 0.14, z: -0.99 };
+  const topBrush = resolvePaddleImpact(baseBall, 0, 0, { x: 0, y: 3.2, z: -1.8 }, { x: 0, y: 0, z: 0 }, normal);
+  const backBrush = resolvePaddleImpact(baseBall, 0, 0, { x: 0, y: -3.2, z: -1.2 }, { x: 0, y: 0, z: 0 }, normal);
+  const sideBrush = resolvePaddleImpact(baseBall, 0, 0, { x: 3.5, y: 0, z: -1.5 }, { x: 0, y: 0, z: 0 }, normal);
+
+  assert.ok(topBrush.spinX > 0, 'upward brush produces topspin');
+  assert.ok(backBrush.spinX < 0, 'downward brush produces backspin');
+  assert.ok(sideBrush.spinZ > 0, 'lateral brush produces sidespin');
+  assert.ok(topBrush.velocity.z < 0, 'rebounds toward opponent');
+  assert.ok(topBrush.impactStrength > 0.3 && topBrush.spinMagnitude > 0);
+});
+
+test('checkNetCollision file sürtmesinde (graze) spinli topu yana saptırıp yavaşlatır', () => {
+  const netTop = TABLE_HEIGHT + NET_HEIGHT;
+  const vel = { x: 0, y: 0.25, z: -6.0 };
+  const res = checkNetCollision(netTop + 0.002, 0.15, { x: 0, y: netTop + 0.002, z: -0.15 }, vel, 0, 2.0);
+  assert.equal(res.hit, true);
+  assert.equal(res.grazed, true);
+  assert.ok(Math.abs(vel.z) < 6.0, 'slows down after grazing net cord');
+  assert.ok(vel.x > 0, 'sidespin deflects ball on net-cord graze');
+});
+

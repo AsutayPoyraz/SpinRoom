@@ -1,8 +1,9 @@
-export type ScreenMode = 'title' | 'playing' | 'paused' | 'gameover' | 'editor';
+export type ScreenMode = 'title' | 'playing' | 'paused' | 'gameover' | 'editor' | 'freeroam';
 
 export type GameFlowState =
   | 'MENU'
   | 'EDITOR'
+  | 'FREE_ROAM'
   | 'WAIT_SERVE'
   | 'RALLY'
   | 'POINT_END'
@@ -144,7 +145,10 @@ export interface MatchHudSnapshot {
   set_mesaji: string;
   let_tekrar: boolean;
   vurus_geri_bildirimi: { label: TimingQuality; seq: number } | null;
+  coin_odul?: { granted: number; totalCoins: number; reason: string; rallyBonus: number } | null;
 }
 
+export type ArenaId = 'living_room' | 'rooftop_night' | 'neon_loft' | 'sunny_park';
 export type TableTheme = 'mavi' | 'yesil' | 'siyah_altin' | 'kirmizi';
 export type CameraView = 'birinci' | 'takip' | 'tv';
+

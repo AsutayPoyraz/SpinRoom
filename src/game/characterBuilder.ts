@@ -40,6 +40,10 @@ export interface ArticulatedCharacter {
   setPoseWalk: (phase: number, speedRatio: number) => void;
   setPoseBendPickup: (amount: number, reachY: number) => void;
   setPoseSwing: (swingAmount: number, forehand: boolean) => void;
+  setPoseSeated: (time: number, variant?: number, gesture?: boolean) => void;
+  setPoseStandUp: (progress: number) => void;
+  setPoseReach: (progress: number, time?: number) => void;
+  setRacketVisible: (visible: boolean) => void;
   setLookTarget: (worldX: number, worldY: number, worldZ: number, blend: number) => void;
   setTalking: (talking: boolean, time: number) => void;
   dispose: () => void;
@@ -1602,6 +1606,76 @@ export function createArticulatedCharacter(
     }
   };
 
+  const setPoseSeated = (time: number, variant = 0, gesture = false) => {
+    resetLimbs();
+    const breath = Math.sin(time * 1.9 + variant * 1.3);
+    const sway = Math.sin(time * 0.65 + variant * 2.1);
+
+    // Doğal oturma: kalça koltuk/sandalye minderine (y ≈ 0.45) oturur, dizler 90° bükülü, ayaklar yerde
+    hips.position.set(0, 0.50 + breath * 0.004, 0);
+    leftLeg.hip.rotation.set(-1.52, 0.08 + variant * 0.02, 0.06);
+    leftLeg.knee.rotation.set(1.54, 0, 0);
+    rightLeg.hip.rotation.set(-1.52, -0.08 - variant * 0.02, -0.06);
+    rightLeg.knee.rotation.set(1.54, 0, 0);
+
+    spine.rotation.set(-0.08 + breath * 0.015, sway * 0.035, 0);
+    chest.rotation.set(-0.04, sway * 0.025, 0);
+    neck.rotation.set(0.06, 0, 0);
+    head.rotation.set(0.03 + lookPitch * 0.65 + Math.sin(time * 1.1 + variant) * 0.03, lookYaw * 0.8 + sway * 0.05, 0);
+
+    if (gesture) {
+      const gWave = Math.sin(time * 3.8);
+      leftArm.shoulder.rotation.set(-0.62 + gWave * 0.14, 0.18, -0.2);
+      leftArm.elbow.rotation.set(-0.98 + gWave * 0.18, 0, 0);
+      rightArm.shoulder.rotation.set(-0.56 - gWave * 0.1, -0.15, 0.24);
+      rightArm.elbow.rotation.set(-1.12, 0.12, 0);
+    } else {
+      leftArm.shoulder.rotation.set(-0.34, 0.06, -0.18);
+      leftArm.elbow.rotation.set(-0.88, 0, 0);
+      rightArm.shoulder.rotation.set(-0.32, -0.06, 0.18);
+      rightArm.elbow.rotation.set(-0.92, 0, 0);
+    }
+  };
+
+  const setPoseStandUp = (progress: number) => {
+    const p = THREE.MathUtils.clamp(progress, 0, 1);
+    const s = THREE.MathUtils.smoothstep(p, 0, 1);
+    resetLimbs();
+    const hX = THREE.MathUtils.lerp(-1.52, -0.08, s);
+    const kX = THREE.MathUtils.lerp(1.54, 0.12, s);
+    hips.position.set(0, THREE.MathUtils.lerp(0.5, 0.9, s), THREE.MathUtils.lerp(0, 0.06, Math.sin(s * Math.PI)));
+    leftLeg.hip.rotation.set(hX, 0.06, 0.05);
+    leftLeg.knee.rotation.set(kX, 0, 0);
+    rightLeg.hip.rotation.set(hX, -0.06, -0.05);
+    rightLeg.knee.rotation.set(kX, 0, 0);
+    const lean = Math.sin(s * Math.PI) * 0.34;
+    spine.rotation.set(lean, 0, 0);
+    chest.rotation.set(lean * 0.5, 0, 0);
+    neck.rotation.set(-lean * 0.5, 0, 0);
+    leftArm.shoulder.rotation.set(-0.42 + s * 0.3, 0, -0.18);
+    leftArm.elbow.rotation.set(-0.7 + s * 0.4, 0, 0);
+    rightArm.shoulder.rotation.set(-0.42 + s * 0.3, 0, 0.18);
+    rightArm.elbow.rotation.set(-0.7 + s * 0.4, 0, 0);
+  };
+
+  const setPoseReach = (progress: number, time = 0) => {
+    const p = THREE.MathUtils.clamp(progress, 0, 1);
+    const reach = Math.sin(p * Math.PI);
+    resetLimbs();
+    groundHipsAndFeet(-0.18, 0.32, 0.08, -0.16, 0.28, -0.08, Math.sin(time * 2) * 0.004);
+    spine.rotation.set(0.18 * reach, 0, 0);
+    chest.rotation.set(0.12 * reach, -0.14 * reach, 0);
+    head.rotation.set(0.16 * reach + lookPitch * 0.4, lookYaw * 0.5, 0);
+    rightArm.shoulder.rotation.set(-0.35 - 0.85 * reach, -0.12, 0.18);
+    rightArm.elbow.rotation.set(-0.62 + 0.36 * reach, 0, 0);
+    leftArm.shoulder.rotation.set(-0.24 - 0.52 * reach, 0.16, -0.2);
+    leftArm.elbow.rotation.set(-0.58 + 0.2 * reach, 0, 0);
+  };
+
+  const setRacketVisible = (visible: boolean) => {
+    racketGroup.visible = visible;
+  };
+
   // Initialize into grounded neutral stance immediately
   setPoseIdle(0, false);
 
@@ -1642,6 +1716,10 @@ export function createArticulatedCharacter(
     setPoseWalk,
     setPoseBendPickup,
     setPoseSwing,
+    setPoseSeated,
+    setPoseStandUp,
+    setPoseReach,
+    setRacketVisible,
     setLookTarget,
     setTalking,
     dispose: () => {

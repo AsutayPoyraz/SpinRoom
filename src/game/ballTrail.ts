@@ -43,16 +43,26 @@ export class BallTrail {
     this.geo.setDrawRange(0, 0);
   }
 
-  update(ball: THREE.Vector3, camera: THREE.Vector3, spinX: number, kmh: number, dt: number): void {
+  update(
+    ball: THREE.Vector3,
+    camera: THREE.Vector3,
+    spinX: number,
+    kmh: number,
+    dt: number,
+    spinZ = 0,
+  ): void {
     this.head = (this.head + 1) % N;
     this.points[this.head].copy(ball);
     this.size = Math.min(N, this.size + 1);
+    const spinMag = Math.hypot(spinX, spinZ);
     const target = kmh >= 85 ? COLORS.smash
       : spinX > 0.45 ? COLORS.topspin
       : spinX < -0.3 ? COLORS.slice
       : COLORS.normal;
     const k = 1 - Math.exp(-14 * dt);
     for (let c = 0; c < 4; c++) this.color[c] += (target[c] - this.color[c]) * k;
+    const widthScale = Math.min(1.65, 1 + spinMag * 0.16 + Math.max(0, kmh - 60) / 140);
+    const alphaBoost = Math.min(1.25, 0.9 + spinMag * 0.12);
 
     for (let i = 0; i < this.size; i++) {
       const p = this.points[(this.head - i + N) % N];
@@ -60,7 +70,7 @@ export class BallTrail {
       const fade = 1 - i / N;
       this.dir.subVectors(p, q);
       if (i === this.size - 1) this.dir.negate();
-      this.side.subVectors(camera, p).cross(this.dir).normalize().multiplyScalar(0.016 * fade);
+      this.side.subVectors(camera, p).cross(this.dir).normalize().multiplyScalar(0.016 * widthScale * fade);
       const v = i * 6;
       this.pos[v] = p.x + this.side.x;
       this.pos[v + 1] = p.y + this.side.y;
@@ -73,7 +83,7 @@ export class BallTrail {
         this.col[o] = this.color[0];
         this.col[o + 1] = this.color[1];
         this.col[o + 2] = this.color[2];
-        this.col[o + 3] = this.color[3] * fade;
+        this.col[o + 3] = Math.min(1, this.color[3] * alphaBoost) * fade;
       }
     }
     this.geo.attributes.position.needsUpdate = true;

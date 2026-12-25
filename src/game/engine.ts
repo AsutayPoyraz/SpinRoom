@@ -11,6 +11,9 @@ import { GRAPHICS_PRESETS, OPPONENTS, OPPONENT_EXTRA_LINES, ROOM_LIGHTING_THEMES
 import { combineEquipmentStats } from './equipment';
 import { MatchStats } from './matchStats';
 import { loadProfile, recordDaily, recordMatch } from './profile';
+import { rewardMatchOnce } from './economy';
+import { loadArenaState } from './arenas';
+import { ARENA_LIGHTING, buildArenaEnvironment } from './arenaBuilders';
 import { Juggle } from './juggle';
 import { BallTrail } from './ballTrail';
 
@@ -18,7 +21,23 @@ import { BallTrail } from './ballTrail';
 const SPEED_SCALE = 3.5;
 import { createTrophyShelf } from './trophyShelf';
 import { CutsceneStage } from './cutsceneController';
-import { SPIN_X_MAGNUS_ACCEL, bounceOnTable, checkNetCollision, integrateBall, FixedStepper } from './physics';
+import type { InteractableId, InteractablePoint } from './colliders';
+import {
+  applyFreeRoamLook,
+  createInitialFreeRoamState,
+  stepFreeRoamState,
+  type FreeRoamState,
+} from './freeRoamController';
+import {
+  FixedStepper,
+  PaddleKinematics,
+  SPIN_X_MAGNUS_ACCEL,
+  bounceOnTable,
+  checkNetCollision,
+  integrateBall,
+  resolvePaddleImpact,
+  sweptPaddleBallHit,
+} from './physics';
 import {
   computeOpponentServePlan,
   opponentMoveSpeed,
@@ -35,7 +54,7 @@ import {
   playMatchingGlbClip,
   type LoadedModel,
 } from './modelLoader';
-import { MAX_DUST, buildModernRoom, type RoomBuildResult } from './roomBuilder';
+import { MAX_DUST, type RoomBuildResult } from './roomBuilder';
 import {
   BALL_RADIUS,
   GRAVITY,
@@ -69,6 +88,7 @@ import {
 } from './storageDb';
 import { createProceduralTextures, createTableMap, updateTvScoreboard, type ProceduralTexturePack } from './textures';
 import type {
+  ArenaId,
   CharacterData,
   CharacterKey,
   CustomSfxKey,
@@ -115,6 +135,9 @@ interface BounceRing {
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: MatchHudSnapshot) => void;
+  onPostSelectDone?: () => void;
+  onFreeRoamUpdate?: (nearest: InteractablePoint | null, pointerLocked: boolean) => void;
+  onFreeRoamInteract?: (id: InteractableId) => void;
 }
 
 export class TableTennisEngine {
@@ -131,6 +154,9 @@ export class TableTennisEngine {
   private lampLight: THREE.PointLight;
   private textures: ProceduralTexturePack;
   private room: RoomBuildResult;
+  private currentArena: ArenaId = 'living_room';
+  private currentMatchId = `match-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  private lastCoinReward: MatchHudSnapshot['coin_odul'] = null;
   private audio = new TableTennisAudio();
 
   private opponentChar: ArticulatedCharacter;
@@ -247,6 +273,9 @@ export class TableTennisEngine {
   private pointerVel = new THREE.Vector2();
   private racketTargetPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
   private racketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
+  private readonly prevRacketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
+  private readonly paddleKinematics = new PaddleKinematics(5);
+  private readonly paddleNormalScratch = new THREE.Vector3(0, 0.14, -0.99);
   private playerSwingTimer = 0;
   private playerSwingPower = 0;
   private playerSwingCooldown = 0;
@@ -270,6 +299,15 @@ export class TableTennisEngine {
   private editorRotY = 0.28;
   private editorDragging = false;
   private editorLastX = 0;
+
+  // Free Roam mode
+  private freeRoam: FreeRoamState = createInitialFreeRoamState();
+  private freeRoamDragging = false;
+  private freeRoamLastX = 0;
+  private freeRoamLastY = 0;
+  private freeRoamPointerLocked = false;
+  private freeRoamLastNearestId: InteractableId | null = null;
+  private freeRoamVirtualMove = { forward: 0, strafe: 0 };
 
   // Timing & lifecycle
   private frameId = 0;
@@ -389,14 +427,22 @@ export class TableTennisEngine {
     this.lampLight.position.set(1.52, 1.48, -5.05);
     this.scene.add(this.lampLight);
 
-    // Build textures & room
+    // Build textures & selected arena (dispose-safe switching supported)
     this.textures = createProceduralTextures(this.renderer);
-    this.room = buildModernRoom(this.textures, preset.dustCount, preset.lightShafts);
+    this.currentArena = loadArenaState().selected;
+    this.room = buildArenaEnvironment(
+      this.currentArena,
+      this.textures,
+      preset.dustCount,
+      preset.lightShafts,
+    );
     this.scene.add(this.room.group);
     this.trophyShelf.update(loadProfile());
+    this.trophyShelf.group.visible = this.currentArena === 'living_room';
     this.scene.add(this.trophyShelf.group);
     this.scene.add(this.trail.mesh);
-    this.applyLightingTheme(this.settings.oda_temasi);
+    this.applyArenaLighting(this.currentArena);
+    this.audio.setOutdoorAmbience(this.currentArena === 'sunny_park');
 
     if (this.settings.masa_temasi !== 'mavi') this.applyTableTheme();
     this.applyAnisotropy(preset.anisotropy);
@@ -424,6 +470,12 @@ export class TableTennisEngine {
 
     this.stage = new CutsceneStage(this.textures, this.characterData);
     this.stage.select(this.selectedOpponent.id);
+    this.syncStageRoomHooks();
+    this.stage.setAudioCues({
+      onDrawerOpen: () => this.audio.playDrawerSlide(true),
+      onDrawerClose: () => this.audio.playDrawerSlide(false),
+      onPostSelectDone: () => this.finishPostSelectToMatch(),
+    });
     this.scene.add(this.stage.group);
 
     // First-person foreground player racket + right hand
@@ -613,7 +665,10 @@ export class TableTennisEngine {
   }
 
   private syncCharacterVisibility(): void {
-    const onStage = this.mode === 'title';
+    const onStage =
+      this.mode === 'title' ||
+      this.mode === 'freeroam' ||
+      Boolean(this.stage?.isPostSelectRunning);
     if (this.stage) this.stage.group.visible = onStage;
     const inEditor = this.mode === 'editor';
     const renderMode = this.settings.karakter_modu;
@@ -660,6 +715,33 @@ export class TableTennisEngine {
     this.scheduleNextFrame();
   };
 
+  private onPointerLockChange = (): void => {
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    if (locked !== this.freeRoamPointerLocked) {
+      this.freeRoamPointerLocked = locked;
+      this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, locked);
+    }
+  };
+
+  public releasePointerLock(): void {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      document.exitPointerLock?.();
+    }
+    this.freeRoamPointerLocked = false;
+    this.freeRoamDragging = false;
+  }
+
+  public setFreeRoamVirtualMove(forward: number, strafe: number): void {
+    this.freeRoamVirtualMove.forward = forward;
+    this.freeRoamVirtualMove.strafe = strafe;
+  }
+
+  public triggerFreeRoamInteract(): void {
+    if (this.mode !== 'freeroam' || !this.freeRoam.nearest) return;
+    this.releasePointerLock();
+    this.callbacks.onFreeRoamInteract?.(this.freeRoam.nearest.id);
+  }
+
   private bindEvents(): void {
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerdown', this.onPointerDown);
@@ -669,6 +751,7 @@ export class TableTennisEngine {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onWindowBlur);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
   }
@@ -682,6 +765,7 @@ export class TableTennisEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onWindowBlur);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
   }
@@ -690,6 +774,9 @@ export class TableTennisEngine {
     this.keysHeld.clear();
     this.pointerVel.set(0, 0);
     this.editorDragging = false;
+    this.freeRoamDragging = false;
+    this.freeRoamVirtualMove.forward = 0;
+    this.freeRoamVirtualMove.strafe = 0;
     this.activeTouchId = null;
     this.lastTime = performance.now();
   };
@@ -729,6 +816,25 @@ export class TableTennisEngine {
         const dx = e.clientX - this.editorLastX;
         this.editorLastX = e.clientX;
         this.editorRotY += dx * 0.011;
+      } else if (this.mode === 'freeroam' && this.freeRoamDragging) {
+        const dx = e.clientX - this.freeRoamLastX;
+        const dy = e.clientY - this.freeRoamLastY;
+        this.freeRoamLastX = e.clientX;
+        this.freeRoamLastY = e.clientY;
+        applyFreeRoamLook(this.freeRoam, dx, dy, 0.0042);
+      }
+      return;
+    }
+
+    if (this.mode === 'freeroam') {
+      if (this.freeRoamPointerLocked) {
+        applyFreeRoamLook(this.freeRoam, e.movementX, e.movementY, 0.0022);
+      } else if (this.freeRoamDragging) {
+        const dx = e.clientX - this.freeRoamLastX;
+        const dy = e.clientY - this.freeRoamLastY;
+        this.freeRoamLastX = e.clientX;
+        this.freeRoamLastY = e.clientY;
+        applyFreeRoamLook(this.freeRoam, dx, dy, 0.0032);
       }
       return;
     }
@@ -746,6 +852,20 @@ export class TableTennisEngine {
     this.audio.unlock();
     const target = e.target as HTMLElement | null;
     if (target && target.closest('button, input, select, [data-ui-interactive="true"]')) {
+      return;
+    }
+
+    if (this.mode === 'freeroam') {
+      this.freeRoamDragging = true;
+      this.freeRoamLastX = e.clientX;
+      this.freeRoamLastY = e.clientY;
+      if (e.pointerType === 'mouse' && document.pointerLockElement !== this.renderer.domElement) {
+        try {
+          this.renderer.domElement.requestPointerLock?.();
+        } catch {
+          // Iframe içinde Pointer Lock engellenirse sürükleme ile bakış devam eder
+        }
+      }
       return;
     }
 
@@ -792,6 +912,7 @@ export class TableTennisEngine {
 
   private onPointerUp = (e: PointerEvent): void => {
     this.editorDragging = false;
+    this.freeRoamDragging = false;
     if (e.pointerType === 'touch' && this.activeTouchId === e.pointerId) {
       if (this.mode === 'playing' && this.touchMovedDist < 10) {
         this.triggerPlayerAction();
@@ -815,6 +936,18 @@ export class TableTennisEngine {
     this.keysHeld.add(e.code);
 
     if (
+      this.mode === 'freeroam' &&
+      e.code === 'KeyE' &&
+      !e.repeat &&
+      !(e.target as HTMLElement | null)?.closest('input, textarea, select')
+    ) {
+      e.preventDefault();
+      this.triggerFreeRoamInteract();
+      return;
+    }
+
+    if (
+      this.mode === 'playing' &&
       e.key.toLowerCase() === 'q' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
       !(e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]')
     ) {
@@ -942,17 +1075,23 @@ export class TableTennisEngine {
     this.trophyShelf.update(loadProfile());
     this.keysHeld.clear();
     this.pointerVel.set(0, 0);
+    this.paddleKinematics.reset();
+    this.prevRacketPos.copy(this.racketPos);
     this.editorDragging = false;
     this.activeTouchId = null;
     this.lastTime = performance.now();
+
+    if (next !== 'title' && this.stage.isPostSelectRunning) {
+      this.stage.endIntro();
+    }
 
     const inEditor = next === 'editor';
     this.room.turntableGroup.visible = inEditor;
     this.syncCharacterVisibility();
     const showHand = next === 'playing' || next === 'paused' || next === 'gameover';
     this.fpRacket.group.visible = showHand;
-    this.ballMesh.visible = !inEditor;
-    this.ballShadow.visible = !inEditor;
+    this.ballMesh.visible = !inEditor && !this.stage.isPostSelectRunning;
+    this.ballShadow.visible = !inEditor && !this.stage.isPostSelectRunning;
 
     if (inEditor) {
       this.room.tableGroup.position.set(0.32, 0, -2.5);
@@ -974,6 +1113,28 @@ export class TableTennisEngine {
       this.transitionFlowState('PAUSED', 'pause_match');
     }
 
+    if (next !== 'freeroam') {
+      this.releasePointerLock();
+      this.freeRoamVirtualMove.forward = 0;
+      this.freeRoamVirtualMove.strafe = 0;
+      this.stage.setStagePlayerVisible(true);
+    }
+
+    if (next === 'freeroam') {
+      if (this.currentArena !== 'living_room') {
+        this.setArena('living_room');
+      }
+      this.clearDialogueAndTimers(false);
+      this.hasSpokenThisPoint = false;
+      this.freeRoam = createInitialFreeRoamState();
+      this.freeRoamLastNearestId = this.freeRoam.nearest?.id ?? null;
+      this.camera.rotation.order = 'YXZ';
+      this.camera.position.set(this.freeRoam.x, this.freeRoam.eyeHeight, this.freeRoam.z);
+      this.camera.rotation.set(this.freeRoam.pitch, this.freeRoam.yaw, 0);
+      this.transitionFlowState('FREE_ROAM', 'enter_freeroam');
+      this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, this.freeRoamPointerLocked);
+    }
+
     if (next === 'title') {
       this.clearDialogueAndTimers(false);
       this.hasSpokenThisPoint = false;
@@ -993,7 +1154,7 @@ export class TableTennisEngine {
     }
 
     if (next === 'playing') {
-      if (prev === 'title' || prev === 'editor') {
+      if (prev === 'title' || prev === 'editor' || prev === 'freeroam') {
         this.audio.unlock();
         this.audio.preloadOpponentVoices(this.selectedOpponent.id);
         this.resetMatch();
@@ -1027,29 +1188,78 @@ export class TableTennisEngine {
     }
   }
 
+  private syncStageRoomHooks(): void {
+    this.stage.setRoomHooks({
+      accentChairGroup: this.room.accentChairGroup,
+      setDrawerOpen: this.room.setDrawerOpen,
+      setDrawerRacketsVisible: this.room.setDrawerRacketsVisible,
+      setDrawerPlayerRacketStyle: this.room.setDrawerPlayerRacketStyle,
+    });
+  }
+
+  public isLivingRoom(): boolean {
+    return this.currentArena === 'living_room';
+  }
+
   public prepareIntro(): void {
     this.stage.prepareIntro();
-    this.camPos.set(2.4, 2.3, 3.1);
-    this.desiredCamPos.set(2.4, 2.3, 3.1);
-    this.camLook.set(0, 0.95, -0.7);
-    this.desiredCamLook.set(0, 0.95, -0.7);
+    this.ballMesh.visible = false;
+    this.ballShadow.visible = false;
+    this.syncCharacterVisibility();
+    this.camPos.set(-0.4, 1.78, -2.2);
+    this.desiredCamPos.set(-0.4, 1.78, -2.2);
+    this.camLook.set(2.05, 0.88, -4.25);
+    this.desiredCamLook.set(2.05, 0.88, -4.25);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
   }
 
   public startIntro(): void {
     this.stage.startIntro();
-    // kamera köşeden başlasın ve ilk karede sıçrama yapmasın
-    this.camPos.set(2.4, 2.3, 3.1);
-    this.desiredCamPos.set(2.4, 2.3, 3.1);
-    this.camLook.set(0, 0.95, -0.7);
-    this.desiredCamLook.set(0, 0.95, -0.7);
+    this.ballMesh.visible = false;
+    this.ballShadow.visible = false;
+    this.syncCharacterVisibility();
+    // kamera oturma alanından başlasın ve ilk karede sıçrama yapmasın
+    this.camPos.set(-0.4, 1.78, -2.2);
+    this.desiredCamPos.set(-0.4, 1.78, -2.2);
+    this.camLook.set(2.05, 0.88, -4.25);
+    this.desiredCamLook.set(2.05, 0.88, -4.25);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
   }
 
   public endIntro(): void {
     this.stage.endIntro();
+    this.ballMesh.visible = this.mode !== 'editor';
+    this.ballShadow.visible = this.mode !== 'editor';
+    this.syncCharacterVisibility();
+  }
+
+  public startPostSelectCutscene(): boolean {
+    if (this.currentArena !== 'living_room') return false;
+    this.stage.startPostSelect(this.selectedOpponent.id);
+    this.ballMesh.visible = false;
+    this.ballShadow.visible = false;
+    this.fpRacket.group.visible = false;
+    this.syncCharacterVisibility();
+    return true;
+  }
+
+  public skipPostSelectCutscene(): void {
+    if (this.stage.isPostSelectRunning) {
+      this.stage.endIntro();
+    }
+    if (this.mode !== 'playing') {
+      this.setMode('playing');
+    }
+  }
+
+  private finishPostSelectToMatch(): void {
+    this.stage.endIntro();
+    if (this.mode !== 'playing') {
+      this.setMode('playing');
+    }
+    this.callbacks.onPostSelectDone?.();
   }
 
   public playCue(cue: 'line' | 'accent' | 'whoosh'): void {
@@ -1165,7 +1375,73 @@ export class TableTennisEngine {
     }
   }
 
+  private applyArenaLighting(arenaId: ArenaId): void {
+    const arenaPreset = ARENA_LIGHTING[arenaId];
+    if (!arenaPreset) {
+      this.applyLightingTheme(this.settings.oda_temasi);
+      return;
+    }
+    const preset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(arenaPreset.bgHex);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(arenaPreset.fogHex);
+      this.scene.fog.density = Math.max(preset.fogDensity, arenaPreset.fogDensity);
+    }
+    this.renderer.toneMappingExposure = arenaPreset.exposure;
+    this.scene.environmentIntensity = arenaPreset.envIntensity;
+    this.hemiLight.color.setHex(arenaPreset.hemiSky);
+    this.hemiLight.groundColor.setHex(arenaPreset.hemiGround);
+    this.hemiLight.intensity = arenaPreset.hemiIntensity;
+    this.keyLight.color.setHex(arenaPreset.keyColor);
+    this.keyLight.intensity = arenaPreset.keyIntensity;
+    this.keyLight.position.set(arenaPreset.keyPos[0], arenaPreset.keyPos[1], arenaPreset.keyPos[2]);
+    this.fillLight.color.setHex(arenaPreset.fillColor);
+    this.fillLight.intensity = arenaPreset.fillIntensity;
+    this.rimLight.color.setHex(arenaPreset.rimColor);
+    this.rimLight.intensity = arenaPreset.rimIntensity;
+    this.lampLight.color.setHex(arenaPreset.lampColor);
+    this.lampLight.intensity = arenaPreset.lampIntensity;
+  }
+
+  public setArena(arenaId: ArenaId): void {
+    if (arenaId === this.currentArena) return;
+    const preset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
+    // Eski ortam kaynaklarını GPU bellek sızıntısı olmaması için temizle
+    this.scene.remove(this.room.group);
+    this.room.dispose();
+
+    this.currentArena = arenaId;
+    this.room = buildArenaEnvironment(
+      arenaId,
+      this.textures,
+      preset.dustCount,
+      preset.lightShafts,
+    );
+    this.room.turntableGroup.visible = this.mode === 'editor';
+    if (this.mode === 'editor') {
+      this.room.tableGroup.position.set(0.32, 0, -2.5);
+      this.room.tableGroup.scale.setScalar(0.84);
+    }
+    this.scene.add(this.room.group);
+    this.syncStageRoomHooks();
+    this.trophyShelf.group.visible = arenaId === 'living_room';
+    this.applyArenaLighting(arenaId);
+    if (this.settings.masa_temasi !== 'mavi') this.applyTableTheme();
+    this.applyAnisotropy(preset.anisotropy);
+    this.audio.setOutdoorAmbience(arenaId === 'sunny_park');
+    if (arenaId === 'living_room') {
+      this.lastTvStateKey = '';
+      this.syncTvScoreboard();
+    }
+  }
+
   private applyLightingTheme(theme: RoomLightingTheme): void {
+    if (this.currentArena !== 'living_room') {
+      this.applyArenaLighting(this.currentArena);
+      return;
+    }
     const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.afternoon;
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(t.bgHex);
@@ -1238,6 +1514,7 @@ export class TableTennisEngine {
 
   public unlockAudio(): void {
     this.audio.unlock();
+    this.audio.setOutdoorAmbience(this.currentArena === 'sunny_park');
   }
 
   public subscribeVoices(cb: (voices: VoiceOptionInfo[]) => void): () => void {
@@ -1353,6 +1630,8 @@ export class TableTennisEngine {
 
   public resetMatch(alternateServer = false): void {
     this.stats = new MatchStats();
+    this.currentMatchId = `match-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    this.lastCoinReward = null;
     this.clearDialogueAndTimers(false);
     this.hasSpokenThisPoint = false;
     this.playerScore = 0;
@@ -1551,19 +1830,62 @@ export class TableTennisEngine {
       this.characterData.raket_stili,
       this.characterData.lastik_stili,
     );
+
+    // Gerçek raket eğiminden normal vektörü ve filtrelenmiş doğrusal/açısal raket hızını kullan
+    const normal = this.paddleNormalScratch.set(0, 0.14, -0.99);
+    normal.applyEuler(this.fpRacket.group.rotation).normalize();
+    if (normal.z > -0.25) normal.z = -0.75;
+    normal.normalize();
+
+    const pVel = {
+      x: this.paddleKinematics.linearVel.x + this.pointerVel.x * 0.45,
+      y: this.paddleKinematics.linearVel.y + this.pointerVel.y * 0.45,
+      z: this.paddleKinematics.linearVel.z - (isActiveSwing ? 2.1 : 0.4),
+    };
+    const impact = resolvePaddleImpact(
+      { x: this.ballVel.x, y: this.ballVel.y, z: this.ballVel.z },
+      this.ballSpinZ,
+      this.ballSpinX,
+      pVel,
+      this.paddleKinematics.angularVel,
+      { x: normal.x, y: normal.y, z: normal.z },
+      {
+        restitution: 0.85 * equip.speed,
+        friction: 0.62 * equip.spin,
+        spinTransfer: 0.56 * equip.spin,
+        topspinBias: equip.topspinBias,
+      },
+    );
+
+    // Yardımlı modda masa içi yönlendirmeyi koruyup gerçek spin/impuls şiddetiyle harmanla
+    const isManual = this.settings.vurus_modu === 'manuel';
     const lateralAim = THREE.MathUtils.clamp(
-      this.pointerNDC.x * 0.8 + (this.pointerVel.x * 0.16) / equip.control,
+      this.pointerNDC.x * 0.8 + (this.pointerVel.x * 0.16 + impact.velocity.x * 0.04) / equip.control,
       -TABLE_HALF_W + 0.14,
       TABLE_HALF_W - 0.14,
     );
-    const depth = THREE.MathUtils.clamp(0.45 + (isActiveSwing ? timingDepth : 0.22), 0.35, 0.84);
+    const depth = THREE.MathUtils.clamp(
+      0.45 + (isActiveSwing ? timingDepth : 0.22) + (impact.impactStrength - 0.5) * 0.14,
+      0.34,
+      0.86,
+    );
     const targetZ = -TABLE_HALF_L * depth;
-    const flight = THREE.MathUtils.clamp(0.56 / (swingBonus * equip.speed), 0.36, 0.68);
+    const flight = THREE.MathUtils.clamp(
+      0.56 / (swingBonus * equip.speed * (0.9 + impact.impactStrength * 0.16)),
+      0.34,
+      0.68,
+    );
 
-    const spinZ = THREE.MathUtils.clamp(this.pointerVel.x * 0.55 * equip.spin, -2.5, 2.5);
-    const rawSpinX =
-      (this.pointerVel.y * 0.45 + equip.topspinBias * 0.75 + timingSpinX) * equip.spin;
-    const spinX = THREE.MathUtils.clamp(rawSpinX, -1.8, 1.8);
+    const spinZ = THREE.MathUtils.clamp(
+      impact.spinZ * (isManual ? 0.85 : 0.6) + this.pointerVel.x * 0.35 * equip.spin,
+      -2.8,
+      2.8,
+    );
+    const spinX = THREE.MathUtils.clamp(
+      impact.spinX * (isManual ? 0.82 : 0.62) + (this.pointerVel.y * 0.3 + timingSpinX) * equip.spin,
+      -2.4,
+      2.4,
+    );
 
     // Compensate initial vertical velocity for vertical Magnus acceleration so shots stay accurate
     const effectiveGravity = GRAVITY - spinX * SPIN_X_MAGNUS_ACCEL;
@@ -1577,29 +1899,40 @@ export class TableTennisEngine {
       flight,
       effectiveGravity,
     );
-    this.ballVel.set(v.vx, Math.max(v.vy, spinX > 0.3 ? 1.72 : 1.5), v.vz);
+
+    const physBlend = isManual ? 0.26 : 0.12;
+    this.ballVel.set(
+      THREE.MathUtils.lerp(v.vx, impact.velocity.x, physBlend * 0.45),
+      Math.max(THREE.MathUtils.lerp(v.vy, impact.velocity.y, physBlend * 0.2), spinX > 0.3 ? 1.72 : 1.5),
+      Math.min(-1.8, THREE.MathUtils.lerp(v.vz, impact.velocity.z, physBlend * 0.35)),
+    );
     this.ballSpinZ = spinZ;
     this.ballSpinX = spinX;
     this.registerShot(true);
     this.bestRally = this.stats.maxRally;
 
+    const hitEnergy = THREE.MathUtils.clamp(
+      impact.impactStrength * (timing === 'Kusursuz' ? 1.15 : isActiveSwing ? 1.0 : 0.78),
+      0.35,
+      1.35,
+    );
     this.playerSwingTimer = 0.22;
-    this.playerRecoil = timing === 'Kusursuz' ? 1.2 : isActiveSwing ? 1.0 : 0.55;
-    this.hitstopTimer = timing === 'Kusursuz' ? 0.036 : isActiveSwing ? 0.028 : 0.014;
+    this.playerRecoil = timing === 'Kusursuz' ? 1.2 : Math.max(0.5, hitEnergy * 0.9);
+    this.hitstopTimer = hitEnergy > 0.95 || timing === 'Kusursuz' ? 0.036 : isActiveSwing ? 0.026 : 0.014;
     this.shakeTrauma = Math.min(
       1,
-      this.shakeTrauma + (timing === 'Kusursuz' ? 0.28 : isActiveSwing ? 0.22 : 0.1),
+      this.shakeTrauma + (hitEnergy > 0.95 ? 0.32 : timing === 'Kusursuz' ? 0.28 : isActiveSwing ? 0.2 : 0.1),
     );
     this.audio.playRacketHit(
-      timing === 'Kusursuz' ? 1.0 : isActiveSwing ? 0.95 : 0.72,
+      THREE.MathUtils.clamp(0.55 + hitEnergy * 0.42, 0.55, 1.0),
       false,
-      this.ballSpinZ,
+      Math.hypot(this.ballSpinZ, this.ballSpinX),
     );
     this.spawnBurst(
       this.ballPos.x,
       this.ballPos.y,
       this.ballPos.z,
-      timing === 'Kusursuz' ? 13 : isActiveSwing ? 10 : 6,
+      hitEnergy > 0.95 || timing === 'Kusursuz' ? 14 : isActiveSwing ? 10 : 6,
     );
 
     this.planOpponentReturn();
@@ -1701,6 +2034,19 @@ export class TableTennisEngine {
       if (seriesWinner) {
         recordMatch(seriesWinner === 'player', this.selectedOpponent.id);
         if (seriesWinner === 'player' && this.stats.errors <= 2) recordDaily({ clean: 1 });
+        const rewardRes = rewardMatchOnce(
+          this.currentMatchId,
+          'ai',
+          seriesWinner === 'player',
+          this.selectedOpponent.seviye,
+          this.bestRally,
+        );
+        this.lastCoinReward = {
+          granted: rewardRes.granted,
+          totalCoins: rewardRes.coins,
+          reason: rewardRes.breakdown.reason,
+          rallyBonus: rewardRes.breakdown.rallyBonus,
+        };
         this.trophyShelf.update(loadProfile());
         this.winner = seriesWinner;
         this.matchPhase = 'bitti';
@@ -1955,7 +2301,7 @@ export class TableTennisEngine {
       server: this.server,
       phase: this.matchPhase,
       winner: this.winner,
-      mode: this.mode,
+      mode: this.mode === 'freeroam' ? 'title' : this.mode,
     });
   }
 
@@ -1985,6 +2331,7 @@ export class TableTennisEngine {
       set_mesaji: this.setMessage,
       let_tekrar: this.letReplayActive,
       vurus_geri_bildirimi: this.hitFeedback ? { ...this.hitFeedback } : null,
+      coin_odul: this.lastCoinReward ? { ...this.lastCoinReward } : null,
     };
     const key = JSON.stringify(snapshot);
     if (key === this.lastHudKey) return;
@@ -2089,7 +2436,7 @@ export class TableTennisEngine {
     }
 
     // Mode-specific updates
-    if (this.mode === 'title') {
+    if (this.mode === 'title' && !this.stage.isPostSelectRunning) {
       this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, dt * 6);
       this.opponentChar.setPoseIdle(this.simTime, true);
       if (this.oppAnimKind !== 'idle') {
@@ -2108,6 +2455,8 @@ export class TableTennisEngine {
       this.ballMesh.position.copy(this.ballPos);
       this.ballMesh.rotation.y += dt * 1.4;
       this.ballShadow.position.set(this.ballPos.x, TABLE_HEIGHT + 0.004, this.ballPos.z);
+    } else if (this.mode === 'title' && this.stage.isPostSelectRunning) {
+      // Sinematik sırasında masa topu ve rakip avatar gizlenir, sahne güncellemesi aşağıda yapılır
     } else if (this.mode === 'editor') {
       if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) {
         this.editorRotY -= dt * 1.9;
@@ -2127,6 +2476,23 @@ export class TableTennisEngine {
       }
       this.editorChar.setPoseIdle(this.simTime, false);
       this.room.turntableRingMesh.rotation.z = this.simTime * 0.12;
+    } else if (this.mode === 'freeroam') {
+      const fwd =
+        (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
+        (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) +
+        this.freeRoamVirtualMove.forward;
+      const str =
+        (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0) -
+        (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') ? 1 : 0) +
+        this.freeRoamVirtualMove.strafe;
+      const sprint = this.keysHeld.has('ShiftLeft') || this.keysHeld.has('ShiftRight');
+      stepFreeRoamState(this.freeRoam, { forward: fwd, strafe: str, sprint }, dt);
+      const nextId = this.freeRoam.nearest?.id ?? null;
+      if (nextId !== this.freeRoamLastNearestId) {
+        this.freeRoamLastNearestId = nextId;
+        this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, this.freeRoamPointerLocked);
+      }
+      this.stage.poseSeatedLounge(dt, this.simTime);
     } else if (this.mode === 'playing') {
       if (this.hitstopTimer > 0) {
         this.hitstopTimer -= dt;
@@ -2135,7 +2501,7 @@ export class TableTennisEngine {
       }
     }
 
-    if (this.mode === 'title') {
+    if (this.mode === 'title' || this.stage.isPostSelectRunning) {
       this.stage.update(dt, this.simTime, this.desiredCamPos, this.desiredCamLook);
     }
 
@@ -2188,25 +2554,38 @@ export class TableTennisEngine {
 
     this.updatePlayerBody();
     if (this.mode === 'playing' && this.flowState === 'RALLY' && !this.juggle.active) {
-      this.trail.update(this.ballPos, this.camera.position, this.ballSpinX, this.shotSpeed.kmh, dt);
+      this.trail.update(
+        this.ballPos,
+        this.camera.position,
+        this.ballSpinX,
+        this.shotSpeed.kmh,
+        dt,
+        this.ballSpinZ,
+      );
     } else {
       this.trail.clear();
     }
 
-    // Camera exponential damping + subtle shake decay
-    const dampK = this.mode === 'editor' ? 6.5 : 5.2;
-    this.camPos.lerp(this.desiredCamPos, 1 - Math.exp(-dampK * dt));
-    this.camLook.lerp(this.desiredCamLook, 1 - Math.exp(-dampK * dt));
+    if (this.mode === 'freeroam') {
+      this.camera.rotation.order = 'YXZ';
+      this.camera.position.set(this.freeRoam.x, this.freeRoam.eyeHeight, this.freeRoam.z);
+      this.camera.rotation.set(this.freeRoam.pitch, this.freeRoam.yaw, 0);
+    } else {
+      // Camera exponential damping + subtle shake decay
+      const dampK = this.mode === 'editor' ? 6.5 : 5.2;
+      this.camPos.lerp(this.desiredCamPos, 1 - Math.exp(-dampK * dt));
+      this.camLook.lerp(this.desiredCamLook, 1 - Math.exp(-dampK * dt));
 
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
-    const shakeAmt = this.shakeTrauma * this.shakeTrauma * 0.025;
-    _v1.copy(this.camPos);
-    if (shakeAmt > 0.0001) {
-      _v1.x += (Math.random() - 0.5) * shakeAmt;
-      _v1.y += (Math.random() - 0.5) * shakeAmt;
+      this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
+      const shakeAmt = this.shakeTrauma * this.shakeTrauma * 0.025;
+      _v1.copy(this.camPos);
+      if (shakeAmt > 0.0001) {
+        _v1.x += (Math.random() - 0.5) * shakeAmt;
+        _v1.y += (Math.random() - 0.5) * shakeAmt;
+      }
+      this.camera.position.copy(_v1);
+      this.camera.lookAt(this.camLook);
     }
-    this.camera.position.copy(_v1);
-    this.camera.lookAt(this.camLook);
 
     // Subtle pointer velocity decay
     this.pointerVel.multiplyScalar(0.84);
@@ -2236,7 +2615,8 @@ export class TableTennisEngine {
       this.pointerNDC.y = THREE.MathUtils.clamp(this.pointerNDC.y - dt * 1.2, -0.8, 0.8);
     }
 
-    // Update foreground player racket smoothly
+    // Update foreground player racket smoothly & record filtered kinematics (v_paddle, ω_paddle)
+    this.prevRacketPos.copy(this.racketPos);
     const rx = THREE.MathUtils.clamp(this.pointerNDC.x * 0.92, -0.95, 0.95);
     const ry = THREE.MathUtils.clamp(TABLE_HEIGHT + 0.21 + this.pointerNDC.y * 0.28, TABLE_HEIGHT + 0.04, TABLE_HEIGHT + 0.56);
     const rz = TABLE_HALF_L + 0.24 - (this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) * 0.22 : 0);
@@ -2250,6 +2630,11 @@ export class TableTennisEngine {
       -0.15 - swingWave * 0.42 - this.playerRecoil * 0.16,
       -0.32 - this.pointerNDC.x * 0.35 + swingWave * 0.25,
       -0.08 - this.pointerNDC.x * 0.28 + this.playerRecoil * 0.12,
+    );
+    this.paddleKinematics.update(
+      this.racketPos,
+      this.fpRacket.group.rotation,
+      dt,
     );
 
     this.juggleFlick = Math.max(0, this.juggleFlick - dt);
@@ -2376,7 +2761,14 @@ export class TableTennisEngine {
 
       integrateBall(this.ballPos, this.ballVel, this.ballSpinZ, subDt, this.ballSpinX);
 
-      const netRes = checkNetCollision(prevY, prevZ, this.ballPos, this.ballVel, prevX);
+      const netRes = checkNetCollision(
+        prevY,
+        prevZ,
+        this.ballPos,
+        this.ballVel,
+        prevX,
+        this.ballSpinZ,
+      );
       if (netRes.hit) {
         this.audio.playNetTouch();
         if (netRes.grazed) {
@@ -2435,17 +2827,27 @@ export class TableTennisEngine {
         }
       }
 
-      // Automatic approachable return if player's paddle is well-positioned (only in 'yardimli' mode)
+      // Swept-segment CCD paddle check (tunneling önleme + 'yardimli' modda geniş temas penceresi)
       if (
         this.settings.vurus_modu !== 'manuel' &&
         this.lastHitter === 'opponent' &&
         this.ballVel.z > 0 &&
-        this.ballPos.z >= TABLE_HALF_L - 0.14 &&
-        this.ballPos.z <= TABLE_HALF_L + 0.56
+        this.ballPos.z >= TABLE_HALF_L - 0.18 &&
+        this.ballPos.z <= TABLE_HALF_L + 0.68
       ) {
-        const dx = Math.abs(this.ballPos.x - this.racketPos.x);
-        const dy = Math.abs(this.ballPos.y - this.racketPos.y);
-        if (dx < 0.44 && dy < 0.4) {
+        const normal = this.paddleNormalScratch.set(0, 0.14, -0.99);
+        normal.applyEuler(this.fpRacket.group.rotation).normalize();
+        const ccd = sweptPaddleBallHit(
+          { x: prevX, y: prevY, z: prevZ },
+          { x: this.ballPos.x, y: this.ballPos.y, z: this.ballPos.z },
+          this.prevRacketPos,
+          this.racketPos,
+          normal,
+          0.44,
+          0.4,
+        );
+        if (ccd.hit) {
+          this.ballPos.set(ccd.contact.x, ccd.contact.y, ccd.contact.z);
           this.performPlayerHit(this.playerSwingTimer > 0);
           return;
         }
@@ -2804,6 +3206,7 @@ export class TableTennisEngine {
   }
 
   public dispose(): void {
+    this.releasePointerLock();
     this.vignette.remove();
     this.trophyShelf.dispose();
     this.trail.dispose();
