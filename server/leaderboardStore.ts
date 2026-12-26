@@ -6,7 +6,7 @@ import {
   getCurrentWeekKey,
   getLeagueForElo,
   type LeaderboardEntry,
-} from '../src/game/elo';
+} from '../src/game/elo.ts';
 
 export interface LeaderboardRecord {
   playerId: string;

@@ -226,7 +226,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   dokunmatik_hassasiyet: 100,
   kamera_sarsintisi: true,
   ai_stili: 'auto',
-  hava_durumu: 'auto',
+  hava_durumu: 'sunset',
   ptt_key: 'KeyV',
 };
 
@@ -244,7 +244,7 @@ export const AI_PLAY_STYLES: ReadonlyArray<{
 export const CAMERA_VIEWS = ['birinci', 'takip', 'tv'] as const;
 export const CAMERA_LABELS = { birinci: '1. Şahıs', takip: 'Yakın Takip', tv: 'TV Yayını' } as const;
 export const TABLE_THEMES = {
-  mavi: { label: 'Klasik Mavi', surface: '#1f3657', line: '#f1f5f9' },
+  mavi: { label: 'Klasik Mavi', surface: '#172c4a', line: '#f1f5f9' },
   yesil: { label: 'Yeşil Kulüp', surface: '#1e5a42', line: '#f1f5f9' },
   siyah_altin: { label: 'Siyah-Altın Pro', surface: '#17171b', line: '#d8ae4a' },
   kirmizi: { label: 'Kırmızı-Beyaz', surface: '#8e1f27', line: '#ffffff' },
@@ -312,58 +312,58 @@ export const ROOM_LIGHTING_THEMES: Record<
   sunset: {
     label: 'Gün Batımı',
     hint: 'Altın saat, sıcak turuncu ışık',
-    bgHex: 0x7c5a4a,
-    fogHex: 0x7c5a4a,
+    bgHex: 0x8b6756,
+    fogHex: 0xd99e75,
     exposure: 1.04,
-    hemiSky: 0xf4b68c,
-    hemiGround: 0x4f2e1f,
-    hemiIntensity: 0.62,
-    keyColor: 0xff9d5c,
-    keyIntensity: 2.8,
-    keyPos: [-6.8, 2.35, 1.9],
-    fillColor: 0xa295c8,
-    fillIntensity: 0.36,
-    rimColor: 0xffb380,
-    rimIntensity: 0.65,
-    lampColor: 0xffab52,
-    lampIntensity: 3.1,
+    hemiSky: 0xf4c49c,
+    hemiGround: 0x593a27,
+    hemiIntensity: 0.72,
+    keyColor: 0xffa66b,
+    keyIntensity: 2.55,
+    keyPos: [-6.6, 2.55, 1.4],
+    fillColor: 0x9fb5dc,
+    fillIntensity: 0.44,
+    rimColor: 0xffbe8c,
+    rimIntensity: 0.58,
+    lampColor: 0xffb35c,
+    lampIntensity: 3.4,
     windowTint: 0xffb485,
-    shaftColor: 0xff994d,
-    shaftOpacity: 0.09,
+    shaftColor: 0xffa054,
+    shaftOpacity: 0.048,
     dustColor: 0xffcf94,
-    dustOpacity: 0.32,
-    downlightEmissive: 0xffd093,
-    downlightIntensity: 1.15,
-    lampShadeIntensity: 1.45,
-    envIntensity: 0.45,
+    dustOpacity: 0.24,
+    downlightEmissive: 0xffd59c,
+    downlightIntensity: 1.25,
+    lampShadeIntensity: 1.55,
+    envIntensity: 0.62,
   },
   night: {
     label: 'Gece Lambası',
     hint: 'Loş gece, sıcak masa ve köşe lambası',
-    bgHex: 0x1a2030,
-    fogHex: 0x1a2030,
+    bgHex: 0x161f33,
+    fogHex: 0x1d2b45,
     exposure: 1.12,
-    hemiSky: 0x49608f,
-    hemiGround: 0x2b231b,
-    hemiIntensity: 0.52,
-    keyColor: 0x7ea0d8,
-    keyIntensity: 0.95,
+    hemiSky: 0x4c6696,
+    hemiGround: 0x2d231b,
+    hemiIntensity: 0.56,
+    keyColor: 0x84a8de,
+    keyIntensity: 1.0,
     keyPos: [-5.6, 3.6, 1.1],
     fillColor: 0xffd194,
     fillIntensity: 0.55,
     rimColor: 0xffc67d,
-    rimIntensity: 0.75,
+    rimIntensity: 0.72,
     lampColor: 0xffbe66,
-    lampIntensity: 6.2,
+    lampIntensity: 6.4,
     windowTint: 0x2d3b5c,
     shaftColor: 0x6f8ec9,
-    shaftOpacity: 0.025,
+    shaftOpacity: 0.02,
     dustColor: 0xbdd1f2,
-    dustOpacity: 0.16,
+    dustOpacity: 0.14,
     downlightEmissive: 0xffe2ad,
-    downlightIntensity: 2.05,
+    downlightIntensity: 2.15,
     lampShadeIntensity: 2.6,
-    envIntensity: 0.28,
+    envIntensity: 0.36,
   },
 };
 
@@ -379,11 +379,11 @@ export const GRAPHICS_PRESETS: Record<
     lightShafts: boolean;
   }
 > = {
-  'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, anisotropy: 1, fogDensity: 0.014, dustCount: 0, lightShafts: false },
-  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.011, dustCount: 24, lightShafts: false },
-  'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, anisotropy: 8, fogDensity: 0.0085, dustCount: 44, lightShafts: true },
-  'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0065, dustCount: 68, lightShafts: true },
-  'Otomatik': { pixelRatioCap: 2, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0085, dustCount: 36, lightShafts: true },
+  'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, anisotropy: 1, fogDensity: 0.0046, dustCount: 0, lightShafts: false },
+  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0038, dustCount: 24, lightShafts: false },
+  'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, anisotropy: 8, fogDensity: 0.003, dustCount: 44, lightShafts: true },
+  'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0024, dustCount: 68, lightShafts: true },
+  'Otomatik': { pixelRatioCap: 2, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0032, dustCount: 36, lightShafts: true },
 };
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -486,13 +486,14 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
     mac_formati: validFormat,
     oda_temasi: validTheme,
     hava_durumu:
+      src.hava_durumu === 'dawn' ||
       src.hava_durumu === 'clear' ||
       src.hava_durumu === 'rain' ||
       src.hava_durumu === 'sunset' ||
       src.hava_durumu === 'night' ||
       src.hava_durumu === 'auto'
         ? src.hava_durumu
-        : 'auto',
+        : DEFAULT_SETTINGS.hava_durumu,
     ptt_key:
       typeof src.ptt_key === 'string' && /^[A-Za-z0-9]{2,16}$/.test(src.ptt_key)
         ? src.ptt_key

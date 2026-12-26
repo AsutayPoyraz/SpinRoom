@@ -273,24 +273,24 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const [pbCanvas, pbCtx] = makeCanvas(pSize, pSize);
   const [prCanvas, prCtx] = makeCanvas(pSize, pSize);
 
-  pCtx.fillStyle = '#8b633c';
+  pCtx.fillStyle = '#623d23';
   pCtx.fillRect(0, 0, pSize, pSize);
-  pbCtx.fillStyle = '#606060';
+  pbCtx.fillStyle = '#5c5c5c';
   pbCtx.fillRect(0, 0, pSize, pSize);
-  prCtx.fillStyle = '#8c8c8c';
+  prCtx.fillStyle = '#7c7c7c';
   prCtx.fillRect(0, 0, pSize, pSize);
 
   const plankL = 128;
   const plankW = 36;
   const oakPalette = [
-    '#a67b50',
-    '#9a6e45',
-    '#8f643c',
-    '#b1865b',
-    '#865c36',
-    '#a27549',
-    '#956a41',
-    '#ad8256',
+    '#7a4e30',
+    '#6d4428',
+    '#613a20',
+    '#875837',
+    '#58341c',
+    '#74492b',
+    '#694126',
+    '#805232',
   ];
 
   const drawPlank = (x: number, y: number, w: number, h: number, horizontal: boolean) => {
@@ -354,22 +354,22 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     }
 
     // Beveled joint groove in albedo & bump
-    pCtx.strokeStyle = 'rgba(38, 22, 10, 0.48)';
-    pCtx.lineWidth = 1.8;
+    pCtx.strokeStyle = 'rgba(26, 14, 6, 0.58)';
+    pCtx.lineWidth = 1.9;
     pCtx.strokeRect(x, y, w - 1.5, h - 1.5);
 
-    const bBase = 148 + Math.floor(rand() * 32);
+    const bBase = 152 + Math.floor(rand() * 34);
     pbCtx.fillStyle = `rgb(${bBase},${bBase},${bBase})`;
     pbCtx.fillRect(x + 1, y + 1, w - 3.5, h - 3.5);
-    pbCtx.strokeStyle = '#282828';
+    pbCtx.strokeStyle = '#242424';
     pbCtx.lineWidth = 2.4;
     pbCtx.strokeRect(x, y, w - 1.5, h - 1.5);
 
-    // Satin oak roughness variation per plank
-    const rVal = 104 + Math.floor(rand() * 58);
+    // Satin walnut roughness variation per plank (subtle specular sheen)
+    const rVal = 86 + Math.floor(rand() * 52);
     prCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
     prCtx.fillRect(x, y, w - 2, h - 2);
-    prCtx.strokeStyle = '#c8c8c8';
+    prCtx.strokeStyle = '#b8b8b8';
     prCtx.lineWidth = 2;
     prCtx.strokeRect(x, y, w - 1.5, h - 1.5);
   };
@@ -401,27 +401,27 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const parquetRough = track(configureTexture(new THREE.CanvasTexture(prCanvas), maxAniso, false, 4.5, 5.5));
 
   // =========================================================================
-  // 2) 1024x1024 WARM GRAY / BEIGE MATTE PLASTER WALL (Albedo + Bump + Rough)
+  // 2) 1024x1024 WARM OFF-WHITE / CREAM MATTE YALI PLASTER (Albedo + Bump + Rough)
   // =========================================================================
   const [wCanvas, wCtx] = makeCanvas(1024, 1024);
   const [wbCanvas, wbCtx] = makeCanvas(1024, 1024);
   const [wrCanvas, wrCtx] = makeCanvas(1024, 1024);
 
-  wCtx.fillStyle = '#999186';
+  wCtx.fillStyle = '#ddd5c7';
   wCtx.fillRect(0, 0, 1024, 1024);
   wbCtx.fillStyle = '#808080';
   wbCtx.fillRect(0, 0, 1024, 1024);
-  wrCtx.fillStyle = '#dcdcdc';
+  wrCtx.fillStyle = '#dedede';
   wrCtx.fillRect(0, 0, 1024, 1024);
 
   for (let i = 0; i < 950; i++) {
     const x = rand() * 1024;
     const y = rand() * 1024;
     const rad = 22 + rand() * 78;
-    const tone = 136 + Math.floor(rand() * 34);
+    const tone = 212 + Math.floor(rand() * 24);
     const g = wCtx.createRadialGradient(x, y, 0, x, y, rad);
-    g.addColorStop(0, `rgba(${tone},${tone - 6},${tone - 14},0.16)`);
-    g.addColorStop(1, 'rgba(153,145,134,0)');
+    g.addColorStop(0, `rgba(${tone},${tone - 6},${tone - 15},0.16)`);
+    g.addColorStop(1, 'rgba(221,213,199,0)');
     wCtx.fillStyle = g;
     wCtx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
 
@@ -754,4 +754,64 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
       created.forEach((t) => t.dispose());
     },
   };
+}
+
+/**
+ * Lightweight procedural equirectangular reflection texture for PMREMGenerator IBL
+ * so ping-pong table clearcoat, brass lamp, black aluminum frames, and glass reflect
+ * realistic Bosphorus golden-hour / daylight / night gradients.
+ */
+export function createBosphorusEquirectTexture(
+  mood: 'dawn' | 'afternoon' | 'sunset' | 'night',
+): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 256);
+
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, 256);
+  if (mood === 'sunset' || mood === 'dawn') {
+    skyGrad.addColorStop(0, '#2c3d63');
+    skyGrad.addColorStop(0.32, '#8d646b');
+    skyGrad.addColorStop(0.49, '#f7b175');
+    skyGrad.addColorStop(0.52, '#2d445a');
+    skyGrad.addColorStop(1, '#4f331d');
+  } else if (mood === 'night') {
+    skyGrad.addColorStop(0, '#091020');
+    skyGrad.addColorStop(0.42, '#1a2a47');
+    skyGrad.addColorStop(0.5, '#2b3e5e');
+    skyGrad.addColorStop(0.55, '#101d30');
+    skyGrad.addColorStop(1, '#261e17');
+  } else {
+    skyGrad.addColorStop(0, '#4479b8');
+    skyGrad.addColorStop(0.35, '#8ab6de');
+    skyGrad.addColorStop(0.49, '#e7eff5');
+    skyGrad.addColorStop(0.52, '#275978');
+    skyGrad.addColorStop(1, '#68452a');
+  }
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Sun / horizon highlight lobe aligned toward the Bosphorus corner window (-X, -Z)
+  if (mood !== 'night') {
+    const sunGrad = ctx.createRadialGradient(168, 122, 6, 168, 122, 95);
+    sunGrad.addColorStop(0, mood === 'afternoon' ? 'rgba(255,250,235,0.95)' : 'rgba(255,220,150,0.95)');
+    sunGrad.addColorStop(0.35, mood === 'afternoon' ? 'rgba(255,240,210,0.38)' : 'rgba(255,165,92,0.45)');
+    sunGrad.addColorStop(1, 'rgba(255,160,90,0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, 512, 256);
+  }
+
+  // Subtle warm interior ceiling downlight spots in upper hemisphere for tabletop sheen
+  const spotColor = mood === 'night' ? 'rgba(255,214,150,0.55)' : 'rgba(255,240,210,0.35)';
+  for (const sx of [96, 210, 330, 425]) {
+    const sg = ctx.createRadialGradient(sx, 48, 2, sx, 48, 28);
+    sg.addColorStop(0, spotColor);
+    sg.addColorStop(1, 'rgba(255,230,190,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(sx - 28, 20, 56, 56);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.needsUpdate = true;
+  return tex;
 }

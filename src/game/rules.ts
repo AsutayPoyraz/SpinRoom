@@ -1,4 +1,4 @@
-import type { AiPlayStyle, MatchFormat, RuleMode, Side } from './types';
+import type { AiPlayStyle, MatchFormat, RuleMode, Side } from './types.ts';
 
 // Standard ITTF table dimensions (meters)
 export const TABLE_WIDTH = 1.525;

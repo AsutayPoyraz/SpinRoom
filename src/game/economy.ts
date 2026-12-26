@@ -1,4 +1,4 @@
-import type { OpponentLevel } from './types';
+import type { OpponentLevel } from './types.ts';
 
 export const STORAGE_KEY_ECONOMY = 'spinroom.economy';
 

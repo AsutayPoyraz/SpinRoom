@@ -1,4 +1,4 @@
-import { BALL_RADIUS } from './rules';
+import { BALL_RADIUS } from './rules.ts';
 
 export type BallScaleMode = 'normal' | 'giant' | 'micro';
 

@@ -38,6 +38,7 @@ import { rewardMatchOnce, applyVerifiedOnlineReward as applyVerifiedOnlineReward
 import { AdaptiveDprController } from './adaptiveDpr';
 import { loadArenaState } from './arenas';
 import { ARENA_LIGHTING, buildArenaEnvironment } from './arenaBuilders';
+import type { BosphorusMood } from './bosphorusView';
 import { Juggle } from './juggle';
 import { BallTrail } from './ballTrail';
 
@@ -158,7 +159,13 @@ import {
   getStoredCharacterGlb,
   saveStoredCharacterGlb,
 } from './storageDb';
-import { createProceduralTextures, createTableMap, updateTvScoreboard, type ProceduralTexturePack } from './textures';
+import {
+  createBosphorusEquirectTexture,
+  createProceduralTextures,
+  createTableMap,
+  updateTvScoreboard,
+  type ProceduralTexturePack,
+} from './textures';
 import type {
   AiPlayStyle,
   ArenaId,
@@ -247,6 +254,9 @@ export class TableTennisEngine {
   public getMatchStats(): MatchStats { return this.stats; }
   private fpRacket: ReturnType<typeof buildFirstPersonRacket>;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private envCacheKey = '';
+  private currentBosphorusMood: BosphorusMood = 'sunset';
+  private currentRaining = false;
   private contextLost = false;
 
   // Optional custom .GLB models (IndexedDB + /models/)
@@ -533,7 +543,7 @@ export class TableTennisEngine {
     );
     this.renderer.setPixelRatio(initialDpr);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadows;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -541,24 +551,19 @@ export class TableTennisEngine {
 
     // Scene + warm interior horizon fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9b8f80);
-    this.scene.fog = new THREE.FogExp2(0x9b8f80, preset.fogDensity);
+    this.scene.background = new THREE.Color(0x8b6756);
+    this.scene.fog = new THREE.FogExp2(0xd99e75, preset.fogDensity);
 
-    // Studio RoomEnvironment IBL reflections
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.55;
-    roomEnv.dispose();
-    pmrem.dispose();
+    // Procedural PMREM environment map for crisp metallic, glass, and clearcoat reflections
+    this.updateEnvironmentMap('sunset');
+    this.scene.environmentIntensity = 0.62;
 
-    // Camera (natural 44° first-person FOV reduces edge distortion)
+    // Camera (natural 44° first-person FOV, far plane 340m for panoramic Bosphorus vista)
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, rect.width || window.innerWidth);
     const h = Math.max(1, rect.height || window.innerHeight);
     const aspect = w / h;
-    this.camera = new THREE.PerspectiveCamera(aspect < 0.9 ? 58 : 44, aspect, 0.08, 45);
+    this.camera = new THREE.PerspectiveCamera(aspect < 0.9 ? 58 : 44, aspect, 0.08, 340);
     this.renderer.setSize(w, h, false);
 
     // Lighting rig: theme-driven lighting (default: warm golden afternoon)
@@ -602,6 +607,7 @@ export class TableTennisEngine {
       preset.dustCount,
       preset.lightShafts,
     );
+    this.room.setQuality?.(this.settings.grafik_kalitesi, this.isSoftwareGl);
     this.scene.add(this.room.group);
     this.trophyShelf.update(loadProfile());
     this.trophyShelf.group.visible = this.currentArena === 'living_room';
@@ -630,7 +636,7 @@ export class TableTennisEngine {
 
     this.trickShotScene = new TrickShotSceneController();
     this.scene.add(this.trickShotScene.group);
-    this.weatherFX = new WindowWeatherFX(-4.65);
+    this.weatherFX = new WindowWeatherFX(-4.55);
     this.scene.add(this.weatherFX.points);
     this.refreshTrophyShelf();
     this.applyWindowWeather();
@@ -2414,12 +2420,34 @@ export class TableTennisEngine {
     }
   }
 
+  private updateEnvironmentMap(key: BosphorusMood | 'studio'): void {
+    if (this.envCacheKey === key) return;
+    this.envCacheKey = key;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    let nextTarget: THREE.WebGLRenderTarget;
+    if (key === 'studio') {
+      const roomEnv = new RoomEnvironment();
+      nextTarget = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+    } else {
+      const eqTex = createBosphorusEquirectTexture(key);
+      nextTarget = pmrem.fromEquirectangular(eqTex);
+      eqTex.dispose();
+    }
+    const prev = this.envRenderTarget;
+    this.envRenderTarget = nextTarget;
+    this.scene.environment = nextTarget.texture;
+    prev?.dispose();
+    pmrem.dispose();
+  }
+
   private applyArenaLighting(arenaId: ArenaId): void {
     const arenaPreset = ARENA_LIGHTING[arenaId];
     if (!arenaPreset) {
       this.applyLightingTheme(this.settings.oda_temasi);
       return;
     }
+    this.updateEnvironmentMap('studio');
     const preset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(arenaPreset.bgHex);
@@ -2458,6 +2486,7 @@ export class TableTennisEngine {
       preset.dustCount,
       preset.lightShafts,
     );
+    this.room.setQuality?.(this.settings.grafik_kalitesi, this.isSoftwareGl);
     this.room.turntableGroup.visible = this.mode === 'editor';
     if (this.mode === 'editor') {
       this.room.tableGroup.position.set(0.32, 0, -2.5);
@@ -2474,7 +2503,9 @@ export class TableTennisEngine {
       this.lastTvStateKey = '';
       this.syncTvScoreboard();
       this.applyEquipmentAndDecorations();
+      this.applyWindowWeather();
     } else {
+      this.weatherFX.setRaining(false);
       this.trophyShelf.setCabinetHighlight(false);
     }
     if (this.neonActive) {
@@ -2482,12 +2513,15 @@ export class TableTennisEngine {
     }
   }
 
-  private applyLightingTheme(theme: RoomLightingTheme): void {
+  private applyLightingTheme(theme: RoomLightingTheme, moodOverride?: BosphorusMood): void {
     if (this.currentArena !== 'living_room') {
       this.applyArenaLighting(this.currentArena);
       return;
     }
-    const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.afternoon;
+    const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.sunset;
+    const mood = moodOverride ?? theme;
+    this.currentBosphorusMood = mood;
+    this.updateEnvironmentMap(mood);
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(t.bgHex);
     }
@@ -2554,6 +2588,7 @@ export class TableTennisEngine {
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.density = preset.fogDensity;
     }
+    this.room.setQuality?.(settings.grafik_kalitesi, this.isSoftwareGl);
     this.room.lightShaftsGroup.visible = preset.lightShafts;
     const clampedDust = Math.max(0, Math.min(MAX_DUST, preset.dustCount));
     this.room.dustPoints.geometry.setDrawRange(0, clampedDust);
@@ -2580,12 +2615,16 @@ export class TableTennisEngine {
   }
 
   public applyWindowWeather(): void {
-    const w = resolveWeatherFromClock(this.settings.hava_durumu ?? 'auto', new Date());
+    const mode = this.settings.hava_durumu ?? 'sunset';
+    const w = resolveWeatherFromClock(mode, new Date());
     const inLivingRoom = this.currentArena === 'living_room';
-    this.weatherFX.setRaining(inLivingRoom && w.raining);
-    if (inLivingRoom && !this.neonActive && (this.settings.hava_durumu ?? 'auto') !== 'clear') {
-      if (this.settings.hava_durumu === 'auto' || this.settings.hava_durumu === 'sunset' || this.settings.hava_durumu === 'night') {
-        this.applyLightingTheme(w.theme);
+    this.currentRaining = inLivingRoom && w.raining;
+    this.weatherFX.setRaining(this.currentRaining);
+    if (inLivingRoom && !this.neonActive) {
+      if (mode === 'auto' || mode === 'dawn' || mode === 'sunset' || mode === 'night' || mode === 'rain') {
+        this.applyLightingTheme(w.theme, w.mood);
+      } else {
+        this.applyLightingTheme(this.settings.oda_temasi, this.settings.oda_temasi);
       }
     }
   }
@@ -3796,8 +3835,14 @@ export class TableTennisEngine {
     }
     this.simTime += dt;
 
-    // Subtle dust motes drift
+    // Subtle dust motes drift & live Bosphorus exterior animation
     this.room.dustPoints.position.y = Math.sin(this.simTime * 0.45) * 0.06;
+    if (this.currentArena === 'living_room') {
+      this.room.update?.(dt, this.simTime, {
+        mood: this.currentBosphorusMood,
+        raining: this.currentRaining,
+      });
+    }
 
     // Canlı duvar saati güncellemesi (saniyede 1 kez)
     this.weatherFX.update(dt);

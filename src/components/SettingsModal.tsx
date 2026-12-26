@@ -723,11 +723,15 @@ export function SettingsModal({
                   {LIGHTING_THEME_IDS.map((themeId) => {
                     const preset = ROOM_LIGHTING_THEMES[themeId];
                     const active = settings.oda_temasi === themeId;
+                    const mappedWeather =
+                      themeId === 'afternoon' ? 'clear' : themeId === 'sunset' ? 'sunset' : 'night';
                     return (
                       <button
                         key={themeId}
                         type="button"
-                        onClick={() => onChange({ ...settings, oda_temasi: themeId })}
+                        onClick={() =>
+                          onChange({ ...settings, oda_temasi: themeId, hava_durumu: mappedWeather })
+                        }
                         aria-pressed={active}
                         className="text-left p-2.5 rounded-xl cursor-pointer transition-colors"
                         style={{
@@ -751,18 +755,29 @@ export function SettingsModal({
                     {(
                       [
                         { id: 'auto', label: 'Oto (Saat)' },
+                        { id: 'dawn', label: 'Şafak' },
                         { id: 'clear', label: 'Açık' },
                         { id: 'rain', label: 'Yağmurlu' },
                         { id: 'sunset', label: 'Gün Batımı' },
                         { id: 'night', label: 'Gece' },
                       ] as const
                     ).map((w) => {
-                      const active = (settings.hava_durumu ?? 'auto') === w.id;
+                      const active = (settings.hava_durumu ?? 'sunset') === w.id;
+                      const mappedTheme =
+                        w.id === 'sunset' || w.id === 'dawn'
+                          ? 'sunset'
+                          : w.id === 'night'
+                            ? 'night'
+                            : w.id === 'clear' || w.id === 'rain'
+                              ? 'afternoon'
+                              : settings.oda_temasi;
                       return (
                         <button
                           key={w.id}
                           type="button"
-                          onClick={() => onChange({ ...settings, hava_durumu: w.id })}
+                          onClick={() =>
+                            onChange({ ...settings, hava_durumu: w.id, oda_temasi: mappedTheme })
+                          }
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                             active
                               ? 'bg-sky-500 text-slate-950'

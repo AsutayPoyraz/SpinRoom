@@ -125,7 +125,7 @@ export interface GameSettings {
   dokunmatik_hassasiyet?: number; // 50..200 (%)
   kamera_sarsintisi?: boolean;
   ai_stili?: AiPlayStyle;
-  hava_durumu?: 'auto' | 'clear' | 'rain' | 'sunset' | 'night';
+  hava_durumu?: 'auto' | 'dawn' | 'clear' | 'rain' | 'sunset' | 'night';
   ptt_key?: string;
 }
 

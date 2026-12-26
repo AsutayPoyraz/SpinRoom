@@ -8,10 +8,11 @@ import {
 } from './rules';
 import type { ProceduralTexturePack } from './textures';
 
-import type { RoomLightingTheme } from './types';
+import type { GraphicsQuality, RoomLightingTheme } from './types';
 import { ROOM_LIGHTING_THEMES } from './data';
 import { getBladeConfig, getRubberConfig, type BladeId, type RubberId } from './equipmentConfig';
 import type { DecorationStorageState, RugStyle } from './decorations';
+import { buildBosphorusView, type BosphorusMood } from './bosphorusView';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -30,6 +31,12 @@ export interface RoomBuildResult {
   setDrawerEquipment?: (ownedBlades: BladeId[], equippedBlade: BladeId, equippedRubber: RubberId) => void;
   applyDecorations?: (state: DecorationStorageState) => void;
   updateWallClock?: (date: Date) => void;
+  update?: (
+    dt: number,
+    elapsed: number,
+    opts?: { mood?: BosphorusMood; raining?: boolean },
+  ) => void;
+  setQuality?: (quality: GraphicsQuality, isSoftwareGl: boolean) => void;
   applyTheme: (theme: RoomLightingTheme) => void;
   dispose: () => void;
 }
@@ -65,16 +72,17 @@ export function buildModernRoom(
     return t;
   };
 
-  // Shared high-detail PBR materials
+  // Shared high-detail PBR materials (Modern Istanbul Yali palette)
   const parquetMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: tex.parquetMap,
       bumpMap: tex.parquetBump,
-      bumpScale: 0.016,
+      bumpScale: 0.018,
       roughnessMap: tex.parquetRough,
-      roughness: 0.52,
-      metalness: 0.02,
+      roughness: 0.44,
+      metalness: 0.03,
+      envMapIntensity: 0.95,
     }),
   );
 
@@ -83,25 +91,25 @@ export function buildModernRoom(
       color: 0xffffff,
       map: tex.plasterMap,
       bumpMap: tex.plasterBump,
-      bumpScale: 0.009,
+      bumpScale: 0.007,
       roughnessMap: tex.plasterRough,
-      roughness: 0.92,
+      roughness: 0.9,
       metalness: 0.0,
     }),
   );
 
   const ceilingMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd5cec4,
-      roughness: 0.95,
+      color: 0xe6dfd3,
+      roughness: 0.94,
       metalness: 0.0,
     }),
   );
 
   const trimWhiteMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe6e1da,
-      roughness: 0.38,
+      color: 0xebe5db,
+      roughness: 0.42,
       metalness: 0.0,
     }),
   );
@@ -112,93 +120,90 @@ export function buildModernRoom(
       map: tex.woodSlatMap,
       bumpMap: tex.woodSlatBump,
       bumpScale: 0.01,
-      roughness: 0.56,
-      metalness: 0.02,
+      roughness: 0.5,
+      metalness: 0.03,
+    }),
+  );
+
+  const walnutMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex.walnutWoodMap,
+      bumpMap: tex.woodSlatBump,
+      bumpScale: 0.008,
+      roughness: 0.44,
+      metalness: 0.04,
+      envMapIntensity: 0.78,
     }),
   );
 
   const darkWoodMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x563922,
+      color: 0x5c3b22,
+      map: tex.walnutWoodMap,
       bumpMap: tex.woodSlatBump,
       bumpScale: 0.008,
-      roughness: 0.54,
+      roughness: 0.46,
       metalness: 0.04,
     }),
   );
 
   const darkMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x191c22,
-      roughness: 0.34,
-      metalness: 0.78,
+      color: 0x16191e,
+      roughness: 0.28,
+      metalness: 0.84,
+      envMapIntensity: 1.15,
     }),
   );
 
-  const curtainMat = trackMat(
+  const brassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc8bca9,
-      roughness: 0.94,
-      metalness: 0.0,
+      color: 0xd8b15e,
+      roughness: 0.24,
+      metalness: 0.88,
+      envMapIntensity: 1.35,
     }),
   );
 
-  const sofaMat = trackMat(
+  const windowGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x938d84,
-      roughness: 0.92,
-      metalness: 0.0,
+      color: 0xddecf8,
+      transparent: true,
+      opacity: 0.075,
+      roughness: 0.06,
+      metalness: 0.14,
+      envMapIntensity: 1.45,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     }),
   );
 
   const rugMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc4baaa,
-      roughness: 0.97,
+      color: 0xd2c9ba,
+      bumpMap: tex.fabricBump,
+      bumpScale: 0.005,
+      roughness: 0.96,
       metalness: 0.0,
     }),
   );
 
   const plantPotMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x9a948b,
+      color: 0xc2b9aa,
       bumpMap: tex.plasterBump,
       bumpScale: 0.005,
-      roughness: 0.88,
+      roughness: 0.84,
       metalness: 0.0,
     }),
   );
 
   const stemMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x4b3b29,
+      color: 0x5b4834,
       roughness: 0.86,
       metalness: 0.0,
-    }),
-  );
-
-  const leafMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2f5326,
-      roughness: 0.54,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    }),
-  );
-
-  const leafLightMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x446d34,
-      roughness: 0.5,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    }),
-  );
-
-  const windowGlowMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: tex.cityWindowMap,
-      color: 0xffffff,
     }),
   );
 
@@ -256,38 +261,36 @@ export function buildModernRoom(
     group.add(cs);
   }
 
-  // Subtle recessed ceiling downlights
-  const downlightGeo = trackGeo(new THREE.CylinderGeometry(0.062, 0.062, 0.015, 16));
+  // Recessed ceiling downlights (2-part architectural bezel + warm emissive lens)
+  const downlightBezelGeo = trackGeo(new THREE.RingGeometry(0.056, 0.082, 20));
+  const downlightGeo = trackGeo(new THREE.CylinderGeometry(0.056, 0.056, 0.014, 18));
   const downlightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfff8eb,
-      emissive: 0xffe4b8,
-      emissiveIntensity: 0.9,
-      roughness: 0.3,
+      emissive: 0xffe0ad,
+      emissiveIntensity: 1.05,
+      roughness: 0.25,
     }),
   );
   for (const [lx, lz] of [
-    [-1.4, -1.6],
-    [1.4, -1.6],
-    [-1.4, 1.3],
-    [1.4, 1.3],
+    [-1.55, -1.6],
+    [1.55, -1.6],
+    [-1.55, 1.3],
+    [1.55, 1.3],
     [0, -4.0],
+    [2.35, -3.95],
   ]) {
+    const bezel = new THREE.Mesh(downlightBezelGeo, trimWhiteMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.set(lx, roomH - 0.004, lz);
+    freezeStatic(bezel);
+    group.add(bezel);
+
     const dl = new THREE.Mesh(downlightGeo, downlightMat);
     dl.position.set(lx, roomH - 0.008, lz);
     freezeStatic(dl);
     group.add(dl);
   }
-
-  // Back wall (z = -5.8)
-  const backWall = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(roomW, roomH, 0.16)),
-    wallMat,
-  );
-  backWall.position.set(0, roomH / 2, -5.88);
-  backWall.receiveShadow = true;
-  freezeStatic(backWall);
-  group.add(backWall);
 
   // Front wall behind player (clears editor camera at z = 5.48)
   const frontWall = new THREE.Mesh(
@@ -298,180 +301,158 @@ export function buildModernRoom(
   freezeStatic(frontWall);
   group.add(frontWall);
 
-  // Back baseboard
-  const backBase = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(roomW, 0.12, 0.03)),
+  // =========================================================================
+  // PANORAMIC FLOOR-TO-CEILING BLACK ALUMINUM CURTAIN WALLS (LEFT + BACK)
+  // =========================================================================
+  const leftX = -4.2;
+  const backZ = -5.8;
+  const glassSplitZ = 4.4; // solid wall return behind front-left corner from z=4.4..6.2
+  const winBottom = 0.08;
+  const winTop = roomH - 0.09;
+  const winH = winTop - winBottom;
+  const transomY = 2.18;
+
+  // Solid front-left wall return (z = 4.4..6.2)
+  const leftFrontReturn = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.24, roomH, 1.88)),
+    wallMat,
+  );
+  leftFrontReturn.position.set(leftX - 0.12, roomH / 2, 5.34);
+  leftFrontReturn.receiveShadow = true;
+  freezeStatic(leftFrontReturn);
+  group.add(leftFrontReturn);
+
+  const leftFrontBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.032, 0.12, 1.88)),
     trimWhiteMat,
   );
-  backBase.position.set(0, 0.06, -5.785);
-  freezeStatic(backBase);
-  group.add(backBase);
+  leftFrontBase.position.set(leftX + 0.016, 0.06, 5.34);
+  freezeStatic(leftFrontBase);
+  group.add(leftFrontBase);
 
-  // Left Window Wall (x = -4.2) with 3 tall deep-recessed windows casting afternoon shadows
-  const leftX = -4.2;
-  const winZCenters = [1.4, -1.0, -3.5];
-  const winWidth = 1.55;
-  const winBottom = 0.62;
-  const winTop = 2.68;
-  const winH = winTop - winBottom;
+  // Left panoramic curtain wall (z = -5.8 .. +4.4)
+  const leftSpan = glassSplitZ - backZ; // 10.2m
+  const leftMidZ = (glassSplitZ + backZ) / 2;
 
-  const leftLower = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, winBottom, roomD)),
-    wallMat,
+  const leftSillTrack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.085, winBottom, leftSpan)),
+    darkMetalMat,
   );
-  leftLower.position.set(leftX - 0.14, winBottom / 2, centerZ);
-  leftLower.receiveShadow = true;
-  leftLower.castShadow = true;
-  freezeStatic(leftLower);
-  group.add(leftLower);
+  leftSillTrack.position.set(leftX - 0.03, winBottom / 2, leftMidZ);
+  leftSillTrack.receiveShadow = true;
+  freezeStatic(leftSillTrack);
+  group.add(leftSillTrack);
 
-  const leftUpper = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, roomH - winTop, roomD)),
-    wallMat,
+  const leftTopTrack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.09, roomH - winTop, leftSpan)),
+    darkMetalMat,
   );
-  leftUpper.position.set(leftX - 0.14, winTop + (roomH - winTop) / 2, centerZ);
-  leftUpper.receiveShadow = true;
-  leftUpper.castShadow = true;
-  freezeStatic(leftUpper);
-  group.add(leftUpper);
+  leftTopTrack.position.set(leftX - 0.03, winTop + (roomH - winTop) / 2, leftMidZ);
+  freezeStatic(leftTopTrack);
+  group.add(leftTopTrack);
 
-  const pierBounds: Array<[number, number]> = [
-    [4.8, winZCenters[0] + winWidth / 2],
-    [winZCenters[0] - winWidth / 2, winZCenters[1] + winWidth / 2],
-    [winZCenters[1] - winWidth / 2, winZCenters[2] + winWidth / 2],
-    [winZCenters[2] - winWidth / 2, -5.8],
-  ];
-  for (const [zStart, zEnd] of pierBounds) {
-    const len = zStart - zEnd;
-    if (len <= 0.05) continue;
-    const pier = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.28, winH, len)),
-      wallMat,
-    );
-    pier.position.set(leftX - 0.14, winBottom + winH / 2, (zStart + zEnd) / 2);
-    pier.receiveShadow = true;
-    pier.castShadow = true;
-    freezeStatic(pier);
-    group.add(pier);
+  const leftHorizTransom = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.075, 0.048, leftSpan)),
+    darkMetalMat,
+  );
+  leftHorizTransom.position.set(leftX - 0.03, transomY, leftMidZ);
+  leftHorizTransom.castShadow = true;
+  freezeStatic(leftHorizTransom);
+  group.add(leftHorizTransom);
+
+  const leftMullionGeo = trackGeo(new THREE.BoxGeometry(0.078, winH, 0.056));
+  for (let i = 0; i <= 6; i++) {
+    const mz = THREE.MathUtils.lerp(backZ + 0.03, glassSplitZ - 0.03, i / 6);
+    const mullion = new THREE.Mesh(leftMullionGeo, darkMetalMat);
+    mullion.position.set(leftX - 0.03, winBottom + winH / 2, mz);
+    mullion.castShadow = true;
+    freezeStatic(mullion);
+    group.add(mullion);
   }
 
-  const leftBase = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.032, 0.12, roomD)),
-    trimWhiteMat,
+  const leftGlassPane = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(leftSpan, winH)),
+    windowGlassMat,
   );
-  leftBase.position.set(leftX + 0.016, 0.06, centerZ);
-  freezeStatic(leftBase);
-  group.add(leftBase);
+  leftGlassPane.rotation.y = Math.PI / 2;
+  leftGlassPane.position.set(leftX - 0.03, winBottom + winH / 2, leftMidZ);
+  leftGlassPane.renderOrder = 2;
+  freezeStatic(leftGlassPane);
+  group.add(leftGlassPane);
 
-  // Exterior daylight sky & foliage plane
-  const skyPlane = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(roomD + 2.5, roomH + 1.8)),
-    windowGlowMat,
+  // Back panoramic curtain wall (x = -4.2 .. +4.2)
+  const backSillTrack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(roomW, winBottom, 0.085)),
+    darkMetalMat,
   );
-  skyPlane.rotation.y = Math.PI / 2;
-  skyPlane.position.set(leftX - 0.65, roomH / 2, centerZ);
-  freezeStatic(skyPlane);
-  group.add(skyPlane);
+  backSillTrack.position.set(0, winBottom / 2, backZ - 0.03);
+  backSillTrack.receiveShadow = true;
+  freezeStatic(backSillTrack);
+  group.add(backSillTrack);
 
-  // Window frames, mullions, deep sills & soft translucent light shafts
+  const backTopTrack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(roomW, roomH - winTop, 0.09)),
+    darkMetalMat,
+  );
+  backTopTrack.position.set(0, winTop + (roomH - winTop) / 2, backZ - 0.03);
+  freezeStatic(backTopTrack);
+  group.add(backTopTrack);
+
+  const backHorizTransom = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(roomW, 0.048, 0.075)),
+    darkMetalMat,
+  );
+  backHorizTransom.position.set(0, transomY, backZ - 0.03);
+  backHorizTransom.castShadow = true;
+  freezeStatic(backHorizTransom);
+  group.add(backHorizTransom);
+
+  const backMullionGeo = trackGeo(new THREE.BoxGeometry(0.056, winH, 0.078));
+  for (const mx of [-4.17, -2.5, -0.84, 0.84, 2.5, 4.17]) {
+    const mullion = new THREE.Mesh(backMullionGeo, darkMetalMat);
+    mullion.position.set(mx, winBottom + winH / 2, backZ - 0.03);
+    mullion.castShadow = true;
+    freezeStatic(mullion);
+    group.add(mullion);
+  }
+
+  const backGlassPane = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(roomW, winH)),
+    windowGlassMat,
+  );
+  backGlassPane.position.set(0, winBottom + winH / 2, backZ - 0.03);
+  backGlassPane.renderOrder = 2;
+  freezeStatic(backGlassPane);
+  group.add(backGlassPane);
+
+  // Exterior Istanbul Bosphorus Vista (Sky Dome, Water, Bridge, Hills, City Lights, Ferry)
+  const bosphorus = buildBosphorusView();
+  group.add(bosphorus.group);
+
+  // Soft translucent golden-hour light shafts entering across the room
   const lightShaftsGroup = new THREE.Group();
   lightShaftsGroup.visible = showLightShafts;
   const shaftMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffebc2,
+      color: 0xffb36b,
       transparent: true,
-      opacity: 0.055,
+      opacity: 0.042,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     }),
   );
-
-  for (const wz of winZCenters) {
-    const sill = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.36, 0.048, winWidth + 0.18)),
-      trimWhiteMat,
-    );
-    sill.position.set(leftX - 0.06, winBottom + 0.01, wz);
-    sill.castShadow = true;
-    sill.receiveShadow = true;
-    freezeStatic(sill);
-    group.add(sill);
-
-    const topRail = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.09, 0.075, winWidth)),
-      trimWhiteMat,
-    );
-    topRail.position.set(leftX - 0.14, winTop - 0.038, wz);
-    topRail.castShadow = true;
-    freezeStatic(topRail);
-    group.add(topRail);
-
-    const botRail = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.09, 0.075, winWidth)),
-      trimWhiteMat,
-    );
-    botRail.position.set(leftX - 0.14, winBottom + 0.038, wz);
-    botRail.castShadow = true;
-    freezeStatic(botRail);
-    group.add(botRail);
-
-    const centerMullion = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.07, winH, 0.062)),
-      trimWhiteMat,
-    );
-    centerMullion.position.set(leftX - 0.14, winBottom + winH / 2, wz);
-    centerMullion.castShadow = true;
-    freezeStatic(centerMullion);
-    group.add(centerMullion);
-
-    // Crossbar horizontal mullion for authentic window shadow pattern on table & floor
-    const horizMullion = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.065, 0.052, winWidth)),
-      trimWhiteMat,
-    );
-    horizMullion.position.set(leftX - 0.14, winBottom + winH * 0.62, wz);
-    horizMullion.castShadow = true;
-    freezeStatic(horizMullion);
-    group.add(horizMullion);
-
-    const sideLeft = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.09, winH, 0.062)),
-      trimWhiteMat,
-    );
-    sideLeft.position.set(leftX - 0.14, winBottom + winH / 2, wz + winWidth / 2 - 0.031);
-    freezeStatic(sideLeft);
-    group.add(sideLeft);
-
-    const sideRight = sideLeft.clone();
-    sideRight.position.z = wz - winWidth / 2 + 0.031;
-    freezeStatic(sideRight);
-    group.add(sideRight);
-
-    // Subtle diagonal volumetric-feeling afternoon light shaft plane
+  for (const wz of [-3.2, -1.0, 1.4]) {
     const shaft = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(4.2, winWidth * 0.85)),
+      trackGeo(new THREE.PlaneGeometry(4.4, 1.38)),
       shaftMat,
     );
-    shaft.position.set(leftX + 1.8, 1.48, wz + 0.45);
+    shaft.position.set(leftX + 1.85, 1.44, wz + 0.45);
     shaft.rotation.set(0.32, Math.PI / 2, -0.56);
     freezeStatic(shaft);
     lightShaftsGroup.add(shaft);
   }
   group.add(lightShaftsGroup);
-
-  // Soft pleated floor-to-ceiling linen curtains flanking rear-left window
-  const curtainGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.092, roomH - 0.08, 10));
-  for (const cz of [-2.28, -4.58]) {
-    for (let f = 0; f < 4; f++) {
-      const c = new THREE.Mesh(curtainGeo, curtainMat);
-      c.position.set(leftX + 0.14 + (f % 2) * 0.035, (roomH - 0.08) / 2, cz + (f - 1.5) * 0.095);
-      c.scale.set(0.75, 1, 1.05);
-      c.castShadow = true;
-      freezeStatic(c);
-      group.add(c);
-    }
-  }
 
   // Right wall (x = +4.2) with recessed hallway doorway
   const rightX = 4.2;
@@ -584,7 +565,7 @@ export function buildModernRoom(
 
   const tvConsole = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.95, 0.44, 0.42)),
-    darkWoodMat,
+    walnutMat,
   );
   tvConsole.position.set(0, 0.35, -5.5);
   tvConsole.castShadow = true;
@@ -604,8 +585,24 @@ export function buildModernRoom(
     }
   }
 
+  // Architectural metal mounting posts anchoring TV + Trophy Shelf in front of panoramic glass
+  const mountPostGeo = trackGeo(new THREE.CylinderGeometry(0.014, 0.014, roomH - 0.56, 10));
+  for (const px of [-0.74, 0.74]) {
+    const mp = new THREE.Mesh(mountPostGeo, darkMetalMat);
+    mp.position.set(px, 0.56 + (roomH - 0.56) / 2, -5.66);
+    freezeStatic(mp);
+    group.add(mp);
+  }
+  const tvPedestalNeck = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.14, 0.34, 0.05)),
+    darkMetalMat,
+  );
+  tvPedestalNeck.position.set(0, 0.72, -5.6);
+  freezeStatic(tvPedestalNeck);
+  group.add(tvPedestalNeck);
+
   const tvFrame = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.56, 0.9, 0.052)),
+    trackGeo(new THREE.BoxGeometry(1.42, 0.8, 0.048)),
     trackMat(
       new THREE.MeshPhysicalMaterial({
         color: 0x0b0e12,
@@ -616,12 +613,12 @@ export function buildModernRoom(
       }),
     ),
   );
-  tvFrame.position.set(0, 1.25, -5.75);
+  tvFrame.position.set(0, 1.12, -5.63);
   freezeStatic(tvFrame);
   group.add(tvFrame);
 
   const tvScreenMesh = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(1.46, 0.81)),
+    trackGeo(new THREE.PlaneGeometry(1.33, 0.72)),
     trackMat(
       new THREE.MeshBasicMaterial({
         map: tex.tvScreenMap,
@@ -629,42 +626,42 @@ export function buildModernRoom(
       }),
     ),
   );
-  tvScreenMesh.position.set(0, 1.25, -5.722);
+  tvScreenMesh.position.set(0, 1.12, -5.603);
   freezeStatic(tvScreenMesh);
   group.add(tvScreenMesh);
 
-  // Subtle decorative framed art on rear-left wall next to bookshelf
-  const rearArtFrame = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.68, 0.88, 0.036)),
-    darkWoodMat,
+  // Framed architectural wall art placed on solid right wall above sideboard + front-left solid return
+  const rightArtFrame = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.036, 0.92, 0.72)),
+    walnutMat,
   );
-  rearArtFrame.position.set(-1.35, 1.72, -5.76);
-  freezeStatic(rearArtFrame);
-  group.add(rearArtFrame);
-  const rearArtPrint = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.58, 0.78)),
+  rightArtFrame.position.set(rightX - 0.018, 1.68, -1.45);
+  freezeStatic(rightArtFrame);
+  group.add(rightArtFrame);
+  const rightArtPrint = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.62, 0.82)),
     trackMat(
       new THREE.MeshStandardMaterial({
         map: tex.artFrameMap,
-        color: 0xf4eee6,
-        roughness: 0.86,
+        color: 0xf6f0e8,
+        roughness: 0.84,
       }),
     ),
   );
-  rearArtPrint.position.set(-1.35, 1.72, -5.738);
-  freezeStatic(rearArtPrint);
-  group.add(rearArtPrint);
+  rightArtPrint.rotation.y = -Math.PI / 2;
+  rightArtPrint.position.set(rightX - 0.04, 1.68, -1.45);
+  freezeStatic(rightArtPrint);
+  group.add(rightArtPrint);
 
-  // Minimalist framed artwork on left wall
-  const artFrame = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.045, 1.08, 0.8)),
-    darkWoodMat,
+  const frontLeftArtFrame = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.036, 0.96, 0.74)),
+    walnutMat,
   );
-  artFrame.position.set(leftX + 0.022, 1.65, -2.25);
-  freezeStatic(artFrame);
-  group.add(artFrame);
-  const artPrint = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.7, 0.96)),
+  frontLeftArtFrame.position.set(leftX + 0.018, 1.65, 5.28);
+  freezeStatic(frontLeftArtFrame);
+  group.add(frontLeftArtFrame);
+  const frontLeftArtPrint = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.64, 0.86)),
     trackMat(
       new THREE.MeshStandardMaterial({
         map: tex.artFrameMap,
@@ -673,10 +670,10 @@ export function buildModernRoom(
       }),
     ),
   );
-  artPrint.rotation.y = Math.PI / 2;
-  artPrint.position.set(leftX + 0.048, 1.65, -2.25);
-  freezeStatic(artPrint);
-  group.add(artPrint);
+  frontLeftArtPrint.rotation.y = Math.PI / 2;
+  frontLeftArtPrint.position.set(leftX + 0.04, 1.65, 5.28);
+  freezeStatic(frontLeftArtPrint);
+  group.add(frontLeftArtPrint);
 
   // Bookshelf rear-left with InstancedMesh books (1 draw call for all books!)
   const shelfGroup = new THREE.Group();
@@ -734,40 +731,78 @@ export function buildModernRoom(
   freezeStatic(shelfGroup);
   group.add(shelfGroup);
 
-  // Sofa & Coffee Table behind slat divider (rounded cushions + accent throw pillows)
+  // Cream woven 3-seater sofa & walnut coffee table overlooking the Bosphorus
   const sofaFrame = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.96, 0.22, 1.88)),
-    darkWoodMat,
+    trackGeo(new THREE.BoxGeometry(0.96, 0.16, 1.88)),
+    walnutMat,
   );
-  sofaFrame.position.set(2.35, 0.14, -4.4);
+  sofaFrame.position.set(2.35, 0.15, -4.4);
+  sofaFrame.castShadow = true;
   freezeStatic(sofaFrame);
   group.add(sofaFrame);
 
+  for (const sx of [1.94, 2.74]) {
+    for (const sz of [-5.24, -3.56]) {
+      const sLeg = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.018, 0.013, 0.12, 8)),
+        walnutMat,
+      );
+      sLeg.position.set(sx, 0.06, sz);
+      freezeStatic(sLeg);
+      group.add(sLeg);
+    }
+  }
+
   const cushionMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xa39a8e,
+      color: 0xe3dcd0,
       bumpMap: tex.fabricBump,
-      bumpScale: 0.004,
-      roughness: 0.93,
+      bumpScale: 0.006,
+      roughnessMap: tex.fabricRough,
+      roughness: 0.88,
       metalness: 0.0,
     }),
   );
   const pillowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x455865,
+      color: 0xcabaa3,
       bumpMap: tex.fabricBump,
-      bumpScale: 0.004,
-      roughness: 0.92,
+      bumpScale: 0.005,
+      roughnessMap: tex.fabricRough,
+      roughness: 0.9,
     }),
   );
+  const pillowAccentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b4d5e,
+      bumpMap: tex.fabricBump,
+      bumpScale: 0.005,
+      roughnessMap: tex.fabricRough,
+      roughness: 0.9,
+    }),
+  );
+
+  // Sculpted sofa armrests
+  for (const armZ of [-5.27, -3.53]) {
+    const arm = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.9, 0.44, 0.14)),
+      cushionMat,
+    );
+    arm.position.set(2.34, 0.41, armZ);
+    arm.castShadow = true;
+    arm.receiveShadow = true;
+    freezeStatic(arm);
+    group.add(arm);
+  }
+
   for (let i = 0; i < 3; i++) {
     const cz = -4.98 + i * 0.58;
     const seat = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.11, 0.62, 6, 14)),
+      trackGeo(new THREE.CapsuleGeometry(0.11, 0.6, 6, 14)),
       cushionMat,
     );
     seat.rotation.z = Math.PI / 2;
-    seat.scale.set(0.92, 1, 2.35);
+    seat.scale.set(0.92, 1, 2.32);
     seat.position.set(2.26, 0.34, cz);
     seat.castShadow = true;
     seat.receiveShadow = true;
@@ -778,28 +813,34 @@ export function buildModernRoom(
       trackGeo(new THREE.CapsuleGeometry(0.11, 0.42, 6, 12)),
       cushionMat,
     );
-    back.scale.set(0.85, 1, 2.35);
+    back.scale.set(0.85, 1, 2.32);
     back.rotation.z = -0.14;
     back.position.set(2.7, 0.66, cz);
+    back.castShadow = true;
     freezeStatic(back);
     group.add(back);
   }
-  const pillow = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.18, 12, 10)),
-    pillowMat,
-  );
-  pillow.scale.set(0.5, 0.95, 1.05);
-  pillow.position.set(2.48, 0.56, -4.92);
-  pillow.rotation.set(0.18, 0.25, -0.32);
-  freezeStatic(pillow);
-  group.add(pillow);
+
+  for (const [pz, mat, ry] of [
+    [-4.96, pillowMat, 0.25],
+    [-3.82, pillowAccentMat, -0.22],
+  ] as const) {
+    const pillow = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.17, 12, 10)), mat);
+    pillow.scale.set(0.46, 0.92, 1.05);
+    pillow.position.set(2.49, 0.55, pz);
+    pillow.rotation.set(0.14, ry, -0.32);
+    freezeStatic(pillow);
+    group.add(pillow);
+  }
   addContactShadow(group, 2.35, -4.4, 1.28, 2.08);
 
   const coffeeTable = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.92, 0.04, 0.56)),
-    darkWoodMat,
+    walnutMat,
   );
   coffeeTable.position.set(0.68, 0.36, -4.45);
+  coffeeTable.castShadow = true;
+  coffeeTable.receiveShadow = true;
   freezeStatic(coffeeTable);
   group.add(coffeeTable);
   for (const cx of [-0.36, 0.36]) {
@@ -814,28 +855,34 @@ export function buildModernRoom(
     }
   }
 
-  // Pullable wooden accent chair (used by Player during intro cutscene)
+  // Pullable cream woven accent chair (used by Player during intro cutscene)
   const accentChairGroup = new THREE.Group();
   accentChairGroup.name = 'accentChair';
   accentChairGroup.position.set(1.02, 0, -3.42);
   accentChairGroup.rotation.y = Math.atan2(2.24 - 1.02, -4.35 - -3.42);
-  const chairSeat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.045, 0.46)), darkWoodMat);
+  const chairSeat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.5, 0.065, 0.48)), cushionMat);
   chairSeat.position.y = 0.44;
   chairSeat.castShadow = true;
   chairSeat.receiveShadow = true;
   accentChairGroup.add(chairSeat);
-  const chairPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.44, 0.03, 0.42)), cushionMat);
-  chairPad.position.y = 0.47;
+  const chairPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.04, 0.42)), cushionMat);
+  chairPad.position.y = 0.48;
   accentChairGroup.add(chairPad);
-  const chairBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, 0.36, 0.04)), darkWoodMat);
-  chairBack.position.set(0, 0.68, -0.2);
-  chairBack.rotation.x = -0.1;
+  const chairBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.48, 0.36, 0.07)), cushionMat);
+  chairBack.position.set(0, 0.67, -0.2);
+  chairBack.rotation.x = -0.12;
   chairBack.castShadow = true;
   accentChairGroup.add(chairBack);
+  for (const ax of [-0.22, 0.22]) {
+    const cArm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.18, 0.38)), cushionMat);
+    cArm.position.set(ax, 0.55, -0.02);
+    cArm.castShadow = true;
+    accentChairGroup.add(cArm);
+  }
   for (const lx of [-0.19, 0.19]) {
     for (const lz of [-0.18, 0.18]) {
-      const cLeg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.019, 0.015, 0.44, 8)), darkWoodMat);
-      cLeg.position.set(lx, 0.22, lz);
+      const cLeg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.019, 0.014, 0.42, 8)), walnutMat);
+      cLeg.position.set(lx, 0.21, lz);
       cLeg.castShadow = true;
       accentChairGroup.add(cLeg);
     }
@@ -848,20 +895,20 @@ export function buildModernRoom(
   sideboardGroup.position.set(3.84, 0, -1.45);
   addContactShadow(group, 3.84, -1.45, 0.88, 1.18);
 
-  const cabinetBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.72, 0.96)), darkWoodMat);
+  const cabinetBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.72, 0.96)), walnutMat);
   cabinetBody.position.set(0, 0.42, 0);
   cabinetBody.castShadow = true;
   cabinetBody.receiveShadow = true;
   freezeStatic(cabinetBody);
   sideboardGroup.add(cabinetBody);
-  const cabinetTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 0.04, 1.02)), woodSlatMat);
+  const cabinetTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.6, 0.04, 1.02)), walnutMat);
   cabinetTop.position.set(0, 0.79, 0);
   cabinetTop.receiveShadow = true;
   freezeStatic(cabinetTop);
   sideboardGroup.add(cabinetTop);
   for (const lx of [-0.21, 0.21]) {
     for (const lz of [-0.4, 0.4]) {
-      const sLeg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.015, 0.08, 8)), darkMetalMat);
+      const sLeg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.014, 0.08, 8)), walnutMat);
       sLeg.position.set(lx, 0.04, lz);
       freezeStatic(sLeg);
       sideboardGroup.add(sLeg);
@@ -1231,19 +1278,20 @@ export function buildModernRoom(
   const leafCardMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: tex.leafCardMap,
+      color: 0x899a74,
       alphaTest: 0.38,
       side: THREE.DoubleSide,
-      roughness: 0.52,
+      roughness: 0.54,
       metalness: 0.02,
     }),
   );
   const leafCardWarmMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: tex.leafCardMap,
-      color: 0xd9e8b8,
+      color: 0xaab994,
       alphaTest: 0.38,
       side: THREE.DoubleSide,
-      roughness: 0.48,
+      roughness: 0.5,
       metalness: 0.02,
     }),
   );
@@ -1277,14 +1325,14 @@ export function buildModernRoom(
     freezeStatic(soil);
     p.add(soil);
 
-    // 4 branching woody stems with layered arched tropical leaf cards
+    // Olive-tree style branching woody stems with airy foliage crown
     const stemCount = 4;
     for (let st = 0; st < stemCount; st++) {
       const angBase = (st / stemCount) * Math.PI * 2 + seedOffset;
-      const topH = (0.68 + (st % 3) * 0.2) * scale;
-      const spread = (0.1 + (st % 2) * 0.06) * scale;
+      const topH = (0.78 + (st % 3) * 0.22) * scale;
+      const spread = (0.11 + (st % 2) * 0.06) * scale;
       const curve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(Math.cos(angBase) * 0.025 * scale, 0.35 * scale, Math.sin(angBase) * 0.025 * scale),
+        new THREE.Vector3(Math.cos(angBase) * 0.02 * scale, 0.35 * scale, Math.sin(angBase) * 0.02 * scale),
         new THREE.Vector3(Math.cos(angBase) * spread * 0.55, topH * 0.7, Math.sin(angBase) * spread * 0.55),
         new THREE.Vector3(Math.cos(angBase) * spread, topH, Math.sin(angBase) * spread),
       );
@@ -1298,14 +1346,14 @@ export function buildModernRoom(
 
       const leafPerStem = 8;
       for (let lf = 0; lf < leafPerStem; lf++) {
-        const t = 0.32 + (lf / leafPerStem) * 0.68;
+        const t = 0.38 + (lf / leafPerStem) * 0.62;
         const pt = curve.getPoint(t);
         const lAng = angBase + lf * 2.15;
         const leaf = new THREE.Mesh(leafCardGeo, (lf + st) % 2 === 0 ? leafCardMat : leafCardWarmMat);
         leaf.position.copy(pt);
-        const lScale = (0.72 + (1 - t * 0.35) * 0.42) * scale;
+        const lScale = (0.64 + (1 - t * 0.32) * 0.36) * scale;
         leaf.scale.setScalar(lScale);
-        leaf.rotation.set(0.35 + (1 - t) * 0.4, lAng, (lf % 2 === 0 ? 1 : -1) * 0.14);
+        leaf.rotation.set(0.32 + (1 - t) * 0.36, lAng, (lf % 2 === 0 ? 1 : -1) * 0.14);
         leaf.castShadow = true;
         freezeStatic(leaf);
         p.add(leaf);
@@ -1317,28 +1365,49 @@ export function buildModernRoom(
   addRealisticPlant(2.38, -2.18, 1.24, 0.4);
   addRealisticPlant(-3.45, -4.15, 0.96, 1.7);
 
-  // Rear-right warm floor lamp (emissive shade + small fill light added in engine)
-  const lampStand = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.015, 0.018, 1.62, 10)),
-    darkMetalMat,
+  // Brushed-brass standing floor lamp beside lounge sofa
+  const lampBase = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.14, 0.15, 0.028, 18)),
+    brassMat,
   );
-  lampStand.position.set(1.38, 0.81, -5.2);
+  lampBase.position.set(1.38, 0.014, -5.2);
+  freezeStatic(lampBase);
+  group.add(lampBase);
+
+  const lampStand = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.013, 0.016, 1.62, 10)),
+    brassMat,
+  );
+  lampStand.position.set(1.38, 0.82, -5.2);
+  lampStand.castShadow = true;
   freezeStatic(lampStand);
   group.add(lampStand);
+
+  const lampArm = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.01, 0.01, 0.18, 8)),
+    brassMat,
+  );
+  lampArm.position.set(1.44, 1.61, -5.16);
+  lampArm.rotation.set(0.35, 0, -0.95);
+  freezeStatic(lampArm);
+  group.add(lampArm);
+
   const lampShadeMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2f3136,
-      emissive: 0xffc878,
-      emissiveIntensity: 0.72,
+      color: 0xe8c474,
+      emissive: 0xffc66e,
+      emissiveIntensity: 1.25,
+      roughness: 0.28,
+      metalness: 0.72,
       side: THREE.DoubleSide,
     }),
   );
   const lampShade = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.16, 0.24, 16, 1, true)),
+    trackGeo(new THREE.ConeGeometry(0.155, 0.22, 18, 1, true)),
     lampShadeMat,
   );
-  lampShade.position.set(1.48, 1.58, -5.12);
-  lampShade.rotation.z = 0.38;
+  lampShade.position.set(1.49, 1.56, -5.11);
+  lampShade.rotation.z = 0.42;
   freezeStatic(lampShade);
   group.add(lampShade);
 
@@ -1542,9 +1611,12 @@ export function buildModernRoom(
   dustPoints.visible = clampedDust > 0;
   group.add(dustPoints);
 
+  let lastMood: BosphorusMood = 'sunset';
+  let lastRaining = false;
+
   const applyTheme = (theme: RoomLightingTheme): void => {
-    const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.afternoon;
-    windowGlowMat.color.setHex(t.windowTint);
+    const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.sunset;
+    lastMood = theme;
     shaftMat.color.setHex(t.shaftColor);
     shaftMat.opacity = t.shaftOpacity;
     dustMat.color.setHex(t.dustColor);
@@ -1552,6 +1624,25 @@ export function buildModernRoom(
     downlightMat.emissive.setHex(t.downlightEmissive);
     downlightMat.emissiveIntensity = t.downlightIntensity;
     lampShadeMat.emissiveIntensity = t.lampShadeIntensity;
+  };
+
+  const update = (
+    dt: number,
+    elapsed: number,
+    opts?: { mood?: BosphorusMood; raining?: boolean },
+  ): void => {
+    if (opts?.mood) lastMood = opts.mood;
+    if (typeof opts?.raining === 'boolean') lastRaining = opts.raining;
+    bosphorus.update({
+      dt,
+      elapsed,
+      mood: lastMood,
+      raining: lastRaining,
+    });
+  };
+
+  const setQuality = (quality: GraphicsQuality, isSoftwareGl: boolean): void => {
+    bosphorus.setQuality(quality, isSoftwareGl);
   };
 
   return {
@@ -1571,12 +1662,15 @@ export function buildModernRoom(
     setDrawerEquipment,
     applyDecorations,
     updateWallClock,
+    update,
+    setQuality,
     applyTheme,
     dispose: () => {
       if (activeRugTex) {
         activeRugTex.dispose();
         activeRugTex = null;
       }
+      bosphorus.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       extraTextures.forEach((t) => t.dispose());

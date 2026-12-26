@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
-import { calculateMatchReward } from '../src/game/economy';
+import { calculateMatchReward } from '../src/game/economy.ts';
 import {
   DEFAULT_PARTY_MODIFIERS,
   hasActivePartyModifiers,
   sanitizePartyModifiers,
   type PartyModifiers,
-} from '../src/game/partyModifiers';
-import { isRankedMatchEligible } from '../src/game/elo';
+} from '../src/game/partyModifiers.ts';
+import { isRankedMatchEligible } from '../src/game/elo.ts';
 import {
   MAX_ROOM_PLAYERS,
   type NetBallSnapshot,
@@ -15,7 +15,7 @@ import {
   type NetRole,
   type NetRoomState,
   type NetRoomSummary,
-} from '../src/game/networkTypes';
+} from '../src/game/networkTypes.ts';
 
 interface ActiveMatchRecord {
   matchId: string;

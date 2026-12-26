@@ -1,5 +1,5 @@
-import type { Side } from './types';
-import { sanitizePartyModifiers, type PartyModifiers } from './partyModifiers';
+import type { Side } from './types.ts';
+import { sanitizePartyModifiers, type PartyModifiers } from './partyModifiers.ts';
 
 export const WS_PATH = '/ws';
 export const MAX_MSG_BYTES = 16384;

@@ -4,16 +4,16 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import { RoomManager } from './server/roomManager';
-import { createLeaderboardStore } from './server/leaderboardStore';
-import { getCurrentWeekKey } from './src/game/elo';
+import { RoomManager } from './server/roomManager.ts';
+import { createLeaderboardStore } from './server/leaderboardStore.ts';
+import { getCurrentWeekKey } from './src/game/elo.ts';
 import {
   MAX_MSG_BYTES,
   ONLINE_EMOTES,
   WS_PATH,
   validateClientMessage,
   type ServerToClientMessage,
-} from './src/game/networkTypes';
+} from './src/game/networkTypes.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
