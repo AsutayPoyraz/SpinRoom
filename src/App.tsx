@@ -63,7 +63,34 @@ const TrophyShelfModal = lazy(() =>
     default: m.TrophyShelfModal,
   })),
 );
+const PhotoModeOverlay = lazy(() =>
+  import('./components/PhotoModeOverlay').then((m) => ({
+    default: m.PhotoModeOverlay,
+  })),
+);
+const TutorialOverlay = lazy(() =>
+  import('./components/TutorialOverlay').then((m) => ({
+    default: m.TutorialOverlay,
+  })),
+);
 import type { PhoneTabId } from './components/PhoneTabletOverlay';
+import {
+  loadCustomDesignState,
+  saveCustomDesignState,
+  type CustomDesignState,
+} from './game/customDesign';
+import {
+  DEFAULT_PHOTO_SETTINGS,
+  type PhotoModeSettings,
+} from './game/photoMode';
+import {
+  TUTORIAL_REWARD_COINS,
+  TUTORIAL_STEPS,
+  loadTutorialState,
+  saveTutorialState,
+  type TutorialProgressState,
+  type TutorialStepId,
+} from './game/tutorial';
 import { SpinRoomNetClient } from './game/networkClient';
 import type {
   EmoteSlot,
@@ -89,7 +116,7 @@ import {
   type DailyTaskKey,
   type Profile,
 } from './game/profile';
-import { loadEconomy } from './game/economy';
+import { grantIdempotentReward, loadEconomy } from './game/economy';
 import { sharedLofiRadio } from './game/lofiRadio';
 import {
   loadArenaState,
@@ -244,6 +271,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [shopOpen, setShopOpen] = useState<boolean>(false);
   const [equipShopOpen, setEquipShopOpen] = useState<boolean>(false);
+  const [equipInitialTab, setEquipInitialTab] = useState<'blades' | 'rubbers' | 'decorations' | 'custom'>('blades');
   const [phoneOpen, setPhoneOpen] = useState<boolean>(false);
   const [phoneTab, setPhoneTab] = useState<PhoneTabId>('stats');
   const wasLockedBeforePhoneRef = useRef<boolean>(false);
@@ -255,6 +283,19 @@ export default function App() {
   const [decorationState, setDecorationState] = useState<DecorationStorageState>(() =>
     loadDecorationState(),
   );
+  const [customDesign, setCustomDesign] = useState<CustomDesignState>(() =>
+    loadCustomDesignState(),
+  );
+  const [photoModeOpen, setPhotoModeOpen] = useState<boolean>(false);
+  const [photoSettings, setPhotoSettings] = useState<PhotoModeSettings>({
+    ...DEFAULT_PHOTO_SETTINGS,
+  });
+  const [tutorialState, setTutorialState] = useState<TutorialProgressState>(() =>
+    loadTutorialState(),
+  );
+  const [tutorialStep, setTutorialStep] = useState<TutorialStepId | null>(null);
+  const tutorialStepRef = useRef<TutorialStepId | null>(null);
+  tutorialStepRef.current = tutorialStep;
   const [trickShotPickerOpen, setTrickShotPickerOpen] = useState<boolean>(false);
   const [trickShotActive, setTrickShotActive] = useState<boolean>(false);
   const [trickShotHud, setTrickShotHud] = useState<TrickShotHudSnapshot | null>(null);
@@ -376,6 +417,51 @@ export default function App() {
       onReplayUpdate: (snap) => {
         setReplayHud(snap);
       },
+      onPlayerHitEvent: (kind) => {
+        const cur = tutorialStepRef.current;
+        if (!cur || cur === 'done') return;
+        if (cur === 'flat_hit' && (kind === 'flat' || kind === 'spin')) {
+          setTutorialStep('spin_shot');
+          subtitleManager.show({
+            speakerId: 'spiker',
+            speakerName: 'Rehber',
+            text: TUTORIAL_STEPS[1].subtitle,
+            priority: 'normal',
+            durationMs: 4200,
+            source: 'tutorial:spin_shot',
+          });
+        } else if (cur === 'spin_shot' && kind === 'spin') {
+          setTutorialStep('serve');
+          subtitleManager.show({
+            speakerId: 'spiker',
+            speakerName: 'Rehber',
+            text: TUTORIAL_STEPS[2].subtitle,
+            priority: 'normal',
+            durationMs: 4200,
+            source: 'tutorial:serve',
+          });
+        } else if (cur === 'serve' && kind === 'serve') {
+          const reward = grantIdempotentReward('tutorial_bosphorus_apprentice_v1', TUTORIAL_REWARD_COINS);
+          setCoins(reward.coins);
+          const nextState: TutorialProgressState = {
+            completed: true,
+            skipped: false,
+            rewardClaimed: true,
+            badgeUnlocked: true,
+          };
+          saveTutorialState(nextState);
+          setTutorialState(nextState);
+          setTutorialStep('done');
+          subtitleManager.show({
+            speakerId: 'spiker',
+            speakerName: 'Rehber',
+            text: `Tebrikler! Boğaz Çırağı rozeti ve +${TUTORIAL_REWARD_COINS} Coin kazanıldı.`,
+            priority: 'high',
+            durationMs: 4500,
+            source: 'tutorial:done',
+          });
+        }
+      },
     });
     engineRef.current = engine;
 
@@ -496,6 +582,9 @@ export default function App() {
           return next;
         });
       }
+      const remoteTheme =
+        myRole !== 'host' && room.tableTheme ? room.tableTheme : null;
+      engineRef.current?.setRemoteTableTheme(remoteTheme);
       engineRef.current?.setOnlineSession(myRole, client, room.currentMatchId ?? null);
       engineRef.current?.setMode('playing');
       setMode('playing');
@@ -529,6 +618,9 @@ export default function App() {
           room.players.filter((p) => p.role === 'spectator').length,
         );
         engineRef.current?.setPartyModifiers(room.partyModifiers ?? DEFAULT_PARTY_MODIFIERS);
+        engineRef.current?.setRemoteTableTheme(
+          role !== 'host' && room.tableTheme ? room.tableTheme : null,
+        );
         if (room.status === 'playing') {
           enterOnlineMatch(room, role, client);
         }
@@ -536,10 +628,14 @@ export default function App() {
       onRoomUpdate: (room, myRole) => {
         setNetRoom(room);
         if (myRole) setNetRole(myRole);
+        const effRole = myRole ?? client.role;
         engineRef.current?.setOnlineSpectators(
           room.players.filter((p) => p.role === 'spectator').length,
         );
         engineRef.current?.setPartyModifiers(room.partyModifiers ?? DEFAULT_PARTY_MODIFIERS);
+        engineRef.current?.setRemoteTableTheme(
+          effRole !== 'host' && room.tableTheme ? room.tableTheme : null,
+        );
       },
       onRoomLeft: () => {
         setNetRoom(null);
@@ -547,6 +643,7 @@ export default function App() {
         setOnlineActive(false);
         setOnlineEmotes([]);
         voiceRef.current?.disable();
+        engineRef.current?.setRemoteTableTheme(null);
         engineRef.current?.setOnlineSession(null, null);
       },
       onPeerLeft: (name) => {
@@ -651,6 +748,19 @@ export default function App() {
     };
   }, []);
 
+  const fetchPublicRoomsHttp = useCallback(async () => {
+    try {
+      const res = await fetch('/api/rooms');
+      if (!res.ok) return;
+      const data = (await res.json()) as { rooms?: NetRoomSummary[] };
+      if (Array.isArray(data.rooms)) {
+        setNetRooms(data.rooms);
+      }
+    } catch {
+      // WebSocket bağlantısı kurulduğunda oda listesi otomatik güncellenir
+    }
+  }, []);
+
   const handleOpenOnline = useCallback(() => {
     setSettingsOpen(false);
     setShopOpen(false);
@@ -658,8 +768,9 @@ export default function App() {
     const client = ensureNetClient();
     client.connect();
     client.requestRoomList();
+    void fetchPublicRoomsHttp();
     setOnlineOpen(true);
-  }, [ensureNetClient]);
+  }, [ensureNetClient, fetchPublicRoomsHttp]);
 
   const handleStartMatch = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
@@ -708,22 +819,131 @@ export default function App() {
     setMode('freeroam');
   }, []);
 
-  const handleOpenEquipmentShop = useCallback((openDrawer = false) => {
-    setSettingsOpen(false);
-    setShopOpen(false);
-    setOnlineOpen(false);
-    setCoins(loadEconomy().coins);
-    setEquipmentState(loadEquipmentState());
-    setDecorationState(loadDecorationState());
-    if (openDrawer) {
-      engineRef.current?.setSideboardDrawerOpen(true);
-    }
-    setEquipShopOpen(true);
-  }, []);
+  const handleOpenEquipmentShop = useCallback(
+    (openDrawer = false, initialTab: 'blades' | 'rubbers' | 'decorations' | 'custom' = 'blades') => {
+      setSettingsOpen(false);
+      setShopOpen(false);
+      setOnlineOpen(false);
+      setCoins(loadEconomy().coins);
+      setEquipmentState(loadEquipmentState());
+      setDecorationState(loadDecorationState());
+      setCustomDesign(loadCustomDesignState());
+      setEquipInitialTab(initialTab);
+      if (openDrawer) {
+        engineRef.current?.setSideboardDrawerOpen(true);
+      }
+      setEquipShopOpen(true);
+    },
+    [],
+  );
 
   const handleCloseEquipmentShop = useCallback(() => {
     setEquipShopOpen(false);
     engineRef.current?.setSideboardDrawerOpen(false);
+  }, []);
+
+  const handleChangeCustomDesign = useCallback(
+    (next: CustomDesignState) => {
+      setCustomDesign(next);
+      saveCustomDesignState(next);
+      engineRef.current?.setCustomDesign(next);
+      if (netClientRef.current && netRole === 'host' && netRoom) {
+        netClientRef.current.setTableTheme({
+          rimColor: next.tableRimColor,
+          monogram: next.tableMonogram,
+          emblem: next.tableEmblem,
+        });
+      }
+    },
+    [netRole, netRoom],
+  );
+
+  const handleTogglePhotoMode = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    if (eng.isPhotoModeActive()) {
+      eng.exitPhotoMode();
+      setPhotoModeOpen(false);
+    } else if (eng.enterPhotoMode()) {
+      setPhotoSettings({ ...DEFAULT_PHOTO_SETTINGS });
+      setPhotoModeOpen(true);
+    }
+  }, []);
+
+  const handleChangePhotoSettings = useCallback((next: PhotoModeSettings) => {
+    setPhotoSettings(next);
+    engineRef.current?.setPhotoModeSettings(next);
+  }, []);
+
+  const handleStartTutorial = useCallback(() => {
+    setTutorialStep('flat_hit');
+    subtitleManager.show({
+      speakerId: 'spiker',
+      speakerName: 'Rehber',
+      text: TUTORIAL_STEPS[0].subtitle,
+      priority: 'normal',
+      durationMs: 4200,
+      source: 'tutorial:flat_hit',
+    });
+    if (modeRef.current !== 'playing') {
+      setSettingsOpen(false);
+      setRound(null);
+      setOnlineActive(false);
+      engineRef.current?.setOnlineSession(null, null);
+      engineRef.current?.unlockAudio();
+      engineRef.current?.setMode('playing');
+      setMode('playing');
+    }
+  }, []);
+
+  const handleAdvanceTutorial = useCallback(() => {
+    const cur = tutorialStepRef.current;
+    if (cur === 'flat_hit') {
+      setTutorialStep('spin_shot');
+      subtitleManager.show({
+        speakerId: 'spiker',
+        speakerName: 'Rehber',
+        text: TUTORIAL_STEPS[1].subtitle,
+        priority: 'normal',
+        durationMs: 4200,
+        source: 'tutorial:spin_shot',
+      });
+    } else if (cur === 'spin_shot') {
+      setTutorialStep('serve');
+      subtitleManager.show({
+        speakerId: 'spiker',
+        speakerName: 'Rehber',
+        text: TUTORIAL_STEPS[2].subtitle,
+        priority: 'normal',
+        durationMs: 4200,
+        source: 'tutorial:serve',
+      });
+    } else if (cur === 'serve') {
+      const reward = grantIdempotentReward('tutorial_bosphorus_apprentice_v1', TUTORIAL_REWARD_COINS);
+      setCoins(reward.coins);
+      const nextState: TutorialProgressState = {
+        completed: true,
+        skipped: false,
+        rewardClaimed: true,
+        badgeUnlocked: true,
+      };
+      saveTutorialState(nextState);
+      setTutorialState(nextState);
+      setTutorialStep('done');
+    }
+  }, []);
+
+  const handleSkipOrCloseTutorial = useCallback(() => {
+    subtitleManager.clear('tutorial');
+    if (tutorialStepRef.current !== 'done') {
+      const nextState: TutorialProgressState = {
+        ...loadTutorialState(),
+        skipped: true,
+      };
+      saveTutorialState(nextState);
+      setTutorialState(nextState);
+    }
+    setTutorialStep(null);
   }, []);
 
   const handleOpenPhone = useCallback((initialTab: PhoneTabId = 'stats') => {
@@ -806,6 +1026,30 @@ export default function App() {
         setAchievementsState(loadAchievements());
         setBracketState(loadBracketState());
         setTrophyOpen(true);
+      } else if (id === 'sliding_door') {
+        const opened = engineRef.current?.toggleSlidingDoor();
+        subtitleManager.show({
+          speakerId: 'player',
+          speakerName: 'Sen',
+          text: opened
+            ? 'Sürgülü kapı açıldı — Boğaz esintisi içeri doluyor!'
+            : 'Sürgülü kapı kapatıldı, salon sessizleşti.',
+          priority: 'low',
+          durationMs: 2600,
+          source: 'pier:door',
+        });
+      } else if (id === 'tea_tray') {
+        engineRef.current?.triggerPierTeaSip();
+        subtitleManager.show({
+          speakerId: 'player',
+          speakerName: 'Sen',
+          text: 'İnce belli bardaktan Boğaz manzarasına karşı bir yudum sıcak çay...',
+          priority: 'normal',
+          durationMs: 3200,
+          source: 'pier:tea',
+        });
+      } else if (id === 'workbench') {
+        handleOpenEquipmentShop(false, 'custom');
       }
     },
     [handleStartMatch, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
@@ -1257,6 +1501,28 @@ export default function App() {
         return;
       }
 
+      if (photoModeOpen) {
+        if (e.code === 'Escape' || e.code === 'KeyP') {
+          e.preventDefault();
+          handleTogglePhotoMode();
+        }
+        return;
+      }
+
+      if (
+        !e.repeat &&
+        e.code === 'KeyP' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !(e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]') &&
+        (cur === 'freeroam' || cur === 'playing' || cur === 'paused')
+      ) {
+        e.preventDefault();
+        handleTogglePhotoMode();
+        return;
+      }
+
       if (cur === 'title') {
         // Hikaye kendi tuşlarını yönetir; odaktaki buton kendi Enter/Space'ini alır
         if (intro) return;
@@ -1271,7 +1537,7 @@ export default function App() {
           handleStartMatch();
         }
       } else if (cur === 'playing' || cur === 'paused') {
-        if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (e.code === 'Escape') {
           e.preventDefault();
           handleTogglePause();
         }
@@ -1309,6 +1575,8 @@ export default function App() {
     bracketOpen,
     trophyOpen,
     settingsOpen,
+    photoModeOpen,
+    handleTogglePhotoMode,
     handleOpenPhone,
     handleClosePhone,
     handleCloseEquipmentShop,
@@ -1380,7 +1648,26 @@ export default function App() {
         />
         )      )}
 
-      {mode === 'freeroam' && !shopOpen && !equipShopOpen && !phoneOpen && (
+      {mode === 'title' &&
+        cutsceneMode === 'none' &&
+        !settingsOpen &&
+        !shopOpen &&
+        !equipShopOpen &&
+        !onlineOpen &&
+        !phoneOpen &&
+        !tutorialState.completed &&
+        !tutorialState.skipped && (
+          <button
+            type="button"
+            onClick={handleStartTutorial}
+            data-ui-interactive="true"
+            className="fixed bottom-4 left-4 z-20 px-3.5 py-2 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-xs font-black shadow-lg border border-amber-200/60 cursor-pointer"
+          >
+            60 sn Hızlı Eğitim · +{TUTORIAL_REWARD_COINS} Coin
+          </button>
+        )}
+
+      {mode === 'freeroam' && !shopOpen && !equipShopOpen && !phoneOpen && !photoModeOpen && (
         <FreeRoamHudOverlay
           nearest={freeRoamNearest}
           pointerLocked={freeRoamLocked}
@@ -1410,7 +1697,7 @@ export default function App() {
         </Suspense>
       )}
 
-      {!trickShotActive && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
+      {!trickShotActive && !photoModeOpen && (mode === 'playing' || mode === 'paused' || mode === 'gameover') && (
         <MatchHudOverlay
           mode={mode}
           opponent={selectedOpponent}
@@ -1559,6 +1846,7 @@ export default function App() {
               engineRef.current?.setArena(nextArenas.selected);
               engineRef.current?.refreshTrophyShelf();
             }}
+            onStartTutorial={handleStartTutorial}
             onClose={() => {
               if (document.activeElement instanceof HTMLElement) {
                 document.activeElement.blur();
@@ -1585,9 +1873,12 @@ export default function App() {
             coins={coins}
             equipment={equipmentState}
             decorations={decorationState}
+            customDesign={customDesign}
+            initialTab={equipInitialTab}
             onBuyOrEquipBlade={handleBuyOrEquipBlade}
             onBuyOrEquipRubber={handleBuyOrEquipRubber}
             onBuyOrToggleDecoration={handleBuyOrToggleDecoration}
+            onChangeCustomDesign={handleChangeCustomDesign}
             onClose={handleCloseEquipmentShop}
           />
         </Suspense>
@@ -1604,13 +1895,25 @@ export default function App() {
             error={netError}
             emotes={onlineEmotes}
             onChangeName={setNetName}
-            onCreateRoom={(score, eq, rm, ws, mods) =>
-              ensureNetClient().createRoom(netName, score, eq, rm, ws, mods)
+            onCreateRoom={(score, eq, rm, ws, mods, opts) =>
+              ensureNetClient().createRoom(netName, score, eq, rm, ws, mods, {
+                isPublic: opts?.isPublic,
+                roomName: opts?.roomName,
+                arenaId: arenaState.selected,
+                tableTheme: {
+                  rimColor: customDesign.tableRimColor,
+                  monogram: customDesign.tableMonogram,
+                  emblem: customDesign.tableEmblem,
+                },
+              })
             }
             onChangeModifiers={(mods) => ensureNetClient().setModifiers(mods)}
             onJoinRoom={(code) => ensureNetClient().joinRoom(code, netName)}
             onQuickMatch={() => ensureNetClient().quickMatch(netName)}
-            onRefreshRooms={() => ensureNetClient().requestRoomList()}
+            onRefreshRooms={() => {
+              ensureNetClient().requestRoomList();
+              void fetchPublicRoomsHttp();
+            }}
             onToggleReady={() => {
               const cur = netRoom?.players.find((p) => p.role === netRole)?.ready ?? false;
               ensureNetClient().setReady(!cur);
@@ -1682,6 +1985,7 @@ export default function App() {
               const nextArenas = loadArenaState();
               const nextEquip = loadEquipmentState();
               const nextDeco = loadDecorationState();
+              const nextDesign = loadCustomDesignState();
               setCharacter(nextChar);
               setDraftCharacter(nextChar);
               setSettings(nextSettings);
@@ -1689,6 +1993,8 @@ export default function App() {
               setArenaState(nextArenas);
               setEquipmentState(nextEquip);
               setDecorationState(nextDeco);
+              setCustomDesign(nextDesign);
+              setTutorialState(loadTutorialState());
               setProfile(loadProfile());
               setTournamentProgress(loadTournament(OPPONENTS.length));
               setTrickShotProgress(loadTrickShotProgress());
@@ -1698,10 +2004,35 @@ export default function App() {
               engineRef.current?.setSettings(nextSettings);
               engineRef.current?.setEquipmentState(nextEquip);
               engineRef.current?.setDecorationState(nextDeco);
+              engineRef.current?.setCustomDesign(nextDesign);
               engineRef.current?.setArena(nextArenas.selected);
               engineRef.current?.refreshTrophyShelf();
             }}
             onClose={handleClosePhone}
+          />
+        </Suspense>
+      )}
+
+      {tutorialStep && !photoModeOpen && (
+        <Suspense fallback={null}>
+          <TutorialOverlay
+            step={tutorialStep}
+            onAdvance={handleAdvanceTutorial}
+            onSkip={handleSkipOrCloseTutorial}
+          />
+        </Suspense>
+      )}
+
+      {photoModeOpen && (
+        <Suspense fallback={null}>
+          <PhotoModeOverlay
+            settings={photoSettings}
+            isOnlineSnapshot={onlineActive}
+            onChange={handleChangePhotoSettings}
+            onCapture={async () =>
+              (await engineRef.current?.capturePhotoPostcard()) ?? false
+            }
+            onClose={handleTogglePhotoMode}
           />
         </Suspense>
       )}

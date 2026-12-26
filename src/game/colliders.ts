@@ -20,7 +20,10 @@ export type InteractableId =
   | 'sideboard'
   | 'sofa'
   | 'tv_radio'
-  | 'trophy_shelf';
+  | 'trophy_shelf'
+  | 'sliding_door'
+  | 'tea_tray'
+  | 'workbench';
 
 export interface InteractablePoint {
   id: InteractableId;
@@ -123,6 +126,108 @@ export const LIVING_ROOM_INTERACTABLES: readonly InteractablePoint[] = [
     radius: 1.35,
   },
 ];
+
+export const SLIDING_DOOR_OPENING = {
+  x: -4.2,
+  minZ: -0.68,
+  maxZ: 0.98,
+} as const;
+
+export const PIER_BOUNDS: RoomBounds = {
+  minX: -6.95,
+  maxX: 4.18,
+  minZ: -5.75,
+  maxZ: 6.18,
+};
+
+/** Glass wall segments blocking passage when the player walks out onto the pier. */
+const LEFT_WALL_NORTH_SEG: Aabb2D = {
+  id: 'glass_wall_left_north',
+  minX: -4.34,
+  maxX: -4.16,
+  minZ: -5.85,
+  maxZ: SLIDING_DOOR_OPENING.minZ + 0.04,
+};
+const LEFT_WALL_SOUTH_SEG: Aabb2D = {
+  id: 'glass_wall_left_south',
+  minX: -4.34,
+  maxX: -4.16,
+  minZ: SLIDING_DOOR_OPENING.maxZ - 0.04,
+  maxZ: 6.25,
+};
+const SLIDING_DOOR_CLOSED_SEG: Aabb2D = {
+  id: 'sliding_door_panel',
+  minX: -4.34,
+  maxX: -4.16,
+  minZ: SLIDING_DOOR_OPENING.minZ,
+  maxZ: SLIDING_DOOR_OPENING.maxZ,
+};
+const PIER_NORTH_RAIL: Aabb2D = {
+  id: 'pier_rail_north',
+  minX: -7.2,
+  maxX: -4.16,
+  minZ: -2.05,
+  maxZ: -1.78,
+};
+const PIER_SOUTH_RAIL: Aabb2D = {
+  id: 'pier_rail_south',
+  minX: -7.2,
+  maxX: -4.16,
+  minZ: 2.08,
+  maxZ: 2.35,
+};
+const PIER_TEA_TABLE_BOX: Aabb2D = {
+  id: 'pier_tea_table',
+  minX: -6.32,
+  maxX: -5.48,
+  minZ: 0.92,
+  maxZ: 1.78,
+};
+
+export function getLivingRoomColliders(doorOpen: boolean): readonly Aabb2D[] {
+  const base: Aabb2D[] = [
+    ...LIVING_ROOM_COLLIDERS,
+    LEFT_WALL_NORTH_SEG,
+    LEFT_WALL_SOUTH_SEG,
+    PIER_NORTH_RAIL,
+    PIER_SOUTH_RAIL,
+    PIER_TEA_TABLE_BOX,
+  ];
+  if (!doorOpen) {
+    base.push(SLIDING_DOOR_CLOSED_SEG);
+  }
+  return base;
+}
+
+export function getLivingRoomInteractables(doorOpen: boolean): readonly InteractablePoint[] {
+  return [
+    ...LIVING_ROOM_INTERACTABLES,
+    {
+      id: 'sliding_door',
+      label: 'Sürgülü Cam Kapı',
+      actionHint: doorOpen ? 'Kapıyı Kapat' : 'İskeleye Çık (Aç)',
+      x: -3.95,
+      z: 0.15,
+      radius: 1.45,
+    },
+    {
+      id: 'tea_tray',
+      label: 'Boğaz Çay Tepsisi',
+      actionHint: 'Bir Yudum Çay İç',
+      x: -5.75,
+      z: 1.15,
+      radius: 1.45,
+    },
+    {
+      id: 'workbench',
+      label: 'Raket & Masa Atölyesi',
+      actionHint: 'Özel Tasarımı Aç',
+      x: 3.15,
+      z: -0.15,
+      radius: 1.35,
+    },
+  ];
+}
 
 function resolveCircleVsAabb(
   x: number,

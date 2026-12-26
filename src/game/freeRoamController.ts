@@ -72,6 +72,7 @@ export function stepFreeRoamState(
   dt: number,
   colliders: readonly Aabb2D[] = LIVING_ROOM_COLLIDERS,
   bounds: RoomBounds = LIVING_ROOM_BOUNDS,
+  interactables: readonly InteractablePoint[] = LIVING_ROOM_INTERACTABLES,
 ): FreeRoamState {
   const safeDt = Math.max(0, Math.min(0.1, dt));
   let fwd = input.forward;
@@ -106,6 +107,6 @@ export function stepFreeRoamState(
   state.eyeHeight = FREE_ROAM_EYE_HEIGHT + (bobAmp > 0 ? Math.sin(state.bobTime) * bobAmp : 0);
   state.isMoving = isMoving;
   state.isSprinting = isMoving && input.sprint;
-  state.nearest = findNearestInteractable(state.x, state.z, LIVING_ROOM_INTERACTABLES);
+  state.nearest = findNearestInteractable(state.x, state.z, interactables);
   return state;
 }

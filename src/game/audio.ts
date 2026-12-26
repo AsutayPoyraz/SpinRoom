@@ -22,6 +22,7 @@ import { fetchAsset, optionalAssetExists, reportAssetError } from './assetErrors
 import type { CustomSfxKey, CustomVoiceMeta, SpeechMode } from './types';
 import { OPPONENT_EXTRA_LINES } from './data';
 import { resolveFolderClipSubtitle } from './speechLines';
+import { SpatialAudioRig, type FloorSurface, type Vec3Like } from './spatialAudio';
 
 export interface VoiceOptionInfo {
   uri: string;
@@ -297,8 +298,10 @@ export class TableTennisAudio {
     if (!enabled) {
       this.stopSpeech();
       this.stopOutdoorAmbience();
-    } else if (this.outdoorAmbienceWant) {
-      this.setOutdoorAmbience(true);
+      this.stopBosphorusAmbience();
+    } else {
+      if (this.outdoorAmbienceWant) this.setOutdoorAmbience(true);
+      if (this.bosphorusAmbienceWant) this.setBosphorusAmbience(true, this.bosphorusOpenFactor);
     }
   }
 
@@ -670,6 +673,7 @@ export class TableTennisAudio {
     rate: number = 1,
     useReverb = true,
     isSfx = false,
+    worldPos?: Vec3Like,
   ): AudioBufferSourceNode | null {
     if (!this.ctx || !this.masterGain) return null;
     const src = this.ctx.createBufferSource();
@@ -678,10 +682,36 @@ export class TableTennisAudio {
     const g = this.ctx.createGain();
     g.gain.value = gainVal;
     src.connect(g);
-    g.connect(isSfx && this.sfxGain ? this.sfxGain : this.masterGain);
+    const spatialOut = worldPos ? this.ensureSpatialRig()?.acquireOutput(worldPos) : null;
+    g.connect(spatialOut ?? (isSfx && this.sfxGain ? this.sfxGain : this.masterGain));
     if (useReverb && this.reverbNode) g.connect(this.reverbNode);
     src.start();
     return src;
+  }
+
+  private spatialRig: SpatialAudioRig | null = null;
+
+  private ensureSpatialRig(): SpatialAudioRig | null {
+    const ctx = this.getCtx();
+    if (!ctx || !this.masterGain) return null;
+    if (!this.spatialRig) {
+      this.spatialRig = new SpatialAudioRig(ctx, this.sfxGain ?? this.masterGain);
+    }
+    return this.spatialRig;
+  }
+
+  public syncListener(pos: Vec3Like, forward: Vec3Like, up: Vec3Like): void {
+    const rig = this.ensureSpatialRig();
+    if (rig) rig.syncListener(pos, forward, up);
+  }
+
+  private getSfxTarget(worldPos?: Vec3Like): AudioNode | null {
+    if (!this.ctx || !this.masterGain) return null;
+    if (worldPos) {
+      const rig = this.ensureSpatialRig();
+      if (rig) return rig.acquireOutput(worldPos);
+    }
+    return this.sfxGain ?? this.masterGain;
   }
 
   private fireFilteredBurst(
@@ -691,8 +721,10 @@ export class TableTennisAudio {
     gainPeak: number,
     filterType: BiquadFilterType,
     useReverb: boolean,
+    worldPos?: Vec3Like,
   ): void {
-    if (!this.ctx || !this.noiseBuffer || !this.masterGain) return;
+    const target = this.getSfxTarget(worldPos);
+    if (!this.ctx || !this.noiseBuffer || !target) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -709,14 +741,19 @@ export class TableTennisAudio {
 
     src.connect(filter);
     filter.connect(g);
-    g.connect(this.sfxGain ?? this.masterGain);
+    g.connect(target);
     if (useReverb && this.reverbNode) g.connect(this.reverbNode);
 
     src.start(now);
     src.stop(now + duration + 0.008);
   }
 
-  public playRacketHit(intensity: number = 0.75, isOpponent: boolean = false, spinAmount: number = 0): void {
+  public playRacketHit(
+    intensity: number = 0.75,
+    isOpponent: boolean = false,
+    spinAmount: number = 0,
+    worldPos?: Vec3Like,
+  ): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
@@ -725,13 +762,13 @@ export class TableTennisAudio {
     const jitter = (0.94 + Math.random() * 0.12) * spinFactor;
     const real = this.sfxBuffers.paddle_hit;
     if (real) {
-      this.playBuffer(real, 0.55 * clamped, jitter * (isOpponent ? 0.96 : 1.0), true, true);
+      this.playBuffer(real, 0.55 * clamped, jitter * (isOpponent ? 0.96 : 1.0), true, true, worldPos);
       return;
     }
 
-    this.fireFilteredBurst((isOpponent ? 560 : 650) * jitter, 4.8, 0.036, 0.34 * clamped, 'bandpass', true);
-    this.fireFilteredBurst((isOpponent ? 1820 : 2100) * jitter, 3.2, 0.018, 0.28 * clamped, 'bandpass', true);
-    this.fireFilteredBurst(240 * jitter, 1.4, 0.04, 0.16 * clamped, 'lowpass', false);
+    this.fireFilteredBurst((isOpponent ? 560 : 650) * jitter, 4.8, 0.036, 0.34 * clamped, 'bandpass', true, worldPos);
+    this.fireFilteredBurst((isOpponent ? 1820 : 2100) * jitter, 3.2, 0.018, 0.28 * clamped, 'bandpass', true, worldPos);
+    this.fireFilteredBurst(240 * jitter, 1.4, 0.04, 0.16 * clamped, 'lowpass', false, worldPos);
   }
 
   public playJuggle(count: number): void {
@@ -741,7 +778,11 @@ export class TableTennisAudio {
     this.fireFilteredBurst(210 * pitch, 1.4, 0.05, 0.18, 'lowpass', false);
   }
 
-  public playTableBounce(intensity: number = 0.72, spinAmount: number = 0): void {
+  public playTableBounce(
+    intensity: number = 0.72,
+    spinAmount: number = 0,
+    worldPos?: Vec3Like,
+  ): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
@@ -750,23 +791,23 @@ export class TableTennisAudio {
     const jitter = (0.95 + Math.random() * 0.1) * spinShift;
     const real = this.sfxBuffers.table_hit;
     if (real) {
-      this.playBuffer(real, 0.5 * clamped, jitter, true, true);
+      this.playBuffer(real, 0.5 * clamped, jitter, true, true, worldPos);
       return;
     }
 
-    this.fireFilteredBurst(1220 * jitter, 9.5, 0.022, 0.36 * clamped, 'bandpass', true);
-    this.fireFilteredBurst(2680 * jitter, 7.2, 0.014, 0.22 * clamped, 'bandpass', true);
-    this.fireFilteredBurst(4600 * jitter, 1.8, 0.008, 0.1 * clamped, 'highpass', false);
+    this.fireFilteredBurst(1220 * jitter, 9.5, 0.022, 0.36 * clamped, 'bandpass', true, worldPos);
+    this.fireFilteredBurst(2680 * jitter, 7.2, 0.014, 0.22 * clamped, 'bandpass', true, worldPos);
+    this.fireFilteredBurst(4600 * jitter, 1.8, 0.008, 0.1 * clamped, 'highpass', false, worldPos);
   }
 
-  public playFloorBounce(intensity: number = 0.55): void {
+  public playFloorBounce(intensity: number = 0.55, worldPos?: Vec3Like): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
     const clamped = Math.max(0.15, Math.min(0.85, intensity));
     const real = this.sfxBuffers.floor_bounce;
     if (real) {
-      this.playBuffer(real, 0.45 * clamped, 0.95 + Math.random() * 0.1, true, true);
+      this.playBuffer(real, 0.45 * clamped, 0.95 + Math.random() * 0.1, true, true, worldPos);
       return;
     }
 
@@ -790,18 +831,18 @@ export class TableTennisAudio {
     this.fireFilteredBurst(600, 0.7, 0.35, 0.06, 'bandpass', false);
   }
 
-  public playNetTouch(): void {
+  public playNetTouch(worldPos?: Vec3Like): void {
     const ctx = this.getCtx();
     if (!ctx) return;
 
     const real = this.sfxBuffers.net_hit;
     if (real) {
-      this.playBuffer(real, 0.45, 0.96 + Math.random() * 0.08, true, true);
+      this.playBuffer(real, 0.45, 0.96 + Math.random() * 0.08, true, true, worldPos);
       return;
     }
 
-    this.fireFilteredBurst(920, 1.1, 0.055, 0.16, 'lowpass', false);
-    this.fireFilteredBurst(2400, 1.8, 0.032, 0.07, 'bandpass', false);
+    this.fireFilteredBurst(920, 1.1, 0.055, 0.16, 'lowpass', false, worldPos);
+    this.fireFilteredBurst(2400, 1.8, 0.032, 0.07, 'bandpass', false, worldPos);
   }
 
   public playPointChime(playerWon: boolean): void {
@@ -1135,7 +1176,7 @@ export class TableTennisAudio {
     }
   }
 
-  public playDrawerSlide(opening: boolean): void {
+  public playDrawerSlide(opening: boolean, worldPos?: Vec3Like): void {
     if (!this.sfxEnabled) return;
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
@@ -1167,11 +1208,103 @@ export class TableTennisAudio {
       gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain ?? ctx.destination);
+      gain.connect(this.getSfxTarget(worldPos) ?? ctx.destination);
       src.start(now);
       src.stop(now + dur + 0.02);
     } catch {
       // ignore audio error
+    }
+  }
+
+  public playFootstep(surface: FloorSurface, intensity = 0.7): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const clamped = Math.max(0.2, Math.min(1.2, intensity));
+    const jitter = 0.9 + Math.random() * 0.2;
+    if (surface === 'parquet') {
+      // Warm walnut herringbone heel tap
+      this.fireFilteredBurst(290 * jitter, 2.8, 0.045, 0.14 * clamped, 'bandpass', true);
+      this.fireFilteredBurst(140 * jitter, 1.5, 0.055, 0.1 * clamped, 'lowpass', false);
+    } else if (surface === 'rug') {
+      // Soft muffled woven rug brush
+      this.fireFilteredBurst(180 * jitter, 1.2, 0.065, 0.06 * clamped, 'lowpass', false);
+    } else {
+      // Exterior wooden pier / stone terrace deck hollow thud
+      this.fireFilteredBurst(220 * jitter, 3.6, 0.058, 0.16 * clamped, 'bandpass', false);
+      this.fireFilteredBurst(780 * jitter, 1.8, 0.028, 0.05 * clamped, 'bandpass', false);
+    }
+  }
+
+  public playSlidingDoor(opening: boolean, worldPos?: Vec3Like): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const dur = 0.62;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.12 * white) / 1.12;
+        const env = Math.sin((i / len) * Math.PI);
+        data[i] = last * env * 2.2;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(opening ? 620 : 520, now);
+      filter.frequency.linearRampToValueAtTime(opening ? 940 : 410, now + dur);
+      filter.Q.value = 2.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.getSfxTarget(worldPos) ?? ctx.destination);
+      src.start(now);
+      src.stop(now + dur + 0.02);
+    } catch {
+      // ignore
+    }
+  }
+
+  public playFerryHorn(worldPos?: Vec3Like): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const target = this.getSfxTarget(worldPos) ?? ctx.destination;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      // Muffle distant ferry horn when sliding door is closed
+      const cutoff = 480 + this.bosphorusOpenFactor * 1400;
+      filter.frequency.setValueAtTime(cutoff, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.048, now + 0.22);
+      gain.gain.setValueAtTime(0.045, now + 1.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.85);
+      filter.connect(gain);
+      gain.connect(target);
+
+      for (const freq of [130.8, 164.8, 196.0]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.linearRampToValueAtTime(freq * 0.992, now + 1.85);
+        osc.connect(filter);
+        osc.start(now);
+        osc.stop(now + 1.9);
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -1244,9 +1377,113 @@ export class TableTennisAudio {
     }
   }
 
+  private bosphorusAmbienceWant = false;
+  private bosphorusOpenFactor = 0;
+  private bosphorusSrc: AudioBufferSourceNode | null = null;
+  private bosphorusFilter: BiquadFilterNode | null = null;
+  private bosphorusGain: GainNode | null = null;
+
+  /**
+   * Bosphorus wind + gentle lapping waves loop with dynamic lowpass muffling.
+   * openFactor01 = 0 (inside, sliding door closed -> ~520 Hz muffled)
+   * openFactor01 = 1 (door open / outside on pier -> ~18500 Hz full crispness)
+   */
+  public setBosphorusAmbience(active: boolean, openFactor01 = 0): void {
+    this.bosphorusAmbienceWant = active;
+    const clampedOpen = Math.max(0, Math.min(1, openFactor01));
+    this.bosphorusOpenFactor = clampedOpen;
+
+    if (!active || !this.sfxEnabled) {
+      this.stopBosphorusAmbience();
+      return;
+    }
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+
+    const cutoff = 520 + clampedOpen * (18500 - 520);
+    const targetGain = 0.018 + clampedOpen * 0.036;
+
+    if (this.bosphorusSrc && this.bosphorusFilter && this.bosphorusGain) {
+      const now = ctx.currentTime;
+      this.bosphorusFilter.frequency.cancelScheduledValues(now);
+      this.bosphorusFilter.frequency.setValueAtTime(this.bosphorusFilter.frequency.value, now);
+      this.bosphorusFilter.frequency.linearRampToValueAtTime(cutoff, now + 0.35);
+      this.bosphorusGain.gain.setTargetAtTime(targetGain, now, 0.25);
+      return;
+    }
+
+    try {
+      const len = ctx.sampleRate * 3;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.03 * white) / 1.03;
+        // Soft periodic Bosphorus sea wave swell
+        const wave = 0.68 + 0.32 * Math.sin((i / len) * Math.PI * 2 * 1.0);
+        data[i] = last * wave * 2.4;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      filter.Q.value = 0.7;
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0001;
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      src.start();
+      gain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.5);
+
+      this.bosphorusSrc = src;
+      this.bosphorusFilter = filter;
+      this.bosphorusGain = gain;
+    } catch {
+      // browser audio policy
+    }
+  }
+
+  private stopBosphorusAmbience(): void {
+    if (this.bosphorusSrc) {
+      try {
+        this.bosphorusSrc.stop();
+        this.bosphorusSrc.disconnect();
+      } catch {
+        // already stopped
+      }
+      this.bosphorusSrc = null;
+    }
+    if (this.bosphorusFilter) {
+      try {
+        this.bosphorusFilter.disconnect();
+      } catch {
+        // ignore
+      }
+      this.bosphorusFilter = null;
+    }
+    if (this.bosphorusGain) {
+      try {
+        this.bosphorusGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.bosphorusGain = null;
+    }
+  }
+
   public dispose(): void {
     this.stopSpeech();
     this.stopOutdoorAmbience();
+    this.stopBosphorusAmbience();
+    this.spatialRig?.dispose();
+    this.spatialRig = null;
     this.clearSfxTimers();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window && this.boundVoicesChanged) {
       window.speechSynthesis.removeEventListener?.('voiceschanged', this.boundVoicesChanged);

@@ -12,6 +12,7 @@ import {
   type ServerToClientMessage,
 } from './networkTypes';
 import type { PartyModifiers } from './partyModifiers';
+import type { NetTableCustomTheme } from './customDesign';
 
 export interface NetClientHandlers {
   onConnectionChange?: (connected: boolean) => void;
@@ -221,6 +222,12 @@ export class SpinRoomNetClient {
     ruleMode: 'casual' | 'official' = 'casual',
     winnerStays = true,
     partyModifiers?: PartyModifiers,
+    opts?: {
+      isPublic?: boolean;
+      roomName?: string;
+      arenaId?: string;
+      tableTheme?: NetTableCustomTheme;
+    },
   ): void {
     this.send({
       type: 'room:create',
@@ -230,7 +237,15 @@ export class SpinRoomNetClient {
       ruleMode,
       winnerStays,
       ...(partyModifiers ? { partyModifiers } : {}),
+      ...(opts?.isPublic !== undefined ? { isPublic: opts.isPublic } : {}),
+      ...(opts?.roomName ? { roomName: opts.roomName } : {}),
+      ...(opts?.arenaId ? { arenaId: opts.arenaId } : {}),
+      ...(opts?.tableTheme ? { tableTheme: opts.tableTheme } : {}),
     });
+  }
+
+  public setTableTheme(tableTheme: NetTableCustomTheme): void {
+    this.send({ type: 'room:table_theme', tableTheme });
   }
 
   public setModifiers(modifiers: PartyModifiers): void {

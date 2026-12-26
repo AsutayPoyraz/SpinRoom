@@ -280,6 +280,8 @@ export class CutsceneStage {
       a.root.rotation.set(0, -Math.PI / 2, 0);
       a.setRacketVisible(false);
       a.setPoseSeated(i * 1.2, i, false);
+      a.resetFaceSpeech?.();
+      a.setIdleProp?.('none', 0);
       a.setTalking(false, 0);
     });
     const p = this.actors.player;
@@ -287,6 +289,8 @@ export class CutsceneStage {
     p.root.rotation.set(0, PLAYER_CHAIR_YAW, 0);
     p.setRacketVisible(false);
     p.setPoseSeated(0.6, 3, false);
+    p.resetFaceSpeech?.();
+    p.setIdleProp?.('none', 0);
     p.setTalking(false, 0);
     this.hooks.accentChairGroup?.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
     this.hooks.setDrawerOpen?.(0);
@@ -379,7 +383,12 @@ export class CutsceneStage {
         g.dt = safeDt;
 
         a.setPoseSeated(now + i * 0.9, i, g);
-        a.setTalking(isSpk, now);
+        a.setIdleProp?.('none', 0);
+        if (a.updateFace) {
+          a.updateFace({ dt: safeDt, time: now, speaking: isSpk, mood: isSpk ? mood : 'neutral' });
+        } else {
+          a.setTalking(isSpk, now);
+        }
       });
 
       const p = this.actors.player;
@@ -395,7 +404,12 @@ export class CutsceneStage {
       pg.listenerAttention = speaker && !playerSpk ? 0.85 : 0.2;
       pg.dt = safeDt;
       p.setPoseSeated(now + 2.1, 3, pg);
-      p.setTalking(playerSpk, now);
+      p.setIdleProp?.('none', 0);
+      if (p.updateFace) {
+        p.updateFace({ dt: safeDt, time: now, speaking: playerSpk, mood: playerSpk ? mood : 'neutral' });
+      } else {
+        p.setTalking(playerSpk, now);
+      }
 
       if (phase === 'INTRO_SEATING') {
         const k = THREE.MathUtils.smoothstep(this.t / SEATING_END, 0, 1);
@@ -556,7 +570,12 @@ export class CutsceneStage {
       g.dt = safeDt;
 
       a.setPoseSeated(now + i * 0.9, i, g);
-      a.setTalking(false, 0);
+      a.setIdleProp?.('none', 0);
+      if (a.updateFace) {
+        a.updateFace({ dt: safeDt, time: now, speaking: false, mood: ack ? 'agree' : 'neutral' });
+      } else {
+        a.setTalking(false, 0);
+      }
     });
     const p = this.actors.player;
     p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
@@ -569,6 +588,8 @@ export class CutsceneStage {
     pg.listenerAttention = 0.2;
     pg.dt = safeDt;
     p.setPoseSeated(now + 1.4, 3, pg);
+    p.setIdleProp?.('none', 0);
+    p.updateFace?.({ dt: safeDt, time: now, speaking: false, mood: 'neutral' });
 
     const selZ = SOFA_SEATS[this.selected][1];
     camPos.set(0.15, 1.48, selZ + 1.35);
@@ -591,7 +612,18 @@ export class CutsceneStage {
       g.listenerAttention = 0.2;
       g.dt = safeDt;
       a.setPoseSeated(now + i * 0.9, i, g);
-      a.setTalking(false, 0);
+      // Subtle occasional tea sip during long sofa idle
+      const sipCycle = (now + i * 6.5) % 20;
+      if (sipCycle >= 14 && sipCycle <= 17.5) {
+        a.setIdleProp?.('tea', (sipCycle - 14) / 3.5);
+      } else {
+        a.setIdleProp?.('none', 0);
+      }
+      if (a.updateFace) {
+        a.updateFace({ dt: safeDt, time: now, speaking: false, mood: 'neutral' });
+      } else {
+        a.setTalking(false, 0);
+      }
     });
     this.actors.player.root.visible = false;
   }

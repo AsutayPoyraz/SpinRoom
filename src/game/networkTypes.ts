@@ -1,5 +1,6 @@
 import type { Side } from './types.ts';
 import { sanitizePartyModifiers, type PartyModifiers } from './partyModifiers.ts';
+import { sanitizeLabelText, sanitizeTableTheme, type NetTableCustomTheme } from './customDesign.ts';
 
 export const WS_PATH = '/ws';
 export const MAX_MSG_BYTES = 16384;
@@ -40,7 +41,10 @@ export interface NetPlayerInfo {
 
 export interface NetRoomSummary {
   code: string;
+  roomName?: string;
   hostName: string;
+  arenaId?: string;
+  isPublic?: boolean;
   targetScore: number;
   equalRackets?: boolean;
   ruleMode?: 'casual' | 'official';
@@ -53,6 +57,10 @@ export interface NetRoomSummary {
 
 export interface NetRoomState {
   code: string;
+  roomName?: string;
+  arenaId?: string;
+  isPublic?: boolean;
+  tableTheme?: NetTableCustomTheme;
   targetScore: number;
   equalRackets?: boolean;
   ruleMode?: 'casual' | 'official';
@@ -108,6 +116,10 @@ export type ClientToServerMessage =
   | {
       type: 'room:create';
       name: string;
+      roomName?: string;
+      arenaId?: string;
+      isPublic?: boolean;
+      tableTheme?: NetTableCustomTheme;
       targetScore: number;
       equalRackets?: boolean;
       ruleMode?: 'casual' | 'official';
@@ -120,6 +132,7 @@ export type ClientToServerMessage =
   | { type: 'room:list' }
   | { type: 'room:ready'; ready: boolean }
   | { type: 'room:modifiers'; modifiers: PartyModifiers }
+  | { type: 'room:table_theme'; tableTheme: NetTableCustomTheme }
   | { type: 'room:start' }
   | { type: 'room:emote'; slot: EmoteSlot }
   | { type: 'match:paddle'; payload: NetPaddlePayload }
@@ -181,14 +194,34 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
   const msg = raw as Record<string, unknown>;
   switch (msg.type) {
     case 'room:create': {
+      const safeName = sanitizePlayerName(msg.name);
+      const allowedArenas = new Set([
+        'living_room',
+        'rooftop_night',
+        'neon_loft',
+        'sunny_park',
+      ]);
       const base: Extract<ClientToServerMessage, { type: 'room:create' }> = {
         type: 'room:create',
-        name: sanitizePlayerName(msg.name),
+        name: safeName,
         targetScore: clampTargetScoreNet(msg.targetScore),
         equalRackets: Boolean(msg.equalRackets),
         ruleMode: msg.ruleMode === 'official' ? 'official' : 'casual',
         winnerStays: msg.winnerStays === undefined ? true : Boolean(msg.winnerStays),
       };
+      if (msg.roomName !== undefined) {
+        const roomName = sanitizeLabelText(msg.roomName, 28);
+        if (roomName) base.roomName = roomName;
+      }
+      if (typeof msg.arenaId === 'string' && allowedArenas.has(msg.arenaId)) {
+        base.arenaId = msg.arenaId;
+      }
+      if (msg.isPublic !== undefined) {
+        base.isPublic = Boolean(msg.isPublic);
+      }
+      if (msg.tableTheme !== undefined) {
+        base.tableTheme = sanitizeTableTheme(msg.tableTheme);
+      }
       if (msg.partyModifiers !== undefined) {
         base.partyModifiers = sanitizePartyModifiers(msg.partyModifiers);
       }
@@ -216,6 +249,8 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
       return { type: 'room:ready', ready: Boolean(msg.ready) };
     case 'room:modifiers':
       return { type: 'room:modifiers', modifiers: sanitizePartyModifiers(msg.modifiers) };
+    case 'room:table_theme':
+      return { type: 'room:table_theme', tableTheme: sanitizeTableTheme(msg.tableTheme) };
     case 'room:start':
       return { type: 'room:start' };
     case 'room:emote': {

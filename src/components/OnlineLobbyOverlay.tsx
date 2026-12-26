@@ -33,6 +33,7 @@ interface OnlineLobbyOverlayProps {
     ruleMode: 'casual' | 'official',
     winnerStays: boolean,
     partyModifiers: PartyModifiers,
+    opts?: { isPublic?: boolean; roomName?: string },
   ) => void;
   onChangeModifiers?: (modifiers: PartyModifiers) => void;
   onJoinRoom: (code: string) => void;
@@ -81,8 +82,17 @@ export function OnlineLobbyOverlay({
   const [equalRackets, setEqualRackets] = useState(false);
   const [ruleMode, setRuleMode] = useState<'casual' | 'official'>('casual');
   const [winnerStays, setWinnerStays] = useState(true);
+  const [isPublicRoom, setIsPublicRoom] = useState(true);
+  const [roomNameDraft, setRoomNameDraft] = useState('');
   const [draftModifiers, setDraftModifiers] = useState<PartyModifiers>({ ...DEFAULT_PARTY_MODIFIERS });
   const [copied, setCopied] = useState(false);
+
+  const ARENA_LABELS: Record<string, string> = {
+    living_room: 'Boğaz Yalısı',
+    rooftop_night: 'Gece Terası',
+    neon_loft: 'Retro Loft',
+    sunny_park: 'Bahçe',
+  };
 
   const me = currentRoom?.players.find((p) => p.role === role);
   const guest = currentRoom?.players.find((p) => p.role === 'guest');
@@ -230,6 +240,38 @@ export function OnlineLobbyOverlay({
                   />
                   <span>Kazanan Kalır Rotasyonu</span>
                 </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsPublicRoom(true)}
+                    className={`flex-1 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      isPublicRoom
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-white/10 text-white/75'
+                    }`}
+                  >
+                    Açık Oda
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsPublicRoom(false)}
+                    className={`flex-1 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                      !isPublicRoom
+                        ? 'bg-slate-200 text-slate-950'
+                        : 'bg-white/10 text-white/75'
+                    }`}
+                  >
+                    Özel (Kodla)
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  maxLength={28}
+                  value={roomNameDraft}
+                  onChange={(e) => setRoomNameDraft(e.target.value)}
+                  placeholder="Oda adı (isteğe bağlı)"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white outline-none focus:ring-2 focus:ring-sky-400"
+                />
                 <button
                   type="button"
                   disabled={!connected}
@@ -240,6 +282,10 @@ export function OnlineLobbyOverlay({
                       ruleMode,
                       winnerStays,
                       draftModifiers,
+                      {
+                        isPublic: isPublicRoom,
+                        roomName: roomNameDraft.trim() || undefined,
+                      },
                     )
                   }
                   className="w-full py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-sm font-bold cursor-pointer"
@@ -306,23 +352,21 @@ export function OnlineLobbyOverlay({
                       className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/5 border border-white/10"
                     >
                       <div className="min-w-0">
-                        <div className="text-sm font-bold truncate">
-                          {r.hostName}
+                        <div className="text-sm font-bold truncate flex items-center gap-1.5">
+                          <span className="truncate">{r.roomName || r.hostName}</span>
                           {r.status === 'playing' && (
-                            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
                               Canlı
                             </span>
                           )}
                         </div>
                         <div className="text-[11px] text-white/65 tabular-nums">
-                          Kod: {r.code} · Hedef: {r.targetScore}
+                          {r.hostName} · {ARENA_LABELS[r.arenaId ?? 'living_room'] ?? 'Boğaz Yalısı'} · Hedef: {r.targetScore}
                           {r.ruleMode === 'official' ? ' · Resmi' : ' · Rahat'}
-                          {r.equalRackets ? ' · Eşit Raket' : ''}
-                          {r.winnerStays ? ' · Kazanan Kalır' : ''}
                           {r.partyModifiers && countActivePartyModifiers(r.partyModifiers) > 0
                             ? ` · Party (${countActivePartyModifiers(r.partyModifiers)})`
-                            : ''} · {r.playerCount}/
-                          {r.maxPlayers ?? 4}
+                            : ' · 1v1'} · {r.playerCount}/{r.maxPlayers ?? 4}
+                          {rttMs !== null ? ` · Gecikme: ${rttMs}ms` : ''}
                         </div>
                       </div>
                       <button

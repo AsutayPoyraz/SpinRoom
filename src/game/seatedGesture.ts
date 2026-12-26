@@ -5,7 +5,8 @@ export type GestureMood =
   | 'excited'
   | 'agree'
   | 'laugh'
-  | 'thinking';
+  | 'thinking'
+  | 'frustrated';
 
 export interface LimbRot {
   x: number;

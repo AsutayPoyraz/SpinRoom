@@ -13,6 +13,7 @@ import {
   type SeatedGestureInput,
   type SeatedPoseSpec,
 } from './seatedGesture';
+import { createFacialAnimator, type FacialExpressionState } from './facialAnimator';
 
 export interface ArticulatedCharacter {
   root: THREE.Group; // named 'characterRoot', y = 0, rotation.x === 0 ALWAYS
@@ -63,6 +64,16 @@ export interface ArticulatedCharacter {
   setRacketVisible: (visible: boolean) => void;
   setLookTarget: (worldX: number, worldY: number, worldZ: number, blend: number) => void;
   setTalking: (talking: boolean, time: number) => void;
+  setExpression?: (mood: FacialExpressionState, durationSec?: number) => void;
+  updateFace?: (params: {
+    dt: number;
+    time: number;
+    speaking: boolean;
+    mood?: FacialExpressionState;
+    voiceEnergy?: number;
+  }) => void;
+  resetFaceSpeech?: () => void;
+  setIdleProp?: (prop: 'none' | 'towel' | 'tea', progress?: number) => void;
   dispose: () => void;
 }
 
@@ -1003,9 +1014,9 @@ export function createArticulatedCharacter(
   earR.receiveShadow = true;
   head.add(earL, earR);
 
-  // Mouth talk animation glint
+  // Mouth talk animation & expression overlay
   const mouthAnim = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.028, 0.009)),
+    trackGeo(new THREE.PlaneGeometry(0.03, 0.011)),
     trackMat(
       new THREE.MeshBasicMaterial({
         color: '#2d1412',
@@ -1014,8 +1025,144 @@ export function createArticulatedCharacter(
       }),
     ),
   );
+  mouthAnim.name = 'mouthAnim';
   mouthAnim.position.set(0, 0.056, 0.091);
   head.add(mouthAnim);
+
+  // Subtle curved smile/frown line overlay right over lips
+  const mouthCurveGeo = trackGeo(new THREE.TorusGeometry(0.015, 0.0014, 6, 16, Math.PI * 0.72));
+  const mouthCurveMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#4a1e1a',
+      transparent: true,
+      opacity: 0.42,
+    }),
+  );
+  const mouthCurve = new THREE.Mesh(mouthCurveGeo, mouthCurveMat);
+  mouthCurve.name = 'mouthCurve';
+  mouthCurve.position.set(0, 0.057, 0.0915);
+  mouthCurve.rotation.z = Math.PI * 1.14;
+  head.add(mouthCurve);
+
+  // Lightweight 3D eyelids, pupils (gaze tracking), and eyebrows (mood)
+  // Positioned flush inside eye sockets and safely behind glasses (glasses z = 0.096)
+  const browMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(initial.sac_rengi).multiplyScalar(0.85),
+      roughness: 0.85,
+      metalness: 0.0,
+    }),
+  );
+  const browGeo = trackGeo(new THREE.BoxGeometry(0.025, 0.0042, 0.004));
+  const leftBrow = new THREE.Mesh(browGeo, browMat);
+  leftBrow.name = 'leftBrow';
+  leftBrow.position.set(-0.033, 0.145, 0.086);
+  leftBrow.rotation.y = -0.26;
+  const rightBrow = new THREE.Mesh(browGeo, browMat);
+  rightBrow.name = 'rightBrow';
+  rightBrow.position.set(0.033, 0.145, 0.086);
+  rightBrow.rotation.y = 0.26;
+  head.add(leftBrow, rightBrow);
+
+  const eyelidGeo = trackGeo(new THREE.BoxGeometry(0.026, 0.012, 0.0035));
+  const leftEyelid = new THREE.Mesh(eyelidGeo, skinMat);
+  leftEyelid.name = 'leftEyelid';
+  leftEyelid.position.set(-0.0355, 0.132, 0.0858);
+  leftEyelid.rotation.y = -0.28;
+  leftEyelid.scale.y = 0.02;
+  leftEyelid.visible = false;
+  const rightEyelid = new THREE.Mesh(eyelidGeo, skinMat);
+  rightEyelid.name = 'rightEyelid';
+  rightEyelid.position.set(0.0355, 0.132, 0.0858);
+  rightEyelid.rotation.y = 0.28;
+  rightEyelid.scale.y = 0.02;
+  rightEyelid.visible = false;
+  head.add(leftEyelid, rightEyelid);
+
+  // Glossy eye pupil/iris accents for damped gaze tracking within eye sockets
+  const irisMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(initial.goz_rengi),
+    }),
+  );
+  const pupilMat = trackMat(new THREE.MeshBasicMaterial({ color: '#0c0b0b' }));
+  const catchlightMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+  const irisGeo = trackGeo(new THREE.CircleGeometry(0.0052, 12));
+  const pupilGeo = trackGeo(new THREE.CircleGeometry(0.0026, 10));
+  const catchGeo = trackGeo(new THREE.CircleGeometry(0.0011, 8));
+
+  const buildPupilCluster = (side: -1 | 1) => {
+    const grp = new THREE.Group();
+    grp.name = side < 0 ? 'leftPupil' : 'rightPupil';
+    grp.position.set(side * 0.0355, 0.125, 0.0846);
+    grp.rotation.y = side * 0.28;
+    const iris = new THREE.Mesh(irisGeo, irisMat);
+    const pup = new THREE.Mesh(pupilGeo, pupilMat);
+    pup.position.z = 0.0002;
+    const glint = new THREE.Mesh(catchGeo, catchlightMat);
+    glint.position.set(-0.0014, 0.0014, 0.0004);
+    grp.add(iris, pup, glint);
+    head.add(grp);
+    return grp;
+  };
+  const leftPupil = buildPupilCluster(-1);
+  const rightPupil = buildPupilCluster(1);
+
+  const facialAnimator = createFacialAnimator(
+    initial.sac_rengi.charCodeAt(1) + initial.ten_rengi.charCodeAt(1) * 3,
+  );
+  let lastFaceMood: FacialExpressionState = 'neutral';
+  let lastFaceTime = 0;
+
+  const applyFacialTargets = (ft: ReturnType<typeof facialAnimator.update>) => {
+    const lidClose = Math.max(ft.blinkAmount, ft.squintAmount * 0.55);
+    const showLid = lidClose > 0.03;
+    leftEyelid.visible = showLid;
+    rightEyelid.visible = showLid;
+    if (showLid) {
+      leftEyelid.scale.y = 0.1 + lidClose * 1.15;
+      rightEyelid.scale.y = 0.1 + lidClose * 1.15;
+      const lidDropY = 0.132 - lidClose * 0.0068;
+      leftEyelid.position.y = lidDropY;
+      rightEyelid.position.y = lidDropY;
+    }
+
+    // Pupils track clamped to eye socket bounds
+    const gx = ft.gazeX * 0.0042;
+    const gy = ft.gazeY * 0.0022;
+    const hidePupil = ft.blinkAmount > 0.65;
+    leftPupil.visible = !hidePupil;
+    rightPupil.visible = !hidePupil;
+    leftPupil.position.set(-0.0355 + gx, 0.125 + gy, 0.0846);
+    rightPupil.position.set(0.0355 + gx, 0.125 + gy, 0.0846);
+
+    // Eyebrows express mood smoothly
+    leftBrow.position.y = 0.145 + ft.browRaiseL * 0.0068;
+    rightBrow.position.y = 0.145 + ft.browRaiseR * 0.0068;
+    leftBrow.rotation.z = ft.browTiltL;
+    rightBrow.rotation.z = ft.browTiltR;
+
+    // Mouth lip-sync & smile/frown curve
+    const mMat = mouthAnim.material as THREE.MeshBasicMaterial;
+    if (ft.mouthOpen > 0.02) {
+      mMat.opacity = Math.min(0.82, 0.18 + ft.mouthOpen * 0.64);
+      mouthAnim.scale.set(ft.mouthWidth, 0.3 + ft.mouthOpen * 1.15, 1);
+    } else {
+      mMat.opacity = 0;
+      mouthAnim.scale.set(ft.mouthWidth, 0.35, 1);
+    }
+    const curveAbs = Math.abs(ft.mouthSmile);
+    mouthCurveMat.opacity = 0.18 + curveAbs * 0.42;
+    if (ft.mouthSmile >= 0) {
+      mouthCurve.rotation.z = Math.PI * 1.14;
+      mouthCurve.position.y = 0.0595 - ft.mouthSmile * 0.0018;
+      mouthCurve.scale.set(0.85 + ft.mouthSmile * 0.35, 0.35 + ft.mouthSmile * 0.72, 1);
+    } else {
+      mouthCurve.rotation.z = Math.PI * 0.14;
+      mouthCurve.position.y = 0.051 + ft.mouthSmile * 0.0012;
+      mouthCurve.scale.set(0.95, 0.42 + curveAbs * 0.55, 1);
+    }
+  };
 
   // Hair styles
   const hairGroup = new THREE.Group();
@@ -1378,6 +1525,78 @@ export function createArticulatedCharacter(
   racketGroup.rotation.y = Math.PI * 0.36;
   racketSocket.add(racketGroup);
 
+  // ── Set-break / long idle props attached to left hand (hidden during play) ──
+  const towelProp = new THREE.Group();
+  towelProp.name = 'idleTowelProp';
+  const towelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#f2efe9',
+      roughness: 0.94,
+      metalness: 0.0,
+    }),
+  );
+  const towelMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.14, 0.022)), towelMat);
+  const towelStripe = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.087, 0.016, 0.024)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#1d4f91', roughness: 0.9 })),
+  );
+  towelStripe.position.y = -0.04;
+  towelProp.add(towelMesh, towelStripe);
+  towelProp.position.set(0, 0.055, 0.032);
+  towelProp.visible = false;
+  leftArm.hand.add(towelProp);
+
+  const teaProp = new THREE.Group();
+  teaProp.name = 'idleTeaProp';
+  const teaGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#e8f1f6',
+      transparent: true,
+      opacity: 0.52,
+      roughness: 0.08,
+      metalness: 0.0,
+    }),
+  );
+  const teaLiquidMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#8e2812',
+      roughness: 0.15,
+      metalness: 0.05,
+    }),
+  );
+  const teaGlass = new THREE.Mesh(
+    trackGeo(
+      makeEllipticLathe(
+        [
+          [0.022, 0],
+          [0.027, 0.026],
+          [0.019, 0.052],
+          [0.026, 0.088],
+        ],
+        16,
+        1.0,
+        1.0,
+      ),
+    ),
+    teaGlassMat,
+  );
+  const teaLiquid = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.02, 0.022, 0.054, 12)),
+    teaLiquidMat,
+  );
+  teaLiquid.position.y = 0.034;
+  const saucer = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.042, 0.026, 0.008, 16)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#f4f4f2', roughness: 0.25 })),
+  );
+  saucer.position.y = -0.002;
+  teaProp.add(saucer, teaGlass, teaLiquid);
+  teaProp.position.set(0, 0.04, 0.045);
+  teaProp.rotation.x = Math.PI * 0.42;
+  teaProp.visible = false;
+  leftArm.hand.add(teaProp);
+  let activeIdleProp: 'none' | 'towel' | 'tea' = 'none';
+
   // =========================================================================
   // LEGS: hip -> thigh -> knee -> shin -> foot (analytical flat ground lock!)
   // =========================================================================
@@ -1567,6 +1786,11 @@ export function createArticulatedCharacter(
       eyeScale: 0.85 + (data.goz_buyuklugu / 100) * 0.3,
     });
     faceTexture.needsUpdate = true;
+    browMat.color.set(data.sac_rengi).multiplyScalar(0.85);
+    irisMat.color.set(data.goz_rengi);
+    const eScale = 0.85 + (data.goz_buyuklugu / 100) * 0.3;
+    leftPupil.scale.setScalar(eScale);
+    rightPupil.scale.setScalar(eScale);
 
     if (data.yuz_sekli !== currentFaceShape) {
       currentFaceShape = data.yuz_sekli;
@@ -1917,16 +2141,69 @@ export function createArticulatedCharacter(
   };
 
   const setTalking = (talking: boolean, time: number) => {
-    const mat = mouthAnim.material as THREE.MeshBasicMaterial;
+    const dt = lastFaceTime > 0 ? Math.min(0.06, Math.max(0.001, time - lastFaceTime)) : 0.016;
+    lastFaceTime = time;
+    const ft = facialAnimator.update({
+      dt,
+      time,
+      mood: lastFaceMood,
+      speaking: talking,
+      gazeTargetX: THREE.MathUtils.clamp(lookYaw / 0.65, -1, 1),
+      gazeTargetY: THREE.MathUtils.clamp(-lookPitch / 0.28, -1, 1),
+    });
+    applyFacialTargets(ft);
     if (talking) {
-      const pulse = Math.abs(Math.sin(time * 13.5)) * 0.55 + Math.abs(Math.sin(time * 7.2)) * 0.45;
-      mat.opacity = 0.3 + pulse * 0.48;
-      mouthAnim.scale.y = 0.45 + pulse * 0.95;
-      head.rotation.x += Math.sin(time * 4.6) * 0.04;
-      head.rotation.z += Math.sin(time * 3.1) * 0.022;
-    } else {
-      mat.opacity = 0;
-      mouthAnim.scale.y = 0.5;
+      head.rotation.x += Math.sin(time * 4.6) * 0.032;
+      head.rotation.z += Math.sin(time * 3.1) * 0.018;
+    }
+  };
+
+  const setExpression = (mood: FacialExpressionState, durationSec = 1.8) => {
+    lastFaceMood = mood;
+    facialAnimator.triggerReaction(mood, durationSec);
+  };
+
+  const updateFace: NonNullable<ArticulatedCharacter['updateFace']> = ({
+    dt,
+    time,
+    speaking,
+    mood,
+    voiceEnergy,
+  }) => {
+    lastFaceTime = time;
+    if (mood) lastFaceMood = mood;
+    const ft = facialAnimator.update({
+      dt,
+      time,
+      mood: lastFaceMood,
+      speaking,
+      gazeTargetX: THREE.MathUtils.clamp(lookYaw / 0.65, -1, 1),
+      gazeTargetY: THREE.MathUtils.clamp(-lookPitch / 0.28, -1, 1),
+      voiceEnergy,
+    });
+    applyFacialTargets(ft);
+  };
+
+  const resetFaceSpeech = () => {
+    facialAnimator.resetSpeech();
+    applyFacialTargets(facialAnimator.state);
+  };
+
+  const setIdleProp = (prop: 'none' | 'towel' | 'tea', progress = 0) => {
+    activeIdleProp = prop;
+    towelProp.visible = prop === 'towel';
+    teaProp.visible = prop === 'tea';
+    if (prop === 'none') return;
+    const p = THREE.MathUtils.clamp(progress, 0, 1);
+    const raise = Math.sin(p * Math.PI);
+    if (prop === 'towel') {
+      leftArm.shoulder.rotation.set(-0.55 - raise * 0.85, 0.25, -0.22);
+      leftArm.elbow.rotation.set(-0.7 - raise * 1.1, -0.2, 0.08);
+      leftArm.wrist.rotation.set(0.25 * raise, Math.sin(p * Math.PI * 3) * 0.16, 0);
+    } else if (prop === 'tea') {
+      leftArm.shoulder.rotation.set(-0.48 - raise * 0.68, 0.18, -0.18);
+      leftArm.elbow.rotation.set(-0.78 - raise * 0.92, -0.14, 0.05);
+      leftArm.wrist.rotation.set(0.32 * raise, 0, 0);
     }
   };
 
@@ -2233,7 +2510,15 @@ export function createArticulatedCharacter(
     setRacketVisible,
     setLookTarget,
     setTalking,
+    setExpression,
+    updateFace,
+    resetFaceSpeech,
+    setIdleProp,
     dispose: () => {
+      if (activeIdleProp !== 'none') {
+        towelProp.visible = false;
+        teaProp.visible = false;
+      }
       faceTexture.dispose();
       shirtPatternTexture.dispose();
       disposeCurrentRacket();
@@ -2487,14 +2772,111 @@ export function applyRacketEquipmentColors(
   }
   const frontRubber = racket.getObjectByName('racketFrontRubber') as THREE.Mesh | undefined;
   if (frontRubber?.material instanceof THREE.MeshPhysicalMaterial) {
-    // Mavi defansif lastik kırmızı dokuyla karışmasın diye rengi temiz şekilde yansıt
+    // Kırmızı dışındaki modern renkler (mavi, yeşil, mor, pembe, siyah) kırmızı dokuyla karışmasın
     if (frontRubber.material.userData._origMap === undefined) {
       frontRubber.material.userData._origMap = frontRubber.material.map;
     }
-    const isBlueish = (rubberHex & 0xff) > ((rubberHex >> 16) & 0xff);
-    frontRubber.material.map = isBlueish ? null : (frontRubber.material.userData._origMap ?? null);
+    const r = (rubberHex >> 16) & 0xff;
+    const g = (rubberHex >> 8) & 0xff;
+    const b = rubberHex & 0xff;
+    const isReddish = r > g * 1.4 && r > b * 1.4 && r > 90;
+    frontRubber.material.map = isReddish ? (frontRubber.material.userData._origMap ?? null) : null;
     frontRubber.material.color.setHex(rubberHex);
     frontRubber.material.needsUpdate = true;
   }
 }
+
+/**
+ * Raket çevresine özel yazılı/renkli koruyucu kenar bandı (edge tape) uygular.
+ * Önceki CanvasTexture bellek sızıntısı olmaması için her güncellemede dispose edilir.
+ */
+export function applyRacketEdgeTape(
+  racket: THREE.Group,
+  opts: { text: string; tapeColor: string; textColor: string },
+): void {
+  const existing = racket.getObjectByName('racketEdgeTape') as THREE.Mesh | undefined;
+  let tapeMesh = existing;
+  if (!tapeMesh) {
+    // Parametric elliptical ribbon tightly wrapping the racket blade perimeter
+    const segs = 48;
+    const rx = 0.0756;
+    const ry = 0.082;
+    const halfH = 0.0068;
+    const positions = new Float32Array((segs + 1) * 2 * 3);
+    const uvs = new Float32Array((segs + 1) * 2 * 2);
+    const indices: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const ang = t * Math.PI * 2;
+      const x = Math.sin(ang) * rx;
+      const y = Math.cos(ang) * ry;
+      const vi = i * 2;
+      positions[vi * 3] = x;
+      positions[vi * 3 + 1] = y;
+      positions[vi * 3 + 2] = -halfH;
+      uvs[vi * 2] = t * 2;
+      uvs[vi * 2 + 1] = 0;
+
+      positions[(vi + 1) * 3] = x;
+      positions[(vi + 1) * 3 + 1] = y;
+      positions[(vi + 1) * 3 + 2] = halfH;
+      uvs[(vi + 1) * 2] = t * 2;
+      uvs[(vi + 1) * 2 + 1] = 1;
+
+      if (i < segs) {
+        const a = vi;
+        const b = vi + 1;
+        const c = vi + 2;
+        const d = vi + 3;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.48,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    tapeMesh = new THREE.Mesh(geo, mat);
+    tapeMesh.name = 'racketEdgeTape';
+    tapeMesh.position.set(0, 0.125, 0);
+    racket.add(tapeMesh);
+  }
+
+  const mat = tapeMesh.material as THREE.MeshStandardMaterial;
+  const prevTex = mat.userData._tapeTex as THREE.CanvasTexture | undefined;
+  if (prevTex) prevTex.dispose();
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = opts.tapeColor || '#182230';
+  ctx.fillRect(0, 0, 512, 64);
+
+  const label = (opts.text || '').trim().toUpperCase().slice(0, 14);
+  if (label) {
+    ctx.fillStyle = opts.textColor || '#f5d07a';
+    ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 33, 220);
+    ctx.fillText(label, 384, 33, 220);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  mat.userData._tapeTex = tex;
+  mat.map = tex;
+  mat.needsUpdate = true;
+}
+
 

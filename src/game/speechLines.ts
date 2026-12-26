@@ -117,6 +117,15 @@ export const FREE_ROAM_INTERACTABLE_LINES: Record<InteractableId, SpokenLineSpec
   trophy_shelf: [
     { speakerId: 'player', speakerName: 'Sen', text: 'Kupa rafı kazanılan şampiyonluklar ve başarımları bekliyor!' },
   ],
+  sliding_door: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Sürgülü camı açıp Boğaz havası alabilirim.' },
+  ],
+  tea_tray: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Boğaz manzarasına karşı sıcacık bir çay harika gider!' },
+  ],
+  workbench: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Buradan kenar bandını, lastik rengini ve masa monogramını düzenleyebilirim.' },
+  ],
 };
 
 export const TRICK_SHOT_LINES = {

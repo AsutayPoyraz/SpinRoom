@@ -13,6 +13,7 @@ import { ROOM_LIGHTING_THEMES } from './data';
 import { getBladeConfig, getRubberConfig, type BladeId, type RubberId } from './equipmentConfig';
 import type { DecorationStorageState, RugStyle } from './decorations';
 import { buildBosphorusView, type BosphorusMood } from './bosphorusView';
+import { buildBosphorusPier } from './bosphorusPier';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -29,6 +30,14 @@ export interface RoomBuildResult {
   setDrawerRacketsVisible?: (playerVis: boolean, oppVis: boolean) => void;
   setDrawerPlayerRacketStyle?: (styleIndex: number) => void;
   setDrawerEquipment?: (ownedBlades: BladeId[], equippedBlade: BladeId, equippedRubber: RubberId) => void;
+  setSlidingDoorOpen?: (open: boolean) => void;
+  getSlidingDoorOpenAmount?: () => number;
+  triggerPierTeaSip?: () => void;
+  applyTableCustomDesign?: (opts: {
+    rimColor: string;
+    monogram: string;
+    emblem: 'none' | 'anchor' | 'star' | 'crown';
+  }) => void;
   applyDecorations?: (state: DecorationStorageState) => void;
   updateWallClock?: (date: Date) => void;
   update?: (
@@ -351,14 +360,32 @@ export function buildModernRoom(
   freezeStatic(leftTopTrack);
   group.add(leftTopTrack);
 
-  const leftHorizTransom = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.075, 0.048, leftSpan)),
+  // Left panoramic curtain wall split around Bay 3 (z = -0.7 .. +1.0) for the sliding pier door
+  const doorMinZ = -0.7;
+  const doorMaxZ = 1.0;
+  const doorWidth = doorMaxZ - doorMinZ; // 1.7m
+  const northLen = doorMinZ - backZ; // 5.1m
+  const southLen = glassSplitZ - doorMaxZ; // 3.4m
+  const northMidZ = (backZ + doorMinZ) / 2;
+  const southMidZ = (doorMaxZ + glassSplitZ) / 2;
+
+  const leftHorizTransomNorth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.075, 0.048, northLen)),
     darkMetalMat,
   );
-  leftHorizTransom.position.set(leftX - 0.03, transomY, leftMidZ);
-  leftHorizTransom.castShadow = true;
-  freezeStatic(leftHorizTransom);
-  group.add(leftHorizTransom);
+  leftHorizTransomNorth.position.set(leftX - 0.03, transomY, northMidZ);
+  leftHorizTransomNorth.castShadow = true;
+  freezeStatic(leftHorizTransomNorth);
+  group.add(leftHorizTransomNorth);
+
+  const leftHorizTransomSouth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.075, 0.048, southLen)),
+    darkMetalMat,
+  );
+  leftHorizTransomSouth.position.set(leftX - 0.03, transomY, southMidZ);
+  leftHorizTransomSouth.castShadow = true;
+  freezeStatic(leftHorizTransomSouth);
+  group.add(leftHorizTransomSouth);
 
   const leftMullionGeo = trackGeo(new THREE.BoxGeometry(0.078, winH, 0.056));
   for (let i = 0; i <= 6; i++) {
@@ -370,15 +397,107 @@ export function buildModernRoom(
     group.add(mullion);
   }
 
-  const leftGlassPane = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(leftSpan, winH)),
+  const leftGlassNorth = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(northLen, winH)),
     windowGlassMat,
   );
-  leftGlassPane.rotation.y = Math.PI / 2;
-  leftGlassPane.position.set(leftX - 0.03, winBottom + winH / 2, leftMidZ);
-  leftGlassPane.renderOrder = 2;
-  freezeStatic(leftGlassPane);
-  group.add(leftGlassPane);
+  leftGlassNorth.rotation.y = Math.PI / 2;
+  leftGlassNorth.position.set(leftX - 0.03, winBottom + winH / 2, northMidZ);
+  leftGlassNorth.renderOrder = 2;
+  freezeStatic(leftGlassNorth);
+  group.add(leftGlassNorth);
+
+  const leftGlassSouth = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(southLen, winH)),
+    windowGlassMat,
+  );
+  leftGlassSouth.rotation.y = Math.PI / 2;
+  leftGlassSouth.position.set(leftX - 0.03, winBottom + winH / 2, southMidZ);
+  leftGlassSouth.renderOrder = 2;
+  freezeStatic(leftGlassSouth);
+  group.add(leftGlassSouth);
+
+  // Sliding glass door panel in Bay 3 (slides north along z toward Bay 2)
+  const slidingDoorGroup = new THREE.Group();
+  slidingDoorGroup.name = 'slidingGlassDoor';
+  const doorClosedZ = (doorMinZ + doorMaxZ) / 2; // 0.15
+  const doorOpenZ = doorClosedZ - 1.56;
+  slidingDoorGroup.position.set(leftX + 0.02, winBottom + winH / 2, doorClosedZ);
+
+  const dFrameVGeo = trackGeo(new THREE.BoxGeometry(0.055, winH, 0.068));
+  const dFrameHGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.068, doorWidth));
+  const dLeftStile = new THREE.Mesh(dFrameVGeo, darkMetalMat);
+  dLeftStile.position.set(0, 0, -doorWidth / 2 + 0.034);
+  const dRightStile = new THREE.Mesh(dFrameVGeo, darkMetalMat);
+  dRightStile.position.set(0, 0, doorWidth / 2 - 0.034);
+  const dTopRail = new THREE.Mesh(dFrameHGeo, darkMetalMat);
+  dTopRail.position.set(0, winH / 2 - 0.034, 0);
+  const dBotRail = new THREE.Mesh(dFrameHGeo, darkMetalMat);
+  dBotRail.position.set(0, -winH / 2 + 0.034, 0);
+
+  const dPane = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(doorWidth - 0.1, winH - 0.1)),
+    windowGlassMat,
+  );
+  dPane.rotation.y = Math.PI / 2;
+  dPane.renderOrder = 3;
+
+  const doorHandleMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: '#c4cdd6', roughness: 0.25, metalness: 0.88 }),
+  );
+  const handleGeo = trackGeo(new THREE.CylinderGeometry(0.011, 0.011, 0.42, 10));
+  const handleIn = new THREE.Mesh(handleGeo, doorHandleMat);
+  handleIn.position.set(0.052, -0.22, doorWidth / 2 - 0.14);
+  const handleOut = new THREE.Mesh(handleGeo, doorHandleMat);
+  handleOut.position.set(-0.052, -0.22, doorWidth / 2 - 0.14);
+
+  slidingDoorGroup.add(dLeftStile, dRightStile, dTopRail, dBotRail, dPane, handleIn, handleOut);
+  group.add(slidingDoorGroup);
+
+  let slidingDoorTarget = 0; // 0 = closed, 1 = open
+  let slidingDoorCurrent = 0;
+
+  // Exterior walkable Bosphorus yalı pier outside Bay 3
+  const bosphorusPier = buildBosphorusPier();
+  group.add(bosphorusPier.group);
+
+  // Compact racket & table customization workbench right corner beside sideboard
+  const workbench = new THREE.Group();
+  workbench.name = 'customizationWorkbench';
+  workbench.position.set(3.72, 0, -0.15);
+  const wbMat = trackMat(new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.52 }));
+  const wbTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.045, 0.88)), wbMat);
+  wbTop.position.y = 0.84;
+  wbTop.castShadow = true;
+  wbTop.receiveShadow = true;
+  const wbLegGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.82, 0.04));
+  for (const [lx, lz] of [[-0.22, -0.36], [0.22, -0.36], [-0.22, 0.36], [0.22, 0.36]]) {
+    const leg = new THREE.Mesh(wbLegGeo, darkMetalMat);
+    leg.position.set(lx, 0.41, lz);
+    workbench.add(leg);
+  }
+  const wbCuttingMat = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.4, 0.008, 0.62)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#1b5d5c', roughness: 0.86 })),
+  );
+  wbCuttingMat.position.y = 0.866;
+  const wbRoll = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.032, 0.032, 0.14, 14)),
+    trackMat(new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.6 })),
+  );
+  wbRoll.rotation.x = Math.PI / 2;
+  wbRoll.position.set(-0.08, 0.9, -0.16);
+  const wbSwatchGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.012, 0.08));
+  ['#2563eb', '#16a34a', '#9333ea', '#ec4899'].forEach((hex, idx) => {
+    const sw = new THREE.Mesh(
+      wbSwatchGeo,
+      trackMat(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.45 })),
+    );
+    sw.position.set(0.11, 0.874, -0.18 + idx * 0.11);
+    workbench.add(sw);
+  });
+  workbench.add(wbTop, wbCuttingMat, wbRoll);
+  group.add(workbench);
 
   // Back panoramic curtain wall (x = -4.2 .. +4.2)
   const backSillTrack = new THREE.Mesh(
@@ -1460,6 +1579,65 @@ export function buildModernRoom(
   freezeStatic(tableTop);
   tableGroup.add(tableTop);
 
+  // Corner monogram / emblem decals synced with host custom table design
+  let monogramTex: THREE.CanvasTexture | null = null;
+  const monogramMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    }),
+  );
+  const monogramGeo = trackGeo(new THREE.PlaneGeometry(0.32, 0.11));
+  const monogramNear = new THREE.Mesh(monogramGeo, monogramMat);
+  monogramNear.rotation.x = -Math.PI / 2;
+  monogramNear.position.set(TABLE_WIDTH / 2 - 0.24, TABLE_HEIGHT + 0.0016, TABLE_LENGTH / 2 - 0.14);
+  const monogramFar = new THREE.Mesh(monogramGeo, monogramMat);
+  monogramFar.rotation.x = -Math.PI / 2;
+  monogramFar.rotation.z = Math.PI;
+  monogramFar.position.set(-TABLE_WIDTH / 2 + 0.24, TABLE_HEIGHT + 0.0016, -TABLE_LENGTH / 2 + 0.14);
+  tableGroup.add(monogramNear, monogramFar);
+
+  const applyTableCustomDesign: NonNullable<RoomBuildResult['applyTableCustomDesign']> = ({
+    rimColor,
+    monogram,
+    emblem,
+  }) => {
+    try {
+      topSideMat.color.set(rimColor || '#f2f5f8');
+    } catch {
+      topSideMat.color.set('#f2f5f8');
+    }
+    const cleanText = (monogram || '').trim().toUpperCase().slice(0, 12);
+    if (monogramTex) {
+      monogramTex.dispose();
+      monogramTex = null;
+    }
+    if (!cleanText && emblem === 'none') {
+      monogramMat.map = null;
+      monogramMat.opacity = 0;
+      monogramMat.needsUpdate = true;
+      return;
+    }
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 176;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const glyph =
+      emblem === 'anchor' ? '⚓ ' : emblem === 'star' ? '★ ' : emblem === 'crown' ? '♛ ' : '';
+    ctx.fillStyle = rimColor || '#f2f5f8';
+    ctx.font = 'bold 54px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${glyph}${cleanText}`.trim(), 256, 88, 480);
+    monogramTex = new THREE.CanvasTexture(c);
+    monogramTex.colorSpace = THREE.SRGBColorSpace;
+    monogramMat.map = monogramTex;
+    monogramMat.opacity = 0.88;
+    monogramMat.needsUpdate = true;
+  };
+
   // Steel under-frame apron rails
   const frameY = TABLE_HEIGHT - TABLE_THICKNESS - 0.025;
   const railSideGeo = trackGeo(new THREE.BoxGeometry(0.038, 0.052, TABLE_LENGTH - 0.18));
@@ -1626,6 +1804,12 @@ export function buildModernRoom(
     lampShadeMat.emissiveIntensity = t.lampShadeIntensity;
   };
 
+  const setSlidingDoorOpen = (open: boolean) => {
+    slidingDoorTarget = open ? 1 : 0;
+  };
+
+  const getSlidingDoorOpenAmount = () => slidingDoorCurrent;
+
   const update = (
     dt: number,
     elapsed: number,
@@ -1639,6 +1823,11 @@ export function buildModernRoom(
       mood: lastMood,
       raining: lastRaining,
     });
+    bosphorusPier.update(dt, elapsed);
+    // Smoothly animate Bay 3 sliding glass door panel
+    const slideSpeed = 1 - Math.exp(-5.5 * Math.min(0.08, Math.max(0, dt)));
+    slidingDoorCurrent += (slidingDoorTarget - slidingDoorCurrent) * slideSpeed;
+    slidingDoorGroup.position.z = THREE.MathUtils.lerp(doorClosedZ, doorOpenZ, slidingDoorCurrent);
   };
 
   const setQuality = (quality: GraphicsQuality, isSoftwareGl: boolean): void => {
@@ -1660,6 +1849,10 @@ export function buildModernRoom(
     setDrawerRacketsVisible,
     setDrawerPlayerRacketStyle,
     setDrawerEquipment,
+    setSlidingDoorOpen,
+    getSlidingDoorOpenAmount,
+    triggerPierTeaSip: bosphorusPier.triggerTeaSip,
+    applyTableCustomDesign,
     applyDecorations,
     updateWallClock,
     update,
@@ -1670,6 +1863,11 @@ export function buildModernRoom(
         activeRugTex.dispose();
         activeRugTex = null;
       }
+      if (monogramTex) {
+        monogramTex.dispose();
+        monogramTex = null;
+      }
+      bosphorusPier.dispose();
       bosphorus.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

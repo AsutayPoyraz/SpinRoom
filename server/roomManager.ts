@@ -7,6 +7,7 @@ import {
   type PartyModifiers,
 } from '../src/game/partyModifiers.ts';
 import { isRankedMatchEligible } from '../src/game/elo.ts';
+import { sanitizeLabelText, sanitizeTableTheme, type NetTableCustomTheme } from '../src/game/customDesign.ts';
 import {
   MAX_ROOM_PLAYERS,
   type NetBallSnapshot,
@@ -35,6 +36,10 @@ interface ActiveMatchRecord {
 
 interface InternalRoom {
   code: string;
+  roomName: string;
+  arenaId: string;
+  isPublic: boolean;
+  tableTheme?: NetTableCustomTheme;
   targetScore: number;
   equalRackets: boolean;
   ruleMode: 'casual' | 'official';
@@ -150,6 +155,10 @@ export class RoomManager {
   private toState(room: InternalRoom): NetRoomState {
     return {
       code: room.code,
+      roomName: room.roomName,
+      arenaId: room.arenaId,
+      isPublic: room.isPublic,
+      ...(room.tableTheme ? { tableTheme: { ...room.tableTheme } } : {}),
       targetScore: room.targetScore,
       equalRackets: room.equalRackets,
       ruleMode: room.ruleMode,
@@ -185,11 +194,16 @@ export class RoomManager {
   public listPublicRooms(): NetRoomSummary[] {
     const list: NetRoomSummary[] = [];
     for (const room of this.rooms.values()) {
+      // Strictly exclude private rooms so private room codes are never leaked!
+      if (!room.isPublic) continue;
       if (room.players.length < MAX_ROOM_PLAYERS && room.status !== 'ended') {
         const host = room.players.find((p) => p.role === 'host');
         list.push({
           code: room.code,
+          roomName: room.roomName,
           hostName: host?.name ?? 'Ev Sahibi',
+          arenaId: room.arenaId,
+          isPublic: true,
           targetScore: room.targetScore,
           equalRackets: room.equalRackets,
           ruleMode: room.ruleMode,
@@ -212,6 +226,12 @@ export class RoomManager {
     ruleMode: 'casual' | 'official' = 'casual',
     winnerStays = true,
     partyModifiers: PartyModifiers = DEFAULT_PARTY_MODIFIERS,
+    opts?: {
+      isPublic?: boolean;
+      roomName?: string;
+      arenaId?: string;
+      tableTheme?: NetTableCustomTheme;
+    },
   ): { ok: true; room: NetRoomState; role: NetRole } | { ok: false; error: string } {
     this.leaveRoom(playerId);
     if (this.rooms.size >= MAX_ROOMS) {
@@ -223,8 +243,19 @@ export class RoomManager {
       code = generateCode();
     }
 
+    const safeRoomName = sanitizeLabelText(opts?.roomName, 28) || `${name} Odası`;
+    const allowedArenas = new Set(['living_room', 'rooftop_night', 'neon_loft', 'sunny_park']);
+    const arenaId =
+      typeof opts?.arenaId === 'string' && allowedArenas.has(opts.arenaId)
+        ? opts.arenaId
+        : 'living_room';
+
     const room: InternalRoom = {
       code,
+      roomName: safeRoomName,
+      arenaId,
+      isPublic: opts?.isPublic === undefined ? true : Boolean(opts.isPublic),
+      ...(opts?.tableTheme ? { tableTheme: sanitizeTableTheme(opts.tableTheme) } : {}),
       targetScore,
       equalRackets: Boolean(equalRackets),
       ruleMode: ruleMode === 'official' ? 'official' : 'casual',
@@ -247,6 +278,22 @@ export class RoomManager {
     this.rooms.set(code, room);
     this.playerRoom.set(playerId, code);
     return { ok: true, room: this.toState(room), role: 'host' };
+  }
+
+  public setTableTheme(
+    playerId: string,
+    theme: NetTableCustomTheme,
+  ): { ok: true; room: NetRoomState; memberIds: string[] } | { ok: false; error: string } {
+    const code = this.playerRoom.get(playerId);
+    if (!code) return { ok: false, error: 'Bir odada değilsin.' };
+    const room = this.rooms.get(code);
+    if (!room) return { ok: false, error: 'Oda bulunamadı.' };
+    const me = room.players.find((p) => p.id === playerId);
+    if (!me || me.role !== 'host') {
+      return { ok: false, error: 'Masa tasarımını yalnızca oda sahibi değiştirebilir.' };
+    }
+    room.tableTheme = sanitizeTableTheme(theme);
+    return { ok: true, room: this.toState(room), memberIds: room.players.map((p) => p.id) };
   }
 
   public joinRoom(
@@ -308,7 +355,7 @@ export class RoomManager {
     const currentCode = this.playerRoom.get(playerId);
 
     for (const room of this.rooms.values()) {
-      if (room.code === currentCode) continue;
+      if (!room.isPublic || room.code === currentCode) continue;
       if (
         room.status === 'waiting' &&
         room.players.length < MAX_ROOM_PLAYERS &&
@@ -320,7 +367,7 @@ export class RoomManager {
     }
 
     for (const room of this.rooms.values()) {
-      if (room.code === currentCode) continue;
+      if (!room.isPublic || room.code === currentCode) continue;
       if (room.status !== 'ended' && room.players.length < MAX_ROOM_PLAYERS) {
         const joined = this.joinRoom(playerId, room.code, name);
         if (joined.ok) return { ...joined, created: false };

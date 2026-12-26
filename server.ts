@@ -82,11 +82,39 @@ function allowEmoteRate(playerId: string): boolean {
   return true;
 }
 
+const apiRateState = new Map<string, { count: number; resetAt: number }>();
+
+function allowRoomsApiRate(ip: string): boolean {
+  const now = Date.now();
+  const cur = apiRateState.get(ip);
+  if (!cur || now >= cur.resetAt) {
+    apiRateState.set(ip, { count: 1, resetAt: now + 10_000 });
+    return true;
+  }
+  if (cur.count >= 30) return false;
+  cur.count += 1;
+  return true;
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, onlinePlayers: sockets.size });
 });
 
-app.get('/api/rooms', (_req, res) => {
+app.options('/api/rooms', (_req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.status(204).end();
+});
+
+app.get('/api/rooms', (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store');
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!allowRoomsApiRate(ip)) {
+    res.status(429).json({ error: 'Çok sık istek gönderildi. Lütfen biraz bekle.' });
+    return;
+  }
   res.json({ rooms: roomManager.listPublicRooms() });
 });
 
@@ -175,6 +203,12 @@ wss.on('connection', (ws) => {
           msg.ruleMode === 'official' ? 'official' : 'casual',
           msg.winnerStays ?? true,
           msg.partyModifiers,
+          {
+            isPublic: msg.isPublic,
+            roomName: msg.roomName,
+            arenaId: msg.arenaId,
+            tableTheme: msg.tableTheme,
+          },
         );
         if (!res.ok) {
           send(ws, { type: 'error', message: res.error });
@@ -222,6 +256,15 @@ wss.on('connection', (ws) => {
         }
         broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
         broadcastRoomList();
+        break;
+      }
+      case 'room:table_theme': {
+        const res = roomManager.setTableTheme(playerId, msg.tableTheme);
+        if (!res.ok) {
+          send(ws, { type: 'error', message: res.error });
+          return;
+        }
+        broadcastRoom(res.memberIds, { type: 'room:update', room: res.room });
         break;
       }
       case 'room:start': {

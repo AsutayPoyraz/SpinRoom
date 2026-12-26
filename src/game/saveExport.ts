@@ -13,6 +13,8 @@ import { sanitizeProfile } from './profile';
 import { sanitizeTournament, STORAGE_KEY_TOURNAMENT } from './tournament';
 import { sanitizeBracketState, STORAGE_KEY_TOURNAMENT_V2 } from './tournamentBracket';
 import { sanitizeTrickShotProgress, STORAGE_KEY_TRICKSHOT } from './trickShotState';
+import { sanitizeCustomDesignState, STORAGE_KEY_CUSTOM_DESIGN } from './customDesign';
+import { sanitizeTutorialState, STORAGE_KEY_TUTORIAL } from './tutorial';
 import type { CharacterData, GameSettings } from './types';
 
 export const SAVE_SCHEMA_VERSION = 1;
@@ -37,6 +39,8 @@ export const EXPORTABLE_SAVE_KEYS = [
   STORAGE_KEY_TRICKSHOT,
   STORAGE_KEY_TOURNAMENT_V2,
   STORAGE_KEY_ACHIEVEMENTS,
+  STORAGE_KEY_CUSTOM_DESIGN,
+  STORAGE_KEY_TUTORIAL,
 ] as const;
 
 export type ExportableSaveKey = (typeof EXPORTABLE_SAVE_KEYS)[number];
@@ -167,6 +171,12 @@ function sanitizeSaveEntry(
     case STORAGE_KEY_ACHIEVEMENTS:
       if (!isPlainObject(raw)) return { ok: false, error: 'Başarım verisi geçersiz formatta.' };
       return { ok: true, value: sanitizeAchievements(raw) };
+    case STORAGE_KEY_CUSTOM_DESIGN:
+      if (!isPlainObject(raw)) return { ok: false, error: 'Özel tasarım verisi geçersiz formatta.' };
+      return { ok: true, value: sanitizeCustomDesignState(raw) };
+    case STORAGE_KEY_TUTORIAL:
+      if (!isPlainObject(raw)) return { ok: false, error: 'Eğitim verisi geçersiz formatta.' };
+      return { ok: true, value: sanitizeTutorialState(raw) };
     case 'spinroom.hasSeenIntro':
       return { ok: true, value: raw === '1' || raw === true ? '1' : '0' };
   }

@@ -46,6 +46,7 @@ interface SettingsModalProps {
   onUploadSfx: (key: CustomSfxKey, file: File) => Promise<boolean>;
   onClearSfx: (key: CustomSfxKey) => Promise<void>;
   onSaveImported?: () => void;
+  onStartTutorial?: () => void;
   onClose: () => void;
 }
 
@@ -109,6 +110,7 @@ export function SettingsModal({
   onUploadGlb,
   onClearGlb,
   onSaveImported,
+  onStartTutorial,
   onUploadSfx,
   onClearSfx,
   onClose,
@@ -1054,6 +1056,18 @@ export function SettingsModal({
                 </div>
 
                 <PWAInstallButton />
+                {onStartTutorial && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onStartTutorial();
+                    }}
+                    className="w-full py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-bold cursor-pointer"
+                  >
+                    60 sn Hızlı Eğitimi Başlat
+                  </button>
+                )}
                 <SaveBackupSection onImported={onSaveImported} />
               </div>
             </div>
