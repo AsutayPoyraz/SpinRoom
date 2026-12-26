@@ -110,9 +110,29 @@ app.get('/api/leaderboard', async (req, res) => {
 
 const httpServer = http.createServer(app);
 const wss = new WebSocketServer({
-  server: httpServer,
-  path: WS_PATH,
+  noServer: true,
   maxPayload: MAX_MSG_BYTES,
+});
+
+httpServer.on('upgrade', (request, socket, head) => {
+  let pathname = '/';
+  try {
+    pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+  } catch {
+    socket.destroy();
+    return;
+  }
+
+  if (pathname !== WS_PATH) {
+    if (IS_PROD) {
+      socket.destroy();
+    }
+    return;
+  }
+
+  wss.handleUpgrade(request, socket, head, (ws) => {
+    wss.emit('connection', ws, request);
+  });
 });
 
 wss.on('connection', (ws) => {
@@ -382,7 +402,10 @@ async function startServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
