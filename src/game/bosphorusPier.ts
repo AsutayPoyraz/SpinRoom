@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { computeDeckWetnessProps } from './exteriorAtmosphere';
 
 export interface BosphorusPierHandle {
   group: THREE.Group;
   update: (dt: number, elapsed: number) => void;
+  setWetness: (wetness01: number) => void;
   triggerTeaSip: () => void;
   dispose: () => void;
 }
@@ -287,12 +289,25 @@ export function buildBosphorusPier(): BosphorusPierHandle {
   }
 
   let teaSipTimer = 0;
+  let wetnessCurrent = 0;
+  let wetnessTarget = 0;
+  const setWetness = (wetness01: number) => {
+    wetnessTarget = Math.max(0, Math.min(1, wetness01));
+  };
 
   const triggerTeaSip = () => {
     teaSipTimer = 1.6;
   };
 
   const update = (dt: number, elapsed: number) => {
+    const safeDt = Math.min(0.08, Math.max(0, dt));
+    if (Math.abs(wetnessTarget - wetnessCurrent) > 0.002) {
+      wetnessCurrent += (wetnessTarget - wetnessCurrent) * (1 - Math.exp(-1.8 * safeDt));
+      const p = computeDeckWetnessProps(wetnessCurrent);
+      deckMat.roughness = p.roughness;
+      deckMat.metalness = p.metalness;
+      deckMat.color.setRGB(p.tintScale, p.tintScale, p.tintScale * 1.01);
+    }
     // Gentle Bosphorus boat bobbing & rolling
     boat.position.y = -1.42 + Math.sin(elapsed * 1.15) * 0.09;
     boat.rotation.z = Math.sin(elapsed * 0.85) * 0.045;
@@ -339,5 +354,5 @@ export function buildBosphorusPier(): BosphorusPierHandle {
     mats.forEach((m) => m.dispose());
   };
 
-  return { group, update, triggerTeaSip, dispose };
+  return { group, update, setWetness, triggerTeaSip, dispose };
 }

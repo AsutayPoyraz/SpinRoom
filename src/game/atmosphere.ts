@@ -294,8 +294,8 @@ function makeKf(cfg: {
 }
 
 const NIGHT_KF = {
-  exposure: 1.12,
-  envIntensity: 0.36,
+  exposure: 1.14,
+  envIntensity: 0.42,
   bgHex: 0x161f33,
   fogHex: 0x1d2b45,
   fogDensityScale: 1.12,
@@ -329,8 +329,8 @@ const NIGHT_KF = {
 };
 
 const DAWN_KF = {
-  exposure: 1.05,
-  envIntensity: 0.52,
+  exposure: 1.02,
+  envIntensity: 0.56,
   bgHex: 0x6e5f6b,
   fogHex: 0xc29584,
   fogDensityScale: 1.04,
@@ -364,8 +364,8 @@ const DAWN_KF = {
 };
 
 const DAY_KF = {
-  exposure: 1.08,
-  envIntensity: 0.56,
+  exposure: 1.01,
+  envIntensity: 0.58,
   bgHex: 0x9b8f80,
   fogHex: 0x9b8f80,
   fogDensityScale: 0.96,
@@ -399,8 +399,8 @@ const DAY_KF = {
 };
 
 const SUNSET_KF = {
-  exposure: 1.04,
-  envIntensity: 0.62,
+  exposure: 1.03,
+  envIntensity: 0.66,
   bgHex: 0x8b6756,
   fogHex: 0xd99e75,
   fogDensityScale: 1.06,
@@ -439,7 +439,7 @@ const CYCLE_KEYFRAMES: ReadonlyArray<TimeKeyframe> = [
   makeKf({ hour: 0, ...NIGHT_KF }),
   makeKf({ hour: 5.0, ...NIGHT_KF }),
   makeKf({ hour: 6.5, ...DAWN_KF }),
-  makeKf({ hour: 8.5, ...DAY_KF, exposure: 1.07, sunPos: [-6.1, 3.6, 1.5], sunColor: 0xffdfba, tableLampIntensity: 0.85, floorLampIntensity: 1.1, floorLampShadeEmissive: 0.52, cityLightsEmissive: 0.14 }),
+  makeKf({ hour: 8.5, ...DAY_KF, exposure: 1.02, sunPos: [-6.1, 3.6, 1.5], sunColor: 0xffdfba, tableLampIntensity: 0.85, floorLampIntensity: 1.1, floorLampShadeEmissive: 0.52, cityLightsEmissive: 0.14 }),
   makeKf({ hour: 13.0, ...DAY_KF }),
   makeKf({ hour: 16.5, ...DAY_KF, sunPos: [-6.3, 3.35, 1.4], sunColor: 0xffd4a2, tableLampIntensity: 0.9, floorLampIntensity: 1.3, floorLampShadeEmissive: 0.65, cityLightsEmissive: 0.22 }),
   makeKf({ hour: 18.8, ...SUNSET_KF }),
@@ -449,8 +449,8 @@ const CYCLE_KEYFRAMES: ReadonlyArray<TimeKeyframe> = [
 
 const PRESET_RAINY_EVENING: AtmosphereState = makeKf({
   hour: 21.5,
-  exposure: 1.08,
-  envIntensity: 0.32,
+  exposure: 1.12,
+  envIntensity: 0.38,
   bgHex: 0x162233,
   fogHex: 0x1f3047,
   fogDensityScale: 1.24,
@@ -485,8 +485,8 @@ const PRESET_RAINY_EVENING: AtmosphereState = makeKf({
 
 const PRESET_OLED_TOURNAMENT: AtmosphereState = makeKf({
   hour: 23.0,
-  exposure: 1.06,
-  envIntensity: 0.18,
+  exposure: 1.1,
+  envIntensity: 0.28,
   bgHex: 0x090d16,
   fogHex: 0x0b111d,
   fogDensityScale: 1.38,

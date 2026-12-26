@@ -77,6 +77,7 @@ export class BallTrail {
     for (let c = 0; c < 4; c++) this.color[c] += (target[c] - this.color[c]) * k;
     const widthScale = Math.min(1.65, 1 + spinMag * 0.16 + Math.max(0, kmh - 60) / 140);
     const alphaBoost = Math.min(1.25, 0.9 + spinMag * 0.12);
+    const hdrGain = kmh >= 85 ? 1.32 : spinMag > 0.5 ? Math.min(1.24, 1.0 + (spinMag - 0.5) * 0.35) : 1.0;
 
     for (let i = 0; i < this.size; i++) {
       const p = this.points[(this.head - i + N) % N];
@@ -94,9 +95,9 @@ export class BallTrail {
       this.pos[v + 5] = p.z - this.side.z;
       for (let e = 0; e < 2; e++) {
         const o = i * 8 + e * 4;
-        this.col[o] = this.color[0];
-        this.col[o + 1] = this.color[1];
-        this.col[o + 2] = this.color[2];
+        this.col[o] = this.color[0] * hdrGain;
+        this.col[o + 1] = this.color[1] * hdrGain;
+        this.col[o + 2] = this.color[2] * hdrGain;
         this.col[o + 3] = Math.min(1, this.color[3] * alphaBoost) * fade;
       }
     }

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { TableTennisAudio, type VoiceOptionInfo } from './audio';
 import {
   applyRacketEdgeTape,
@@ -40,8 +39,16 @@ import { AdaptiveDprController } from './adaptiveDpr';
 import { loadArenaState } from './arenas';
 import { ARENA_LIGHTING, buildArenaEnvironment } from './arenaBuilders';
 import type { BosphorusMood } from './bosphorusView';
+import {
+  createLightningState,
+  resolveExteriorAtmosphereParams,
+  stepLightning,
+  type ExteriorAtmosphereParams,
+} from './exteriorAtmosphere';
+import { DynamicRoomEnvManager, PostFxPipeline } from './postFx';
 import { Juggle } from './juggle';
 import { BallTrail } from './ballTrail';
+import { TableBounceMarksPool } from './bounceMark';
 import { createFootworkAnimator } from './footworkAnimator';
 
 /** Oyun hızı (m/s × 3.6) yavaşlatılmış ölçekte; gerçekçi görünsün diye 3.5 ile çarpılır */
@@ -220,7 +227,6 @@ import {
   saveStoredCharacterGlb,
 } from './storageDb';
 import {
-  createBosphorusEquirectTexture,
   createProceduralTextures,
   createTableMap,
   updateTvScoreboard,
@@ -316,10 +322,20 @@ export class TableTennisEngine {
   private stats = new MatchStats();
   public getMatchStats(): MatchStats { return this.stats; }
   private fpRacket: ReturnType<typeof buildFirstPersonRacket>;
-  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
-  private envCacheKey = '';
+  private readonly envManager = new DynamicRoomEnvManager();
+  private readonly postFx: PostFxPipeline;
   private currentBosphorusMood: BosphorusMood = 'sunset';
   private currentRaining = false;
+  private readonly extAtm: ExteriorAtmosphereParams = {
+    morningMistFactor: 0,
+    cityReflectionStrength: 0,
+    sunShimmerStrength: 0.9,
+    moonFactor: 0,
+    rainChopFactor: 0,
+    wetnessTarget: 0,
+  };
+  private readonly lightningState = createLightningState();
+  private prevLightningFlash = 0;
   private contextLost = false;
 
   // Optional custom .GLB models (IndexedDB + /models/)
@@ -352,6 +368,7 @@ export class TableTennisEngine {
   private trailEmitTimer = 0;
   private bounceRings: BounceRing[] = [];
   private bounceRingCursor = 0;
+  private bounceMarks!: TableBounceMarksPool;
 
   // Game & UI state
   private mode: ScreenMode = 'title';
@@ -726,6 +743,7 @@ export class TableTennisEngine {
     const aspect = w / h;
     this.camera = new THREE.PerspectiveCamera(aspect < 0.9 ? 58 : 44, aspect, 0.08, 340);
     this.renderer.setSize(w, h, false);
+    this.postFx = new PostFxPipeline(this.renderer, this.scene, this.camera, w, h, initialDpr);
 
     // Lighting rig: theme-driven lighting (default: warm golden afternoon)
     this.hemiLight = new THREE.HemisphereLight(0xdce6f2, 0x735234, 0.72);
@@ -978,6 +996,7 @@ export class TableTennisEngine {
         maxLife: 0.28,
       });
     }
+    this.bounceMarks = new TableBounceMarksPool(this.scene, this.textures.bounceMarkMap);
 
     // Bind events
     this.bindEvents();
@@ -1863,6 +1882,21 @@ export class TableTennisEngine {
           this.ballPos,
         );
         this.spawnBounceRing(this.ballPos.x, this.ballPos.z, this.ballSpinZ, this.ballVel.lengthSq(), this.ballSpinX);
+        this.bounceMarks.spawn(
+          {
+            x: this.ballPos.x,
+            z: this.ballPos.z,
+            velX: this.ballVel.x,
+            velZ: this.ballVel.z,
+            speedSq: this.ballVel.lengthSq(),
+            spinX: this.ballSpinX,
+            spinZ: this.ballSpinZ,
+            impact: bounce.impact,
+            halfWidth: TABLE_HALF_W,
+            halfLength: TABLE_HALF_L,
+          },
+          TABLE_HEIGHT,
+        );
       }
 
       const chk = this.trickShotScene.checkBall(
@@ -3055,25 +3089,19 @@ export class TableTennisEngine {
     }
   }
 
-  private updateEnvironmentMap(key: BosphorusMood | 'studio'): void {
-    if (this.envCacheKey === key) return;
-    this.envCacheKey = key;
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    let nextTarget: THREE.WebGLRenderTarget;
+  private updateEnvironmentMap(key: BosphorusMood | 'studio', force = false): void {
     if (key === 'studio') {
-      const roomEnv = new RoomEnvironment();
-      nextTarget = pmrem.fromScene(roomEnv, 0.04);
-      roomEnv.dispose();
-    } else {
-      const eqTex = createBosphorusEquirectTexture(key);
-      nextTarget = pmrem.fromEquirectangular(eqTex);
-      eqTex.dispose();
+      this.envManager.applyStudioEnvironment(this.renderer, this.scene);
+      return;
     }
-    const prev = this.envRenderTarget;
-    this.envRenderTarget = nextTarget;
-    this.scene.environment = nextTarget.texture;
-    prev?.dispose();
-    pmrem.dispose();
+    this.envManager.maybeUpdateFromAtmosphere(
+      this.renderer,
+      this.scene,
+      this.atmCurrent,
+      this.settings.atmosfer_preset,
+      this.simTime,
+      force,
+    );
   }
 
   private applyArenaLighting(arenaId: ArenaId): void {
@@ -3159,7 +3187,7 @@ export class TableTennisEngine {
     const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.sunset;
     const mood = moodOverride ?? theme;
     this.currentBosphorusMood = mood;
-    this.updateEnvironmentMap(mood);
+    this.updateEnvironmentMap(mood, true);
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(t.bgHex);
     }
@@ -3199,13 +3227,30 @@ export class TableTennisEngine {
       this.scene.fog.color.setRGB(s.fogColor[0], s.fogColor[1], s.fogColor[2]);
       this.scene.fog.density = preset.fogDensity * s.fogDensityScale;
     }
-    this.renderer.toneMappingExposure = s.exposure;
+    this.postFx.applyAtmosphere(s, this.settings.atmosfer_preset);
     this.scene.environmentIntensity = s.envIntensity;
-    this.hemiLight.color.setRGB(s.hemiSky[0], s.hemiSky[1], s.hemiSky[2]);
+    this.envManager.maybeUpdateFromAtmosphere(
+      this.renderer,
+      this.scene,
+      s,
+      this.settings.atmosfer_preset,
+      this.simTime,
+      false,
+    );
+    const flash = this.lightningState.flashIntensity;
+    this.hemiLight.color.setRGB(
+      Math.min(1, s.hemiSky[0] + flash * 0.24),
+      Math.min(1, s.hemiSky[1] + flash * 0.3),
+      Math.min(1, s.hemiSky[2] + flash * 0.44),
+    );
     this.hemiLight.groundColor.setRGB(s.hemiGround[0], s.hemiGround[1], s.hemiGround[2]);
-    this.hemiLight.intensity = s.hemiIntensity;
-    this.keyLight.color.setRGB(s.sunColor[0], s.sunColor[1], s.sunColor[2]);
-    this.keyLight.intensity = s.sunIntensity;
+    this.hemiLight.intensity = s.hemiIntensity + flash * 0.48;
+    this.keyLight.color.setRGB(
+      Math.min(1, s.sunColor[0] + flash * 0.2),
+      Math.min(1, s.sunColor[1] + flash * 0.26),
+      Math.min(1, s.sunColor[2] + flash * 0.4),
+    );
+    this.keyLight.intensity = s.sunIntensity + flash * 0.72;
     this.keyLight.position.set(s.sunPos[0], s.sunPos[1], s.sunPos[2]);
     this.fillLight.color.setRGB(s.fillColor[0], s.fillColor[1], s.fillColor[2]);
     this.fillLight.intensity = s.fillIntensity;
@@ -3283,6 +3328,12 @@ export class TableTennisEngine {
       !this.isSoftwareGl && targetDpr > 1,
     );
     this.renderer.setPixelRatio(appliedDpr);
+    const resizeRect = this.container.getBoundingClientRect();
+    this.postFx.resize(
+      Math.max(1, resizeRect.width || window.innerWidth),
+      Math.max(1, resizeRect.height || window.innerHeight),
+      appliedDpr,
+    );
     const shadowsOn = !this.isSoftwareGl && preset.shadows;
     this.renderer.shadowMap.enabled = shadowsOn;
     this.keyLight.castShadow = shadowsOn;
@@ -3337,13 +3388,27 @@ export class TableTennisEngine {
     if (inLivingRoom && !this.neonActive) {
       const prevMood = this.currentBosphorusMood;
       this.currentBosphorusMood = this.atmTarget.bosphorusMood;
-      if (!this.atmInitialized || prevMood !== this.currentBosphorusMood) {
-        this.updateEnvironmentMap(this.currentBosphorusMood);
-      }
       if (!this.atmInitialized) {
         copyAtmosphereState(this.atmCurrent, this.atmTarget);
         this.atmInitialized = true;
+        this.envManager.maybeUpdateFromAtmosphere(
+          this.renderer,
+          this.scene,
+          this.atmCurrent,
+          this.settings.atmosfer_preset,
+          this.simTime,
+          true,
+        );
         this.applyAtmosphereFrame(this.atmCurrent);
+      } else if (prevMood !== this.currentBosphorusMood) {
+        this.envManager.maybeUpdateFromAtmosphere(
+          this.renderer,
+          this.scene,
+          this.atmTarget,
+          this.settings.atmosfer_preset,
+          this.simTime,
+          true,
+        );
       }
     }
   }
@@ -3583,6 +3648,7 @@ export class TableTennisEngine {
     for (let i = 0; i < this.bounceRings.length; i++) {
       this.bounceRings[i].mesh.visible = false;
     }
+    this.bounceMarks.clear();
     this.secondBallActive = false;
     this.secondBallMesh.visible = false;
     this.secondBallShadow.visible = false;
@@ -4450,6 +4516,7 @@ export class TableTennisEngine {
     this.camera.fov = aspect < 0.9 ? 58 : 44;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.postFx.resize(w, h, this.renderer.getPixelRatio());
     this.updateCameraTargets();
     if (this.mode === 'editor') {
       this.camPos.copy(this.desiredCamPos);
@@ -4593,6 +4660,12 @@ export class TableTennisEngine {
       const dprStep = this.adaptiveDpr.recordFrame(rawDt);
       if (dprStep.changed) {
         this.renderer.setPixelRatio(dprStep.ratio);
+        const r = this.container.getBoundingClientRect();
+        this.postFx.resize(
+          Math.max(1, r.width || window.innerWidth),
+          Math.max(1, r.height || window.innerHeight),
+          dprStep.ratio,
+        );
       }
     }
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -4630,9 +4703,14 @@ export class TableTennisEngine {
             }
           }
         }
-        if (dampAtmosphereState(this.atmCurrent, this.atmTarget, dt, 3.0)) {
+        const lightningActive = this.currentRaining && !this.neonActive && !this.photoModeActive;
+        const flash = stepLightning(this.lightningState, dt, lightningActive);
+        const atmChanged = dampAtmosphereState(this.atmCurrent, this.atmTarget, dt, 3.0);
+        if (atmChanged || flash > 0.001 || this.prevLightningFlash > 0.001) {
+          this.prevLightningFlash = flash;
           this.applyAtmosphereFrame(this.atmCurrent);
         }
+        resolveExteriorAtmosphereParams(this.atmCurrent, this.currentRaining, this.extAtm);
         const gfxPreset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
         if (gfxPreset.lightShafts) {
           this.room.updateLightShafts?.(
@@ -4648,6 +4726,11 @@ export class TableTennisEngine {
         mood: this.currentBosphorusMood,
         raining: this.currentRaining,
         cityLightOverride: this.atmInitialized ? this.atmCurrent.cityLightsEmissive : undefined,
+        morningMist: this.atmInitialized ? this.extAtm.morningMistFactor : 0,
+        cityReflection: this.atmInitialized ? this.extAtm.cityReflectionStrength : undefined,
+        sunShimmer: this.atmInitialized ? this.extAtm.sunShimmerStrength : undefined,
+        moonFactor: this.atmInitialized ? this.extAtm.moonFactor : undefined,
+        lightningFlash: this.atmInitialized ? this.lightningState.flashIntensity : 0,
       });
       const doorAmt = this.room.getSlidingDoorOpenAmount?.() ?? (this.slidingDoorOpen ? 1 : 0);
       const outside = this.mode === 'freeroam' && this.freeRoam.x < -4.2;
@@ -4936,6 +5019,7 @@ export class TableTennisEngine {
       br.mesh.scale.setScalar(scale);
       br.mat.opacity = (1 - prog) * 0.62;
     }
+    this.bounceMarks.update(dt);
 
     // Dinamik takip açısı her karede hedef günceller
     if (!this.replayActive && this.settings.kamera_acisi === 'takip') this.updateCameraTargets();
@@ -5013,8 +5097,12 @@ export class TableTennisEngine {
     // Subtle pointer velocity decay
     this.pointerVel.multiplyScalar(0.84);
 
-    // Render scene
-    this.renderer.render(this.scene, this.camera);
+    // Render scene via PostFxPipeline (bypasses cleanly on Düşük, software GL, or low adaptive DPR)
+    this.postFx.render({
+      quality: this.settings.grafik_kalitesi,
+      isSoftwareGl: this.isSoftwareGl,
+      currentDpr: this.adaptiveDpr.getState().ratio,
+    });
     this.tickBallSquash(dt);
     this.scheduleNextFrame();
   }
@@ -5702,6 +5790,21 @@ export class TableTennisEngine {
         );
         this.spawnBurst(this.ballPos.x, TABLE_HEIGHT + 0.01, this.ballPos.z, 4);
         this.spawnBounceRing(this.ballPos.x, this.ballPos.z, this.ballSpinZ, this.ballVel.lengthSq(), this.ballSpinX);
+        this.bounceMarks.spawn(
+          {
+            x: this.ballPos.x,
+            z: this.ballPos.z,
+            velX: this.ballVel.x,
+            velZ: this.ballVel.z,
+            speedSq: this.ballVel.lengthSq(),
+            spinX: this.ballSpinX,
+            spinZ: this.ballSpinZ,
+            impact: bounce.impact,
+            halfWidth: TABLE_HALF_W,
+            halfLength: TABLE_HALF_L,
+          },
+          TABLE_HEIGHT,
+        );
 
         const expectedOpponentSide: Side = this.lastHitter === 'player' ? 'opponent' : 'player';
         this.lastBounceSide = side;
@@ -6578,9 +6681,8 @@ export class TableTennisEngine {
         delete this.glbModels[k];
       }
     });
-    this.envRenderTarget?.dispose();
-    this.envRenderTarget = null;
-    this.scene.environment = null;
+    this.postFx.dispose();
+    this.envManager.dispose(this.scene);
     this.textures.dispose();
     this.ballTexture?.dispose();
     this.ballMesh.geometry.dispose();
@@ -6611,6 +6713,7 @@ export class TableTennisEngine {
         this.bounceRings[i].mat.dispose();
       }
     }
+    this.bounceMarks.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

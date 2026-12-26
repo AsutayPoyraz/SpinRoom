@@ -127,6 +127,7 @@ export interface ProceduralTexturePack {
   rubberBlackMap: THREE.CanvasTexture;
   rubberBump: THREE.CanvasTexture;
   shadowDisc: THREE.CanvasTexture;
+  bounceMarkMap: THREE.CanvasTexture;
   dustMoteMap: THREE.CanvasTexture;
   turntableRing: THREE.CanvasTexture;
   cityWindowMap: THREE.CanvasTexture;
@@ -400,16 +401,62 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     const bBase = 152 + Math.floor(rand() * 34);
     pbCtx.fillStyle = `rgb(${bBase},${bBase},${bBase})`;
     pbCtx.fillRect(x + 1, y + 1, w - 3.5, h - 3.5);
-    pbCtx.strokeStyle = '#242424';
-    pbCtx.lineWidth = 2.4;
+    // Subtle wood-grain micro-grooves in bump map
+    for (let g = 0; g < 6; g++) {
+      const darkG = rand() > 0.4;
+      pbCtx.strokeStyle = darkG
+        ? `rgba(88, 88, 88, ${0.14 + rand() * 0.14})`
+        : `rgba(215, 215, 215, ${0.1 + rand() * 0.12})`;
+      pbCtx.lineWidth = 0.7 + rand() * 0.9;
+      pbCtx.beginPath();
+      if (horizontal) {
+        const gy = y + 3 + (g / 6) * (h - 6) + (rand() - 0.5) * 2;
+        pbCtx.moveTo(x + 2, gy);
+        pbCtx.lineTo(x + w - 3, gy + (rand() - 0.5) * 2.5);
+      } else {
+        const gx = x + 3 + (g / 6) * (w - 6) + (rand() - 0.5) * 2;
+        pbCtx.moveTo(gx, y + 2);
+        pbCtx.lineTo(gx + (rand() - 0.5) * 2.5, y + h - 3);
+      }
+      pbCtx.stroke();
+    }
+    pbCtx.strokeStyle = '#1d1d1d';
+    pbCtx.lineWidth = 2.6;
     pbCtx.strokeRect(x, y, w - 1.5, h - 1.5);
 
-    // Satin walnut roughness variation per plank (subtle specular sheen)
-    const rVal = 86 + Math.floor(rand() * 52);
-    prCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+    // Satin center vs matte grain edges & beveled joints in roughness map
+    const rCenter = 74 + Math.floor(rand() * 36);
+    const rEdge = Math.min(205, rCenter + 38 + Math.floor(rand() * 20));
+    const rGrad = prCtx.createRadialGradient(
+      x + w * 0.5,
+      y + h * 0.5,
+      Math.min(w, h) * 0.18,
+      x + w * 0.5,
+      y + h * 0.5,
+      Math.max(w, h) * 0.62,
+    );
+    rGrad.addColorStop(0, `rgb(${rCenter},${rCenter},${rCenter})`);
+    rGrad.addColorStop(1, `rgb(${rEdge},${rEdge},${rEdge})`);
+    prCtx.fillStyle = rGrad;
     prCtx.fillRect(x, y, w - 2, h - 2);
-    prCtx.strokeStyle = '#b8b8b8';
-    prCtx.lineWidth = 2;
+    // Fine grain roughness streaks (matte pores over satin plank)
+    for (let g = 0; g < 6; g++) {
+      prCtx.strokeStyle = rand() > 0.35 ? 'rgba(182,182,182,0.28)' : 'rgba(62,62,62,0.18)';
+      prCtx.lineWidth = 0.8 + rand() * 0.9;
+      prCtx.beginPath();
+      if (horizontal) {
+        const gy = y + 3 + (g / 6) * (h - 6) + (rand() - 0.5) * 2;
+        prCtx.moveTo(x + 2, gy);
+        prCtx.lineTo(x + w - 3, gy + (rand() - 0.5) * 2.2);
+      } else {
+        const gx = x + 3 + (g / 6) * (w - 6) + (rand() - 0.5) * 2;
+        prCtx.moveTo(gx, y + 2);
+        prCtx.lineTo(gx + (rand() - 0.5) * 2.2, y + h - 3);
+      }
+      prCtx.stroke();
+    }
+    prCtx.strokeStyle = '#d8d8d8';
+    prCtx.lineWidth = 2.3;
     prCtx.strokeRect(x, y, w - 1.5, h - 1.5);
   };
 
@@ -493,14 +540,32 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   // 3) 1024x1024 NAVY MATTE TABLE TENNIS SURFACE (Albedo + Roughness)
   // =========================================================================
   const [trCanvas, trCtx] = makeCanvas(1024, 1024);
-  trCtx.fillStyle = '#787878';
+  trCtx.fillStyle = '#929292';
   trCtx.fillRect(0, 0, 1024, 1024);
-  trCtx.strokeStyle = 'rgba(72, 72, 72, 0.25)';
-  trCtx.lineWidth = 2;
-  for (let i = 0; i < 160; i++) {
+  // Soft matte-satin radial play-zone variation (smoothly diffuses lamp & sunset glare)
+  const trZone = trCtx.createRadialGradient(512, 512, 120, 512, 512, 680);
+  trZone.addColorStop(0, 'rgba(132, 132, 132, 0.35)');
+  trZone.addColorStop(0.65, 'rgba(154, 154, 154, 0.18)');
+  trZone.addColorStop(1, 'rgba(182, 182, 182, 0.38)');
+  trCtx.fillStyle = trZone;
+  trCtx.fillRect(0, 0, 1024, 1024);
+  // Ultra-fine satin micro-grain speckles (single ImageData pass, fast & deterministic)
+  const trImg = trCtx.getImageData(0, 0, 1024, 1024);
+  const trData = trImg.data;
+  for (let i = 0; i < trData.length; i += 4) {
+    const jitter = Math.floor((rand() - 0.5) * 28);
+    const v = Math.max(108, Math.min(204, trData[i] + jitter));
+    trData[i] = v;
+    trData[i + 1] = v;
+    trData[i + 2] = v;
+  }
+  trCtx.putImageData(trImg, 0, 0);
+  trCtx.strokeStyle = 'rgba(112, 112, 112, 0.22)';
+  trCtx.lineWidth = 1.6;
+  for (let i = 0; i < 180; i++) {
     const sx = rand() * 1024;
     const sy = rand() * 1024;
-    const len = 16 + rand() * 85;
+    const len = 18 + rand() * 90;
     const ang = rand() * Math.PI * 2;
     trCtx.beginPath();
     trCtx.moveTo(sx, sy);
@@ -605,6 +670,19 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const shadowDisc = track(configureTexture(new THREE.CanvasTexture(sdCanvas), maxAniso, true, 1, 1));
   shadowDisc.wrapS = THREE.ClampToEdgeWrapping;
   shadowDisc.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 7a) Subtle Soft Matte Ball-Table Scuff / Contact Mark Decal
+  const [bmCanvas, bmCtx] = makeCanvas(128, 128);
+  const bmGrad = bmCtx.createRadialGradient(64, 64, 4, 64, 64, 56);
+  bmGrad.addColorStop(0, 'rgba(255, 252, 245, 0.92)');
+  bmGrad.addColorStop(0.38, 'rgba(236, 242, 252, 0.42)');
+  bmGrad.addColorStop(0.75, 'rgba(210, 224, 246, 0.14)');
+  bmGrad.addColorStop(1, 'rgba(200, 216, 242, 0)');
+  bmCtx.fillStyle = bmGrad;
+  bmCtx.fillRect(0, 0, 128, 128);
+  const bounceMarkMap = track(configureTexture(new THREE.CanvasTexture(bmCanvas), maxAniso, true, 1, 1));
+  bounceMarkMap.wrapS = THREE.ClampToEdgeWrapping;
+  bounceMarkMap.wrapT = THREE.ClampToEdgeWrapping;
 
   // 7b) Soft Radial Dust Mote Sprite
   const [dmCanvas, dmCtx] = makeCanvas(64, 64);
@@ -756,6 +834,7 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     rubberBlackMap,
     rubberBump,
     shadowDisc,
+    bounceMarkMap,
     dustMoteMap,
     turntableRing,
     cityWindowMap,

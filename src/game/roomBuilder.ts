@@ -24,6 +24,7 @@ import { buildDartboardProp } from './dartGame';
 import { buildStoneSkipProp } from './stoneSkipGame';
 import type { AtmospherePresetId, AtmosphereState } from './atmosphere';
 import { createLightShaftsSystem } from './lightShafts';
+import { createGlassRainLayer } from './exteriorAtmosphere';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -71,7 +72,16 @@ export interface RoomBuildResult {
   update?: (
     dt: number,
     elapsed: number,
-    opts?: { mood?: BosphorusMood; raining?: boolean; cityLightOverride?: number },
+    opts?: {
+      mood?: BosphorusMood;
+      raining?: boolean;
+      cityLightOverride?: number;
+      morningMist?: number;
+      cityReflection?: number;
+      sunShimmer?: number;
+      moonFactor?: number;
+      lightningFlash?: number;
+    },
   ) => void;
   updateLightShafts?: (
     atm: AtmosphereState,
@@ -130,11 +140,11 @@ export function buildModernRoom(
       color: 0xffffff,
       map: tex.parquetMap,
       bumpMap: tex.parquetBump,
-      bumpScale: 0.018,
+      bumpScale: 0.022,
       roughnessMap: tex.parquetRough,
-      roughness: 0.44,
+      roughness: 0.48,
       metalness: 0.03,
-      envMapIntensity: 0.95,
+      envMapIntensity: 0.92,
     }),
   );
 
@@ -185,7 +195,7 @@ export function buildModernRoom(
       bumpScale: 0.008,
       roughness: 0.44,
       metalness: 0.04,
-      envMapIntensity: 0.78,
+      envMapIntensity: 0.84,
     }),
   );
 
@@ -219,13 +229,16 @@ export function buildModernRoom(
   );
 
   const windowGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xddecf8,
       transparent: true,
-      opacity: 0.075,
-      roughness: 0.06,
-      metalness: 0.14,
-      envMapIntensity: 1.45,
+      opacity: 0.068,
+      roughness: 0.055,
+      metalness: 0.08,
+      reflectivity: 0.85,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.55,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -268,10 +281,17 @@ export function buildModernRoom(
     }),
   );
 
-  const addContactShadow = (parent: THREE.Object3D, x: number, z: number, sx: number, sz: number) => {
+  const addContactShadow = (
+    parent: THREE.Object3D,
+    x: number,
+    z: number,
+    sx: number,
+    sz: number,
+    y = 0.009,
+  ) => {
     const s = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(sx, sz)), contactShadowMat);
     s.rotation.x = -Math.PI / 2;
-    s.position.set(x, 0.009, z);
+    s.position.set(x, y, z);
     freezeStatic(s);
     parent.add(s);
   };
@@ -506,7 +526,10 @@ export function buildModernRoom(
   const handleOut = new THREE.Mesh(handleGeo, doorHandleMat);
   handleOut.position.set(-0.052, -0.22, doorWidth / 2 - 0.14);
 
-  slidingDoorGroup.add(dLeftStile, dRightStile, dTopRail, dBotRail, dPane, handleIn, handleOut);
+  const glassRain = createGlassRainLayer(doorWidth - 0.1, winH - 0.1);
+  glassRain.mesh.position.set(-0.008, 0, 0);
+  glassRain.mesh.rotation.y = Math.PI / 2;
+  slidingDoorGroup.add(dLeftStile, dRightStile, dTopRail, dBotRail, dPane, glassRain.mesh, handleIn, handleOut);
   group.add(slidingDoorGroup);
 
   let slidingDoorTarget = 0; // 0 = closed, 1 = open
@@ -917,31 +940,40 @@ export function buildModernRoom(
   }
 
   const cushionMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xe3dcd0,
       bumpMap: tex.fabricBump,
-      bumpScale: 0.006,
+      bumpScale: 0.009,
       roughnessMap: tex.fabricRough,
       roughness: 0.88,
       metalness: 0.0,
+      sheen: 0.44,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0xf4eee4),
     }),
   );
   const pillowMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0xcabaa3,
       bumpMap: tex.fabricBump,
-      bumpScale: 0.005,
+      bumpScale: 0.008,
       roughnessMap: tex.fabricRough,
       roughness: 0.9,
+      sheen: 0.46,
+      sheenRoughness: 0.7,
+      sheenColor: new THREE.Color(0xe6dac7),
     }),
   );
   const pillowAccentMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: 0x3b4d5e,
       bumpMap: tex.fabricBump,
-      bumpScale: 0.005,
+      bumpScale: 0.008,
       roughnessMap: tex.fabricRough,
       roughness: 0.9,
+      sheen: 0.56,
+      sheenRoughness: 0.64,
+      sheenColor: new THREE.Color(0x6f879d),
     }),
   );
 
@@ -1017,6 +1049,7 @@ export function buildModernRoom(
       group.add(leg);
     }
   }
+  addContactShadow(group, 0.68, -4.45, 1.16, 0.78);
 
   // Pullable cream woven accent chair (used by Player during intro cutscene)
   const accentChairGroup = new THREE.Group();
@@ -1050,6 +1083,7 @@ export function buildModernRoom(
       accentChairGroup.add(cLeg);
     }
   }
+  addContactShadow(accentChairGroup, 0, 0, 0.72, 0.72, 0.01);
   group.add(accentChairGroup);
 
   // Sideboard cabinet with animated sliding drawer (komodin) along right wall
@@ -1537,6 +1571,7 @@ export function buildModernRoom(
   lampBase.position.set(1.38, 0.014, -5.2);
   freezeStatic(lampBase);
   group.add(lampBase);
+  addContactShadow(group, 1.38, -5.2, 0.46, 0.46);
 
   const lampStand = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.013, 0.016, 1.62, 10)),
@@ -1608,10 +1643,11 @@ export function buildModernRoom(
       color: 0xffffff,
       map: tex.tableMap,
       roughnessMap: tex.tableRough,
-      roughness: 0.44,
-      metalness: 0.06,
-      clearcoat: 0.24,
-      clearcoatRoughness: 0.42,
+      roughness: 0.56,
+      metalness: 0.04,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.52,
+      envMapIntensity: 0.62,
     }),
   );
   const tableTop = new THREE.Mesh(
@@ -1725,7 +1761,7 @@ export function buildModernRoom(
     foot.position.set(lx, 0.015, lz);
     freezeStatic(foot);
     tableGroup.add(foot);
-    addContactShadow(tableGroup, lx, lz, 0.22, 0.22);
+    addContactShadow(tableGroup, lx, lz, 0.24, 0.24, 0.011);
   }
 
   const crossEndGeo = trackGeo(new THREE.BoxGeometry(TABLE_WIDTH - 0.32, 0.036, 0.036));
@@ -1863,7 +1899,16 @@ export function buildModernRoom(
   const update = (
     dt: number,
     elapsed: number,
-    opts?: { mood?: BosphorusMood; raining?: boolean; cityLightOverride?: number },
+    opts?: {
+      mood?: BosphorusMood;
+      raining?: boolean;
+      cityLightOverride?: number;
+      morningMist?: number;
+      cityReflection?: number;
+      sunShimmer?: number;
+      moonFactor?: number;
+      lightningFlash?: number;
+    },
   ): void => {
     if (opts?.mood) lastMood = opts.mood;
     if (typeof opts?.raining === 'boolean') lastRaining = opts.raining;
@@ -1873,8 +1918,15 @@ export function buildModernRoom(
       mood: lastMood,
       raining: lastRaining,
       cityLightOverride: opts?.cityLightOverride,
+      morningMist: opts?.morningMist,
+      cityReflection: opts?.cityReflection,
+      sunShimmer: opts?.sunShimmer,
+      moonFactor: opts?.moonFactor,
+      lightningFlash: opts?.lightningFlash,
     });
+    bosphorusPier.setWetness(lastRaining ? 1 : 0);
     bosphorusPier.update(dt, elapsed);
+    glassRain.update(dt, elapsed, lastRaining, opts?.lightningFlash ?? 0);
     dartboard.update(dt);
     stoneSkip.update(dt);
     // Smoothly animate Bay 3 sliding glass door panel
@@ -1906,6 +1958,12 @@ export function buildModernRoom(
   const setQuality = (quality: GraphicsQuality, isSoftwareGl: boolean): void => {
     bosphorus.setQuality(quality, isSoftwareGl);
     lightShafts.setQuality(quality, isSoftwareGl);
+    glassRain.setQuality(quality, isSoftwareGl);
+    const fabricSheenOn = quality !== 'Düşük';
+    cushionMat.sheen = fabricSheenOn ? 0.44 : 0;
+    pillowMat.sheen = fabricSheenOn ? 0.46 : 0;
+    pillowAccentMat.sheen = fabricSheenOn ? 0.56 : 0;
+    windowGlassMat.clearcoat = fabricSheenOn ? 0.65 : 0;
   };
 
   return {
@@ -1973,6 +2031,7 @@ export function buildModernRoom(
         monogramTex.dispose();
         monogramTex = null;
       }
+      glassRain.dispose();
       lightShafts.dispose();
       stoneSkip.dispose();
       dartboard.dispose();

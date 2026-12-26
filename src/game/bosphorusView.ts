@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { GraphicsQuality } from './types';
+import { computeDeckWetnessProps } from './exteriorAtmosphere';
 
 export type BosphorusMood = 'dawn' | 'afternoon' | 'sunset' | 'night';
 
@@ -9,6 +10,11 @@ export interface BosphorusUpdateParams {
   mood: BosphorusMood;
   raining: boolean;
   cityLightOverride?: number;
+  morningMist?: number;
+  cityReflection?: number;
+  sunShimmer?: number;
+  moonFactor?: number;
+  lightningFlash?: number;
 }
 
 interface PalettePreset {
@@ -95,9 +101,9 @@ const PALETTES: Record<BosphorusMood, PalettePreset> = {
   },
 };
 
-const RAIN_HORIZON_TINT = new THREE.Color('#7f90a0');
-const RAIN_SKY_TINT = new THREE.Color('#5a6b7c');
-const RAIN_WATER_TINT = new THREE.Color('#263746');
+const RAIN_HORIZON_TINT = new THREE.Color('#3e536b');
+const RAIN_SKY_TINT = new THREE.Color('#1d2e45');
+const RAIN_WATER_TINT = new THREE.Color('#0f1f30');
 
 export interface FerryWorldState {
   x: number;
@@ -227,6 +233,9 @@ export function buildBosphorusView(): BosphorusViewController {
     uSunGlowStrength: { value: cur.sunGlowStrength },
     uNightFactor: { value: cur.nightFactor },
     uRainFactor: { value: 0.0 },
+    uMistFactor: { value: 0.0 },
+    uMoonFactor: { value: 0.0 },
+    uLightning: { value: 0.0 },
   };
 
   const skyMat = trackMat(
@@ -254,6 +263,9 @@ export function buildBosphorusView(): BosphorusViewController {
         uniform float uSunGlowStrength;
         uniform float uNightFactor;
         uniform float uRainFactor;
+        uniform float uMistFactor;
+        uniform float uMoonFactor;
+        uniform float uLightning;
         varying vec3 vWorldDir;
 
         float hash21(vec2 p) {
@@ -308,18 +320,35 @@ export function buildBosphorusView(): BosphorusViewController {
             float cloudAlpha = smoothstep(cloudCover, cloudCover + 0.32, n) * smoothstep(0.015, 0.16, dir.y);
             vec3 litCloud = mix(uCloudTint, uSunColor * 1.15, pow(sunCos, 4.0) * 0.58 * uSunGlowStrength);
             litCloud = mix(litCloud, uMidSky * 0.78, uRainFactor * 0.65);
+            litCloud += vec3(0.55, 0.68, 0.92) * (uLightning * 0.65);
             col = mix(col, litCloud, cloudAlpha * mix(0.56, 0.84, uRainFactor));
           }
 
-          // Crisp subtle stars at night
+          // Subtle low Bosphorus morning mist ribbon along horizon
+          if (uMistFactor > 0.01 && dir.y > -0.04 && dir.y < 0.18) {
+            float band = smoothstep(-0.04, 0.015, dir.y) * (1.0 - smoothstep(0.045, 0.18, dir.y));
+            float mistNoise = 0.72 + 0.28 * noise2(vec2(dir.x * 4.2 + uTime * 0.012, dir.z * 4.2));
+            vec3 mistCol = mix(uHorizon, vec3(0.95, 0.9, 0.86), 0.45);
+            col = mix(col, mistCol, band * mistNoise * uMistFactor * 0.58);
+          }
+
+          // Soft cool moonlight halo & subtle night stars
+          if (uMoonFactor > 0.05 && dir.y > 0.08 && uRainFactor < 0.75) {
+            float moonGlow = pow(sunCos, 16.0) * 0.35 + pow(sunCos, 140.0) * 0.8;
+            col += vec3(0.76, 0.85, 1.0) * moonGlow * uMoonFactor * (1.0 - uRainFactor * 0.8);
+          }
           if (uNightFactor > 0.05 && dir.y > 0.12 && uRainFactor < 0.6) {
             vec2 starCell = floor(dir.xz / (dir.y + 0.45) * 165.0);
             float starSeed = hash21(starCell);
             if (starSeed > 0.993) {
-              float starBright = smoothstep(0.12, 0.38, dir.y) * uNightFactor * (1.0 - uRainFactor);
-              col += vec3(0.85, 0.91, 1.0) * starBright * 0.55;
+              float twinkle = 0.78 + 0.22 * sin(uTime * 1.4 + starSeed * 62.0);
+              float starBright = smoothstep(0.12, 0.38, dir.y) * uNightFactor * (1.0 - uRainFactor) * twinkle;
+              col += vec3(0.85, 0.91, 1.0) * starBright * 0.62;
             }
           }
+
+          // Subtle cool-blue distant lightning flash across overcast sky
+          col += vec3(0.62, 0.74, 0.95) * (uLightning * 0.42 * (0.4 + 0.6 * h));
 
           if (dir.y < 0.0) {
             col = mix(col, uHorizon * 0.72, smoothstep(0.0, -0.18, dir.y));
@@ -350,6 +379,10 @@ export function buildBosphorusView(): BosphorusViewController {
     uWaterShallow: { value: cur.waterShallow.clone() },
     uSunSpecStrength: { value: cur.sunSpecStrength },
     uRainFactor: { value: 0.0 },
+    uCityLightStrength: { value: cur.cityLightStrength },
+    uMistFactor: { value: 0.0 },
+    uMoonFactor: { value: 0.0 },
+    uLightning: { value: 0.0 },
   };
 
   const waterMat = trackMat(
@@ -375,9 +408,19 @@ export function buildBosphorusView(): BosphorusViewController {
         uniform vec3 uWaterShallow;
         uniform float uSunSpecStrength;
         uniform float uRainFactor;
+        uniform float uCityLightStrength;
+        uniform float uMistFactor;
+        uniform float uMoonFactor;
+        uniform float uLightning;
         varying vec3 vWorldPos;
 
-        vec2 waveGrad(vec2 p, float t, float q) {
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.53);
+          return fract(p.x * p.y);
+        }
+
+        vec2 waveGrad(vec2 p, float t, float q, float rain) {
           vec2 g = vec2(0.0);
           // 2 primary swell directions
           float p1 = dot(p, vec2(0.85, 0.52)) * 0.68 + t * 1.15;
@@ -397,6 +440,16 @@ export function buildBosphorusView(): BosphorusViewController {
             float p5 = dot(p, vec2(0.55, 0.83)) * 5.6 + t * 3.1;
             g += vec2(0.55, 0.83) * cos(p5) * 0.007;
           }
+          // Subtle raindrop ring ripples on medium/high quality
+          if (q > 0.5 && rain > 0.04) {
+            vec2 cell = floor(p * 0.75);
+            vec2 f = fract(p * 0.75) - 0.5;
+            float seed = hash21(cell);
+            float cycle = fract(t * 0.95 + seed * 7.13);
+            float r = length(f);
+            float ring = sin((r - cycle * 0.48) * 38.0) * exp(-r * 6.5) * (1.0 - cycle);
+            g += normalize(f + vec2(0.001)) * ring * 0.024 * rain;
+          }
           return g;
         }
 
@@ -406,27 +459,52 @@ export function buildBosphorusView(): BosphorusViewController {
           vec3 V = toCam / max(dist, 0.001);
 
           // Attenuate high-frequency waves cleanly with distance
-          float waveScale = mix(0.22, 1.0, exp(-dist * 0.011)) * (1.0 + uRainFactor * 0.35);
-          vec2 grad = waveGrad(vWorldPos.xz, uTime, uQuality) * waveScale;
+          float waveScale = mix(0.22, 1.0, exp(-dist * 0.011)) * (1.0 + uRainFactor * 0.45);
+          vec2 grad = waveGrad(vWorldPos.xz, uTime, uQuality, uRainFactor) * waveScale;
           vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
 
           float ndv = max(dot(N, V), 0.0);
-          float fresnel = pow(1.0 - ndv, 4.2);
+          float fresnel = pow(1.0 - ndv, 4.0);
 
           vec3 R = reflect(-V, N);
           float reflUp = clamp(R.y, 0.0, 1.0);
           vec3 skyRefl = mix(uHorizon, uZenith, smoothstep(0.0, 0.55, reflUp));
+          skyRefl += vec3(0.55, 0.68, 0.92) * (uLightning * 0.45);
 
           // Deep Bosphorus water color mixed with Fresnel sky reflection
           vec3 bodyCol = mix(uWaterDeep, uWaterShallow, smoothstep(10.0, 95.0, dist) * 0.55);
+          bodyCol *= (1.0 - uRainFactor * 0.22);
           vec3 col = mix(bodyCol, skyRefl, clamp(0.14 + fresnel * 0.82, 0.0, 0.94));
 
-          // Sun / moon specular shimmer path
+          // Sun / moon specular shimmer path (vivid golden path at sunset)
           vec3 L = normalize(uSunDir);
           float rdl = max(dot(normalize(vec3(R.x, max(R.y, 0.015), R.z)), L), 0.0);
-          float tightSpec = pow(rdl, 150.0) * 1.45;
-          float broadSheen = pow(rdl, 22.0) * 0.24;
-          col += uSunColor * (tightSpec + broadSheen) * uSunSpecStrength * (1.0 - uRainFactor * 0.82);
+          float tightSpec = pow(rdl, 150.0) * 1.55;
+          float broadSheen = pow(rdl, 22.0) * 0.26;
+          vec3 glintCol = mix(uSunColor, vec3(0.78, 0.88, 1.0), uMoonFactor * 0.55);
+          col += glintCol * (tightSpec + broadSheen) * uSunSpecStrength * (1.0 - uRainFactor * 0.82);
+
+          // Opposite-shore vertical shimmering city light reflections (night, sunset, rainy evening)
+          if (uCityLightStrength > 0.04) {
+            // Project reflection stripes from the viewer's azimuth so columns run straight toward the camera
+            float viewAz = atan(-V.x, -V.z);
+            float distort = grad.x * 0.55 + grad.y * 0.25;
+            float stripeA = pow(max(0.0, sin((viewAz + distort * 0.08) * 42.0)), 14.0);
+            float stripeB = pow(max(0.0, sin((viewAz * 1.45 + 1.1 - distort * 0.11) * 31.0)), 16.0);
+            float shoreFade = smoothstep(10.0, 36.0, dist) * (1.0 - smoothstep(108.0, 165.0, dist));
+            float viewAlign = smoothstep(0.0, 0.4, fresnel);
+            float waveMask = 0.45 + 0.55 * sin(dist * 0.9 - uTime * 2.6 + grad.x * 22.0);
+            vec3 cityAmber = mix(vec3(1.0, 0.72, 0.34), vec3(1.0, 0.88, 0.62), stripeB);
+            float cityRefl = (stripeA * 0.75 + stripeB * 0.6) * shoreFade * viewAlign * waveMask * uCityLightStrength;
+            col += cityAmber * cityRefl * mix(0.82, 0.62, uRainFactor);
+          }
+
+          // Distant lightning sheen on water
+          col += vec3(0.55, 0.68, 0.92) * (uLightning * 0.32 * fresnel);
+
+          // Low morning mist blending softly across far water
+          float mistBand = smoothstep(26.0, 118.0, dist) * uMistFactor;
+          col = mix(col, mix(uHorizon, vec3(0.92, 0.88, 0.84), 0.38), mistBand * 0.45);
 
           // Atmospheric horizon blend
           float fogFactor = smoothstep(82.0, 215.0, dist);
@@ -970,6 +1048,11 @@ export function buildBosphorusView(): BosphorusViewController {
     mood,
     raining,
     cityLightOverride,
+    morningMist,
+    cityReflection,
+    sunShimmer,
+    moonFactor,
+    lightningFlash,
   }: BosphorusUpdateParams): void => {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     const target = PALETTES[mood] ?? PALETTES.sunset;
@@ -1015,6 +1098,12 @@ export function buildBosphorusView(): BosphorusViewController {
     skyUniforms.uSunGlowStrength.value = cur.sunGlowStrength;
     skyUniforms.uNightFactor.value = cur.nightFactor;
     skyUniforms.uRainFactor.value = rainMix;
+    const safeMist = typeof morningMist === 'number' && Number.isFinite(morningMist) ? THREE.MathUtils.clamp(morningMist, 0, 1) : 0;
+    const safeMoon = typeof moonFactor === 'number' && Number.isFinite(moonFactor) ? THREE.MathUtils.clamp(moonFactor, 0, 1) : cur.nightFactor;
+    const safeFlash = typeof lightningFlash === 'number' && Number.isFinite(lightningFlash) ? THREE.MathUtils.clamp(lightningFlash, 0, 1) : 0;
+    skyUniforms.uMistFactor.value = THREE.MathUtils.lerp(skyUniforms.uMistFactor.value, safeMist, alpha);
+    skyUniforms.uMoonFactor.value = THREE.MathUtils.lerp(skyUniforms.uMoonFactor.value, safeMoon, alpha);
+    skyUniforms.uLightning.value = safeFlash;
 
     waterUniforms.uTime.value = elapsed;
     waterUniforms.uZenith.value.copy(cur.zenith);
@@ -1023,11 +1112,30 @@ export function buildBosphorusView(): BosphorusViewController {
     waterUniforms.uSunDir.value.copy(cur.sunDir);
     waterUniforms.uWaterDeep.value.copy(cur.waterDeep);
     waterUniforms.uWaterShallow.value.copy(cur.waterShallow);
-    waterUniforms.uSunSpecStrength.value = cur.sunSpecStrength;
+    const shimmerTarget =
+      typeof sunShimmer === 'number' && Number.isFinite(sunShimmer)
+        ? cur.sunSpecStrength * Math.max(0.1, sunShimmer)
+        : cur.sunSpecStrength;
+    waterUniforms.uSunSpecStrength.value = THREE.MathUtils.lerp(waterUniforms.uSunSpecStrength.value, shimmerTarget, alpha);
     waterUniforms.uRainFactor.value = rainMix;
+    const cityReflTarget =
+      typeof cityReflection === 'number' && Number.isFinite(cityReflection)
+        ? THREE.MathUtils.clamp(cityReflection, 0, 1.2)
+        : cur.cityLightStrength;
+    waterUniforms.uCityLightStrength.value = THREE.MathUtils.lerp(waterUniforms.uCityLightStrength.value, cityReflTarget, alpha);
+    waterUniforms.uMistFactor.value = skyUniforms.uMistFactor.value;
+    waterUniforms.uMoonFactor.value = skyUniforms.uMoonFactor.value;
+    waterUniforms.uLightning.value = safeFlash;
+
+    // Smoothly wet exterior window terrace stone in rain
+    const terraceWet = computeDeckWetnessProps(rainMix);
+    terraceMat.roughness = terraceWet.roughness;
+    terraceMat.metalness = 0.06 + rainMix * 0.14;
 
     hillMat.color.copy(cur.hillTint);
     bldgMat.color.copy(cur.buildingTint);
+    const cityHdrGain = 1.0 + Math.max(0, cur.cityLightStrength - 0.35) * 0.95;
+    cityLightsMat.color.setRGB(cityHdrGain, cityHdrGain, cityHdrGain);
     cityLightsMat.opacity = Math.max(0.03, cur.cityLightStrength);
     bridgeLedMat.opacity = THREE.MathUtils.clamp(0.18 + cur.cityLightStrength * 0.78, 0.15, 0.96);
     ferryGlowMat.opacity = THREE.MathUtils.clamp(0.28 + cur.cityLightStrength * 0.68, 0.25, 0.96);
