@@ -62,6 +62,13 @@ import { loadAchievements, recordAchievementMetrics } from './achievements';
 import { loadBracketState } from './tournamentBracket';
 import { WindowWeatherFX, resolveWeatherFromClock } from './windowWeather';
 import {
+  copyAtmosphereState,
+  createAtmosphereState,
+  dampAtmosphereState,
+  resolveAtmosphereState,
+  type AtmosphereState,
+} from './atmosphere';
+import {
   REPLAY_REASON_LABELS,
   REPLAY_SLOWMO_SCALE,
   ReplayRingBuffer,
@@ -591,6 +598,10 @@ export class TableTennisEngine {
   private trickShotBallInFlight = false;
   private trickShotFlightTimer = 0;
   private weatherFX: WindowWeatherFX;
+  private readonly atmCurrent: AtmosphereState = createAtmosphereState();
+  private readonly atmTarget: AtmosphereState = createAtmosphereState();
+  private atmInitialized = false;
+  private atmClockAccum = 0;
 
   // Faz 6: Slow-Mo Tekrar (Instant Replay) & .webm Klip İndirme
   private readonly replayBuffer = new ReplayRingBuffer();
@@ -2010,15 +2021,23 @@ export class TableTennisEngine {
     const isNight =
       this.currentBosphorusMood === 'night' ||
       this.settings.oda_temasi === 'night' ||
+      this.atmCurrent.isNightLike ||
+      this.settings.atmosfer_preset === 'oled_turnuva' ||
       this.currentArena === 'rooftop_night';
     if (color === 'orange') {
       ballMat.color.setHex(0xffffff); // turuncu dokuda; ikinci kez boyama
       ballMat.emissive.setHex(0xff5a00);
-      ballMat.emissiveIntensity = isNight ? 0.34 : 0.14;
+      ballMat.emissiveIntensity = Math.max(
+        isNight ? 0.34 : 0.14,
+        this.currentArena === 'living_room' ? this.atmCurrent.ballEmissiveFloorOrange : 0,
+      );
     } else {
       ballMat.color.setHex(0xffffff);
       ballMat.emissive.setHex(0xffffff);
-      ballMat.emissiveIntensity = isNight ? 0.16 : 0.06;
+      ballMat.emissiveIntensity = Math.max(
+        isNight ? 0.16 : 0.06,
+        this.currentArena === 'living_room' ? this.atmCurrent.ballEmissiveFloorWhite : 0,
+      );
     }
   }
 
@@ -3120,6 +3139,7 @@ export class TableTennisEngine {
       this.lastTvStateKey = '';
       this.syncTvScoreboard();
       this.applyEquipmentAndDecorations();
+      this.atmInitialized = false;
       this.applyWindowWeather();
       this.syncMemoryWallToRoom();
     } else {
@@ -3167,9 +3187,75 @@ export class TableTennisEngine {
     }
   }
 
+  private applyAtmosphereFrame(s: AtmosphereState): void {
+    if (this.currentArena !== 'living_room' || this.neonActive || this.photoModeActive) {
+      return;
+    }
+    const preset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setRGB(s.bgColor[0], s.bgColor[1], s.bgColor[2]);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setRGB(s.fogColor[0], s.fogColor[1], s.fogColor[2]);
+      this.scene.fog.density = preset.fogDensity * s.fogDensityScale;
+    }
+    this.renderer.toneMappingExposure = s.exposure;
+    this.scene.environmentIntensity = s.envIntensity;
+    this.hemiLight.color.setRGB(s.hemiSky[0], s.hemiSky[1], s.hemiSky[2]);
+    this.hemiLight.groundColor.setRGB(s.hemiGround[0], s.hemiGround[1], s.hemiGround[2]);
+    this.hemiLight.intensity = s.hemiIntensity;
+    this.keyLight.color.setRGB(s.sunColor[0], s.sunColor[1], s.sunColor[2]);
+    this.keyLight.intensity = s.sunIntensity;
+    this.keyLight.position.set(s.sunPos[0], s.sunPos[1], s.sunPos[2]);
+    this.fillLight.color.setRGB(s.fillColor[0], s.fillColor[1], s.fillColor[2]);
+    this.fillLight.intensity = s.fillIntensity;
+    this.rimLight.color.setRGB(s.rimColor[0], s.rimColor[1], s.rimColor[2]);
+    this.rimLight.intensity = s.rimIntensity;
+    this.lampLight.color.setRGB(s.floorLampColor[0], s.floorLampColor[1], s.floorLampColor[2]);
+    this.lampLight.intensity = s.floorLampIntensity;
+
+    const refs = this.room.lightingRefs;
+    if (refs) {
+      refs.downlightMat.emissive.setRGB(s.tableLampColor[0], s.tableLampColor[1], s.tableLampColor[2]);
+      refs.downlightMat.emissiveIntensity = s.tableLampIntensity;
+      refs.lampShadeMat.emissive.setRGB(s.floorLampColor[0], s.floorLampColor[1], s.floorLampColor[2]);
+      refs.lampShadeMat.emissiveIntensity = s.floorLampShadeEmissive;
+      refs.sideboardLampShadeMat.emissive.setRGB(
+        s.floorLampColor[0],
+        s.floorLampColor[1],
+        s.floorLampColor[2],
+      );
+      refs.sideboardLampShadeMat.emissiveIntensity = s.sideboardLampEmissive;
+      refs.windowGlassMat.color.setRGB(s.windowTint[0], s.windowTint[1], s.windowTint[2]);
+      if (refs.shaftMat) {
+        refs.shaftMat.color.setRGB(s.shaftColor[0], s.shaftColor[1], s.shaftColor[2]);
+        refs.shaftMat.opacity = s.shaftOpacity;
+      }
+      if (this.room.updateLightShafts && GRAPHICS_PRESETS[this.settings.grafik_kalitesi].lightShafts) {
+        refs.dustMat.color.setRGB(1, 1, 1);
+        refs.dustMat.opacity = Math.min(0.78, Math.max(0.42, s.dustOpacity * 1.8));
+      } else {
+        refs.dustMat.color.setRGB(s.dustColor[0], s.dustColor[1], s.dustColor[2]);
+        refs.dustMat.opacity = s.dustOpacity;
+      }
+    }
+
+    // Keep ball readable in every preset (especially OLED Turnuva & Gece)
+    if (this.ballMesh) {
+      const ballMat = this.ballMesh.material as THREE.MeshStandardMaterial;
+      const color = this.getEffectiveBallColor();
+      const floor = color === 'orange' ? s.ballEmissiveFloorOrange : s.ballEmissiveFloorWhite;
+      if (color === 'orange') {
+        ballMat.emissive.setHex(0xff5a00);
+      } else {
+        ballMat.emissive.setHex(0xffffff);
+      }
+      ballMat.emissiveIntensity = floor;
+    }
+  }
+
   public setSettings(settings: GameSettings): void {
     const prevMode = this.settings.karakter_modu;
-    const prevTheme = this.settings.oda_temasi;
     const prevFormat = this.settings.mac_formati;
     const prevBallColor = this.settings.top_rengi;
     const tableChanged = this.settings.masa_temasi !== settings.masa_temasi;
@@ -3215,9 +3301,6 @@ export class TableTennisEngine {
     this.room.dustPoints.geometry.setDrawRange(0, clampedDust);
     this.room.dustPoints.visible = clampedDust > 0;
 
-    if (settings.oda_temasi !== prevTheme) {
-      this.applyLightingTheme(settings.oda_temasi);
-    }
     this.applyWindowWeather();
 
     if (settings.karakter_modu !== prevMode) {
@@ -3239,13 +3322,28 @@ export class TableTennisEngine {
     const mode = this.settings.hava_durumu ?? 'sunset';
     const w = resolveWeatherFromClock(mode, new Date());
     const inLivingRoom = this.currentArena === 'living_room';
-    this.currentRaining = inLivingRoom && w.raining;
+    resolveAtmosphereState(
+      {
+        preset: this.settings.atmosfer_preset,
+        timeMode: this.settings.zaman_modu,
+        weatherMode: mode,
+        fallbackTheme: this.settings.oda_temasi,
+        date: new Date(),
+      },
+      this.atmTarget,
+    );
+    this.currentRaining = inLivingRoom && (w.raining || this.atmTarget.rainSignal);
     this.weatherFX.setRaining(this.currentRaining);
     if (inLivingRoom && !this.neonActive) {
-      if (mode === 'auto' || mode === 'dawn' || mode === 'sunset' || mode === 'night' || mode === 'rain') {
-        this.applyLightingTheme(w.theme, w.mood);
-      } else {
-        this.applyLightingTheme(this.settings.oda_temasi, this.settings.oda_temasi);
+      const prevMood = this.currentBosphorusMood;
+      this.currentBosphorusMood = this.atmTarget.bosphorusMood;
+      if (!this.atmInitialized || prevMood !== this.currentBosphorusMood) {
+        this.updateEnvironmentMap(this.currentBosphorusMood);
+      }
+      if (!this.atmInitialized) {
+        copyAtmosphereState(this.atmCurrent, this.atmTarget);
+        this.atmInitialized = true;
+        this.applyAtmosphereFrame(this.atmCurrent);
       }
     }
   }
@@ -4507,9 +4605,49 @@ export class TableTennisEngine {
     // Subtle dust motes drift & live Bosphorus exterior animation + ambience
     this.room.dustPoints.position.y = Math.sin(this.simTime * 0.45) * 0.06;
     if (this.currentArena === 'living_room') {
+      // Smooth continuous Istanbul clock atmosphere cycle + preset damping (zero-GC)
+      if (!this.neonActive && !this.photoModeActive && this.atmInitialized) {
+        const autoClock =
+          this.settings.zaman_modu === 'auto' ||
+          (!this.settings.zaman_modu && (this.settings.hava_durumu ?? 'sunset') === 'auto');
+        if (autoClock) {
+          this.atmClockAccum += dt;
+          if (this.atmClockAccum >= 1.0) {
+            this.atmClockAccum = 0;
+            resolveAtmosphereState(
+              {
+                preset: this.settings.atmosfer_preset,
+                timeMode: this.settings.zaman_modu,
+                weatherMode: this.settings.hava_durumu ?? 'sunset',
+                fallbackTheme: this.settings.oda_temasi,
+                date: new Date(),
+              },
+              this.atmTarget,
+            );
+            if (this.atmTarget.bosphorusMood !== this.currentBosphorusMood) {
+              this.currentBosphorusMood = this.atmTarget.bosphorusMood;
+              this.updateEnvironmentMap(this.currentBosphorusMood);
+            }
+          }
+        }
+        if (dampAtmosphereState(this.atmCurrent, this.atmTarget, dt, 3.0)) {
+          this.applyAtmosphereFrame(this.atmCurrent);
+        }
+        const gfxPreset = GRAPHICS_PRESETS[this.settings.grafik_kalitesi];
+        if (gfxPreset.lightShafts) {
+          this.room.updateLightShafts?.(
+            this.atmCurrent,
+            this.settings.atmosfer_preset,
+            this.simTime,
+            this.room.dustPoints.position.y,
+            Math.max(0, Math.min(MAX_DUST, gfxPreset.dustCount)),
+          );
+        }
+      }
       this.room.update?.(dt, this.simTime, {
         mood: this.currentBosphorusMood,
         raining: this.currentRaining,
+        cityLightOverride: this.atmInitialized ? this.atmCurrent.cityLightsEmissive : undefined,
       });
       const doorAmt = this.room.getSlidingDoorOpenAmount?.() ?? (this.slidingDoorOpen ? 1 : 0);
       const outside = this.mode === 'freeroam' && this.freeRoam.x < -4.2;

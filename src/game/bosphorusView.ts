@@ -8,6 +8,7 @@ export interface BosphorusUpdateParams {
   elapsed: number;
   mood: BosphorusMood;
   raining: boolean;
+  cityLightOverride?: number;
 }
 
 interface PalettePreset {
@@ -963,7 +964,13 @@ export function buildBosphorusView(): BosphorusViewController {
     wakeMesh.visible = qualityTier > 0;
   };
 
-  const update = ({ dt, elapsed, mood, raining }: BosphorusUpdateParams): void => {
+  const update = ({
+    dt,
+    elapsed,
+    mood,
+    raining,
+    cityLightOverride,
+  }: BosphorusUpdateParams): void => {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     const target = PALETTES[mood] ?? PALETTES.sunset;
     const dampK = 2.6;
@@ -992,7 +999,11 @@ export function buildBosphorusView(): BosphorusViewController {
     cur.sunGlowStrength = THREE.MathUtils.lerp(cur.sunGlowStrength, target.sunGlowStrength, alpha);
     cur.sunSpecStrength = THREE.MathUtils.lerp(cur.sunSpecStrength, target.sunSpecStrength, alpha);
     cur.nightFactor = THREE.MathUtils.lerp(cur.nightFactor, target.nightFactor, alpha);
-    cur.cityLightStrength = THREE.MathUtils.lerp(cur.cityLightStrength, target.cityLightStrength, alpha);
+    const cityTarget =
+      typeof cityLightOverride === 'number' && Number.isFinite(cityLightOverride)
+        ? THREE.MathUtils.clamp(cityLightOverride, 0, 1.4)
+        : target.cityLightStrength;
+    cur.cityLightStrength = THREE.MathUtils.lerp(cur.cityLightStrength, cityTarget, alpha);
 
     skyUniforms.uTime.value = elapsed;
     skyUniforms.uZenith.value.copy(cur.zenith);

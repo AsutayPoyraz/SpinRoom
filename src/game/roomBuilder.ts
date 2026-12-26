@@ -22,6 +22,8 @@ import {
 import { buildMemoryWallGallery } from './memoryWall3D';
 import { buildDartboardProp } from './dartGame';
 import { buildStoneSkipProp } from './stoneSkipGame';
+import type { AtmospherePresetId, AtmosphereState } from './atmosphere';
+import { createLightShaftsSystem } from './lightShafts';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -69,9 +71,24 @@ export interface RoomBuildResult {
   update?: (
     dt: number,
     elapsed: number,
-    opts?: { mood?: BosphorusMood; raining?: boolean },
+    opts?: { mood?: BosphorusMood; raining?: boolean; cityLightOverride?: number },
+  ) => void;
+  updateLightShafts?: (
+    atm: AtmosphereState,
+    presetId: AtmospherePresetId | undefined,
+    elapsed: number,
+    dustOffsetY: number,
+    dustCount: number,
   ) => void;
   setQuality?: (quality: GraphicsQuality, isSoftwareGl: boolean) => void;
+  lightingRefs?: {
+    downlightMat: THREE.MeshStandardMaterial;
+    lampShadeMat: THREE.MeshStandardMaterial;
+    sideboardLampShadeMat: THREE.MeshStandardMaterial;
+    windowGlassMat: THREE.MeshStandardMaterial;
+    shaftMat?: THREE.MeshBasicMaterial;
+    dustMat: THREE.PointsMaterial;
+  };
   applyTheme: (theme: RoomLightingTheme) => void;
   dispose: () => void;
 }
@@ -592,28 +609,11 @@ export function buildModernRoom(
   const bosphorus = buildBosphorusView();
   group.add(bosphorus.group);
 
-  // Soft translucent golden-hour light shafts entering across the room
-  const lightShaftsGroup = new THREE.Group();
-  lightShaftsGroup.visible = showLightShafts;
-  const shaftMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xffb36b,
-      transparent: true,
-      opacity: 0.042,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    }),
-  );
-  for (const wz of [-3.2, -1.0, 1.4]) {
-    const shaft = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(4.4, 1.38)),
-      shaftMat,
-    );
-    shaft.position.set(leftX + 1.85, 1.44, wz + 0.45);
-    shaft.rotation.set(0.32, Math.PI / 2, -0.56);
-    freezeStatic(shaft);
-    lightShaftsGroup.add(shaft);
+  // Volumetric sliding-glass God Rays & overhead table lamp cone (ShaderMaterial, zero-GC)
+  const lightShafts = createLightShaftsSystem();
+  const lightShaftsGroup = lightShafts.group;
+  if (!showLightShafts) {
+    lightShafts.setQuality('Düşük', false);
   }
   group.add(lightShaftsGroup);
 
@@ -1225,16 +1225,17 @@ export function buildModernRoom(
     handleMat,
   );
   sbStem.position.y = 0.15;
+  const sideboardLampShadeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.65,
+      side: THREE.DoubleSide,
+    }),
+  );
   const sbShade = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.08, 0.13, 0.16, 18, 1, true)),
-    trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xfef3c7,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.65,
-        side: THREE.DoubleSide,
-      }),
-    ),
+    sideboardLampShadeMat,
   );
   sbShade.position.y = 0.31;
   sideboardLampGroup.add(sbBase, sbStem, sbShade);
@@ -1810,23 +1811,30 @@ export function buildModernRoom(
   // =========================================================================
   const clampedDust = Math.max(0, Math.min(MAX_DUST, dustCount));
   const dustPositions = new Float32Array(MAX_DUST * 3);
+  const dustColors = new Float32Array(MAX_DUST * 3);
   for (let i = 0; i < MAX_DUST; i++) {
     dustPositions[i * 3] = -3.8 + ((i * 73) % 100) * 0.068;
     dustPositions[i * 3 + 1] = 0.7 + ((i * 41) % 100) * 0.022;
     dustPositions[i * 3 + 2] = -3.2 + ((i * 29) % 100) * 0.058;
+    dustColors[i * 3] = 1;
+    dustColors[i * 3 + 1] = 1;
+    dustColors[i * 3 + 2] = 1;
   }
   const dustGeo = trackGeo(new THREE.BufferGeometry());
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+  const dustColorAttr = new THREE.BufferAttribute(dustColors, 3);
+  dustGeo.setAttribute('color', dustColorAttr);
   dustGeo.setDrawRange(0, clampedDust);
   const dustMat = trackMat(
     new THREE.PointsMaterial({
-      color: 0xfff3d4,
+      color: 0xffffff,
       map: tex.dustMoteMap,
       size: 0.032,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.48,
       alphaTest: 0.01,
       depthWrite: false,
+      vertexColors: true,
     }),
   );
   const dustPoints = new THREE.Points(dustGeo, dustMat);
@@ -1839,8 +1847,6 @@ export function buildModernRoom(
   const applyTheme = (theme: RoomLightingTheme): void => {
     const t = ROOM_LIGHTING_THEMES[theme] ?? ROOM_LIGHTING_THEMES.sunset;
     lastMood = theme;
-    shaftMat.color.setHex(t.shaftColor);
-    shaftMat.opacity = t.shaftOpacity;
     dustMat.color.setHex(t.dustColor);
     dustMat.opacity = t.dustOpacity;
     downlightMat.emissive.setHex(t.downlightEmissive);
@@ -1857,7 +1863,7 @@ export function buildModernRoom(
   const update = (
     dt: number,
     elapsed: number,
-    opts?: { mood?: BosphorusMood; raining?: boolean },
+    opts?: { mood?: BosphorusMood; raining?: boolean; cityLightOverride?: number },
   ): void => {
     if (opts?.mood) lastMood = opts.mood;
     if (typeof opts?.raining === 'boolean') lastRaining = opts.raining;
@@ -1866,6 +1872,7 @@ export function buildModernRoom(
       elapsed,
       mood: lastMood,
       raining: lastRaining,
+      cityLightOverride: opts?.cityLightOverride,
     });
     bosphorusPier.update(dt, elapsed);
     dartboard.update(dt);
@@ -1876,8 +1883,29 @@ export function buildModernRoom(
     slidingDoorGroup.position.z = THREE.MathUtils.lerp(doorClosedZ, doorOpenZ, slidingDoorCurrent);
   };
 
+  const updateLightShafts = (
+    atm: AtmosphereState,
+    presetId: AtmospherePresetId | undefined,
+    elapsed: number,
+    dustOffsetY: number,
+    activeDustCount: number,
+  ): void => {
+    if (!lightShafts.isActive()) return;
+    lightShafts.update({
+      atm,
+      presetId,
+      elapsed,
+      slidingDoorOpenAmount: slidingDoorCurrent,
+    });
+    const safeCount = Math.max(0, Math.min(MAX_DUST, activeDustCount));
+    if (safeCount > 0) {
+      lightShafts.updateDustColors(dustPositions, dustColorAttr, safeCount, dustOffsetY, elapsed);
+    }
+  };
+
   const setQuality = (quality: GraphicsQuality, isSoftwareGl: boolean): void => {
     bosphorus.setQuality(quality, isSoftwareGl);
+    lightShafts.setQuality(quality, isSoftwareGl);
   };
 
   return {
@@ -1926,7 +1954,15 @@ export function buildModernRoom(
     applyDecorations,
     updateWallClock,
     update,
+    updateLightShafts,
     setQuality,
+    lightingRefs: {
+      downlightMat,
+      lampShadeMat,
+      sideboardLampShadeMat,
+      windowGlassMat,
+      dustMat,
+    },
     applyTheme,
     dispose: () => {
       if (activeRugTex) {
@@ -1937,6 +1973,7 @@ export function buildModernRoom(
         monogramTex.dispose();
         monogramTex = null;
       }
+      lightShafts.dispose();
       stoneSkip.dispose();
       dartboard.dispose();
       memoryWall.dispose();

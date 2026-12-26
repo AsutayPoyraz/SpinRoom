@@ -8,6 +8,10 @@ import type {
   OpponentProfile,
   RoomLightingTheme,
 } from './types';
+import {
+  sanitizeAtmospherePreset,
+  sanitizeAtmosphereTimeMode,
+} from './atmosphere';
 
 export const STORAGE_KEY_CHARACTER = 'masa_tenisi_karakter_v1';
 export const STORAGE_KEY_SETTINGS = 'masa_tenisi_ayarlar_v1';
@@ -381,7 +385,7 @@ export const GRAPHICS_PRESETS: Record<
   }
 > = {
   'Düşük': { pixelRatioCap: 1, shadows: false, shadowSize: 512, anisotropy: 1, fogDensity: 0.0046, dustCount: 0, lightShafts: false },
-  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0038, dustCount: 24, lightShafts: false },
+  'Orta': { pixelRatioCap: 1.5, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0038, dustCount: 24, lightShafts: true },
   'Yüksek': { pixelRatioCap: 2, shadows: true, shadowSize: 2048, anisotropy: 8, fogDensity: 0.003, dustCount: 44, lightShafts: true },
   'Ultra': { pixelRatioCap: 2, shadows: true, shadowSize: 3072, anisotropy: 16, fogDensity: 0.0024, dustCount: 68, lightShafts: true },
   'Otomatik': { pixelRatioCap: 2, shadows: true, shadowSize: 1024, anisotropy: 4, fogDensity: 0.0032, dustCount: 36, lightShafts: true },
@@ -495,6 +499,12 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
       src.hava_durumu === 'auto'
         ? src.hava_durumu
         : DEFAULT_SETTINGS.hava_durumu,
+    ...(sanitizeAtmospherePreset(src.atmosfer_preset)
+      ? { atmosfer_preset: sanitizeAtmospherePreset(src.atmosfer_preset) }
+      : {}),
+    ...(sanitizeAtmosphereTimeMode(src.zaman_modu)
+      ? { zaman_modu: sanitizeAtmosphereTimeMode(src.zaman_modu) }
+      : {}),
     ptt_key:
       typeof src.ptt_key === 'string' && /^[A-Za-z0-9]{2,16}$/.test(src.ptt_key)
         ? src.ptt_key

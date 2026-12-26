@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { Play, Sliders, Trash2, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import type { VoiceOptionInfo } from '../game/audio';
 import { ROOM_LIGHTING_THEMES } from '../game/data';
+import { ATMOSPHERE_PRESETS, ATMOSPHERE_TIME_MODES } from '../game/atmosphere';
 import { PTT_KEY_OPTIONS } from '../game/voiceChat';
 import { PWAInstallButton } from './PwaControls';
 import { SaveBackupSection } from './SaveBackupSection';
@@ -727,12 +728,30 @@ export function SettingsModal({
                     const active = settings.oda_temasi === themeId;
                     const mappedWeather =
                       themeId === 'afternoon' ? 'clear' : themeId === 'sunset' ? 'sunset' : 'night';
+                    const mappedAtm =
+                      themeId === 'afternoon'
+                        ? 'klasik_yali'
+                        : themeId === 'sunset'
+                          ? 'gun_batimi'
+                          : 'yagmurlu_aksam';
+                    const mappedTime =
+                      themeId === 'afternoon'
+                        ? 'ogle'
+                        : themeId === 'sunset'
+                          ? 'gun_batimi'
+                          : 'gece';
                     return (
                       <button
                         key={themeId}
                         type="button"
                         onClick={() =>
-                          onChange({ ...settings, oda_temasi: themeId, hava_durumu: mappedWeather })
+                          onChange({
+                            ...settings,
+                            oda_temasi: themeId,
+                            hava_durumu: mappedWeather,
+                            atmosfer_preset: mappedAtm,
+                            zaman_modu: mappedTime,
+                          })
                         }
                         aria-pressed={active}
                         className="text-left p-2.5 rounded-xl cursor-pointer transition-colors"
@@ -748,6 +767,96 @@ export function SettingsModal({
                       </button>
                     );
                   })}
+                </div>
+                <div className="pt-2">
+                  <span className="block text-xs font-semibold text-white/75 mb-1.5">
+                    Hazır Atmosfer Preset&apos;leri
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {ATMOSPHERE_PRESETS.map((p) => {
+                      const active = settings.atmosfer_preset === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              atmosfer_preset: p.id,
+                              zaman_modu: p.defaultTimeMode,
+                              oda_temasi: p.mappedTheme,
+                              hava_durumu: p.mappedWeather,
+                            })
+                          }
+                          aria-pressed={active}
+                          className="text-left p-2.5 rounded-xl cursor-pointer transition-colors"
+                          style={{
+                            background: active
+                              ? p.id === 'oled_turnuva'
+                                ? 'rgba(56, 189, 248, 0.22)'
+                                : 'rgba(245, 158, 11, 0.24)'
+                              : 'rgba(255,255,255,0.05)',
+                            border: active
+                              ? p.id === 'oled_turnuva'
+                                ? '1px solid rgba(125, 211, 252, 0.85)'
+                                : '1px solid rgba(251, 191, 36, 0.85)'
+                              : '1px solid rgba(255,255,255,0.12)',
+                          }}
+                        >
+                          <div className="text-xs font-bold text-white leading-snug">{p.label}</div>
+                          <div className="text-[11px] text-white/60 mt-0.5">{p.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="pt-2">
+                  <span className="block text-xs font-semibold text-white/75 mb-1.5">
+                    Zaman Döngüsü
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ATMOSPHERE_TIME_MODES.map((tm) => {
+                      const active = (settings.zaman_modu ?? (settings.hava_durumu === 'auto' ? 'auto' : undefined)) === tm.id;
+                      return (
+                        <button
+                          key={tm.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onChange({
+                              ...settings,
+                              zaman_modu: tm.id,
+                              hava_durumu:
+                                tm.id === 'auto'
+                                  ? 'auto'
+                                  : tm.id === 'sabah'
+                                    ? 'dawn'
+                                    : tm.id === 'ogle'
+                                      ? 'clear'
+                                      : tm.id === 'gun_batimi'
+                                        ? 'sunset'
+                                        : 'night',
+                              oda_temasi:
+                                tm.id === 'ogle'
+                                  ? 'afternoon'
+                                  : tm.id === 'gece'
+                                    ? 'night'
+                                    : tm.id === 'auto'
+                                      ? settings.oda_temasi
+                                      : 'sunset',
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-white/8 text-white/80 hover:bg-white/14 border border-white/12'
+                          }`}
+                        >
+                          {tm.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="pt-2">
                   <span className="block text-xs font-semibold text-white/75 mb-1.5">
@@ -773,12 +882,28 @@ export function SettingsModal({
                             : w.id === 'clear' || w.id === 'rain'
                               ? 'afternoon'
                               : settings.oda_temasi;
+                      const mappedTime =
+                        w.id === 'auto'
+                          ? 'auto'
+                          : w.id === 'dawn'
+                            ? 'sabah'
+                            : w.id === 'clear'
+                              ? 'ogle'
+                              : w.id === 'sunset'
+                                ? 'gun_batimi'
+                                : 'gece';
                       return (
                         <button
                           key={w.id}
                           type="button"
                           onClick={() =>
-                            onChange({ ...settings, hava_durumu: w.id, oda_temasi: mappedTheme })
+                            onChange({
+                              ...settings,
+                              hava_durumu: w.id,
+                              oda_temasi: mappedTheme,
+                              zaman_modu: mappedTime,
+                              ...(w.id === 'rain' ? { atmosfer_preset: 'yagmurlu_aksam' as const } : {}),
+                            })
                           }
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                             active

@@ -126,6 +126,8 @@ export interface GameSettings {
   kamera_sarsintisi?: boolean;
   ai_stili?: AiPlayStyle;
   hava_durumu?: 'auto' | 'dawn' | 'clear' | 'rain' | 'sunset' | 'night';
+  atmosfer_preset?: 'klasik_yali' | 'gun_batimi' | 'yagmurlu_aksam' | 'oled_turnuva';
+  zaman_modu?: 'auto' | 'sabah' | 'ogle' | 'gun_batimi' | 'gece';
   ptt_key?: string;
   top_rengi?: BallColor;
 }
