@@ -1369,6 +1369,73 @@ export class TableTennisAudio {
     }
   }
 
+  public playDartHit(multiplier: 0 | 1 | 2 | 3, worldPos?: Vec3Like): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const target = this.getSfxTarget(worldPos) ?? ctx.destination;
+      // Crisp sisal cork thud
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(multiplier > 0 ? 155 : 95, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.08);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(target);
+      osc.start(now);
+      osc.stop(now + 0.12);
+
+      // High harmonic ping on Double/Treble/Bull
+      if (multiplier >= 2) {
+        const chime = ctx.createOscillator();
+        chime.type = 'sine';
+        chime.frequency.setValueAtTime(multiplier === 3 ? 980 : 784, now + 0.02);
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.001, now + 0.02);
+        cg.gain.linearRampToValueAtTime(0.08, now + 0.035);
+        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        chime.connect(cg);
+        cg.connect(target);
+        chime.start(now + 0.02);
+        chime.stop(now + 0.25);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public playWaterSkip(skipIndex: number, worldPos?: Vec3Like): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const target = this.getSfxTarget(worldPos) ?? ctx.destination;
+      const isFinalPlunk = skipIndex === 0;
+      const pitch = isFinalPlunk ? 210 : Math.min(920, 420 + skipIndex * 65);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 1.45, now + 0.065);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(isFinalPlunk ? 0.18 : 0.12, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (isFinalPlunk ? 0.18 : 0.095));
+      osc.connect(gain);
+      gain.connect(target);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    } catch {
+      // ignore
+    }
+  }
+
   private outdoorAmbienceWant = false;
   private outdoorAmbienceSrc: AudioBufferSourceNode | null = null;
   private outdoorAmbienceGain: GainNode | null = null;

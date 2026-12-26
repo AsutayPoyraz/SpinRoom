@@ -132,6 +132,24 @@ export const FREE_ROAM_INTERACTABLE_LINES: Record<InteractableId, SpokenLineSpec
   cat: [
     { speakerId: 'player', speakerName: 'Sen', text: 'Mırrr... Bizim yalının tekiri keyfine bakıyor!' },
   ],
+  memory_frame_0: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Anı Duvarı — Fotoğraf Modundan (P) veya bilgisayardan kareler asabilirim.' },
+  ],
+  memory_frame_1: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Anı Duvarı — Boğaz manzaralı kareleri burada sergileyebilirim.' },
+  ],
+  memory_frame_2: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Anı Duvarı — İstediğim fotoğrafı çerçeveye yerleştirebilirim.' },
+  ],
+  memory_frame_3: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Anı Duvarı — Her çerçeve tarayıcı hafızasında güvenle saklanır.' },
+  ],
+  dartboard: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Maç öncesi el ısıtmak için birkaç 301 dart atışı yapabilirim.' },
+  ],
+  stone_skip: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Boğazın sakin sularında yassı taş sektirme vakti!' },
+  ],
 };
 
 export const TRICK_SHOT_LINES = {

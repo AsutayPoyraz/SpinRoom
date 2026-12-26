@@ -25,7 +25,13 @@ export type InteractableId =
   | 'tea_tray'
   | 'workbench'
   | 'ferry_wave'
-  | 'cat';
+  | 'cat'
+  | 'memory_frame_0'
+  | 'memory_frame_1'
+  | 'memory_frame_2'
+  | 'memory_frame_3'
+  | 'dartboard'
+  | 'stone_skip';
 
 export interface InteractablePoint {
   id: InteractableId;
@@ -126,6 +132,54 @@ export const LIVING_ROOM_INTERACTABLES: readonly InteractablePoint[] = [
     x: -0.95,
     z: -4.85,
     radius: 1.35,
+  },
+  {
+    id: 'memory_frame_0',
+    label: 'Anı Duvarı · Çerçeve #1',
+    actionHint: 'İncele / Değiştir',
+    x: -2.1,
+    z: 5.55,
+    radius: 1.05,
+  },
+  {
+    id: 'memory_frame_1',
+    label: 'Anı Duvarı · Çerçeve #2',
+    actionHint: 'İncele / Değiştir',
+    x: -0.7,
+    z: 5.55,
+    radius: 1.05,
+  },
+  {
+    id: 'memory_frame_2',
+    label: 'Anı Duvarı · Çerçeve #3',
+    actionHint: 'İncele / Değiştir',
+    x: 0.7,
+    z: 5.55,
+    radius: 1.05,
+  },
+  {
+    id: 'memory_frame_3',
+    label: 'Anı Duvarı · Çerçeve #4',
+    actionHint: 'İncele / Değiştir',
+    x: 2.1,
+    z: 5.55,
+    radius: 1.05,
+  },
+  {
+    id: 'dartboard',
+    label: '301 Dart Tahtası',
+    actionHint: 'Dart Oyna',
+    x: 3.65,
+    z: 5.38,
+    radius: 1.45,
+  },
+  {
+    id: 'stone_skip',
+    label: 'Boğazda Taş Sektirme',
+    actionHint: 'Taş Sektir',
+    x: -6.45,
+    z: -0.65,
+    radius: 1.45,
   },
 ];
 

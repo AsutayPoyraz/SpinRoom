@@ -21,6 +21,15 @@ export interface PaddleHitCandidate {
   distance: number;
 }
 
+export interface BladePlaneHitCandidate {
+  hit: boolean;
+  t: number;
+  contact: Vec3;
+  faceSign: 1 | -1;
+  distance: number;
+  contactGapCm: number;
+}
+
 export interface PaddleImpactParams {
   restitution?: number; // normal bounce elasticity
   friction?: number; // tangential rubber grip
@@ -273,6 +282,134 @@ export function sweptPaddleBallHit(
     z: prevBall.z + (currBall.z - prevBall.z) * t,
   };
   return { hit: true, t, contact, distance: dist };
+}
+
+/**
+ * Gerçek görünür raket lastiği düzlemine (bladeCenter + orthonormal tangentU/tangentV/normal)
+ * dayalı yüksek hassasiyetli swept-segment CCD testi ve temas yüzeyi düzeltmesi (contact snap).
+ * Hayalet/boşluklu vuruşları önlemek için yalnızca gerçek lastik sınırları ve <=2 cm tolerans içinde tetiklenir.
+ */
+export function sweptBladePlaneHit(
+  prevBall: Vec3,
+  currBall: Vec3,
+  prevBladeCenter: Vec3,
+  currBladeCenter: Vec3,
+  bladeNormal: Vec3,
+  bladeTangentU: Vec3,
+  bladeTangentV: Vec3,
+  bladeRadiusU = 0.075,
+  bladeRadiusV = 0.082,
+  paddleHalfThickness = 0.009,
+  ballRadius = BALL_RADIUS,
+  maxMargin = 0.012,
+  out?: BladePlaneHitCandidate,
+): BladePlaneHitCandidate {
+  const res: BladePlaneHitCandidate = out ?? {
+    hit: false,
+    t: 1,
+    contact: { x: currBall.x, y: currBall.y, z: currBall.z },
+    faceSign: 1,
+    distance: Infinity,
+    contactGapCm: Infinity,
+  };
+
+  const nLen = Math.hypot(bladeNormal.x, bladeNormal.y, bladeNormal.z) || 1;
+  const nx = bladeNormal.x / nLen;
+  const ny = bladeNormal.y / nLen;
+  const nz = bladeNormal.z / nLen;
+
+  const uLen = Math.hypot(bladeTangentU.x, bladeTangentU.y, bladeTangentU.z) || 1;
+  const ux = bladeTangentU.x / uLen;
+  const uy = bladeTangentU.y / uLen;
+  const uz = bladeTangentU.z / uLen;
+
+  const vLen = Math.hypot(bladeTangentV.x, bladeTangentV.y, bladeTangentV.z) || 1;
+  const vx = bladeTangentV.x / vLen;
+  const vy = bladeTangentV.y / vLen;
+  const vz = bladeTangentV.z / vLen;
+
+  const rel0x = prevBall.x - prevBladeCenter.x;
+  const rel0y = prevBall.y - prevBladeCenter.y;
+  const rel0z = prevBall.z - prevBladeCenter.z;
+
+  const rel1x = currBall.x - currBladeCenter.x;
+  const rel1y = currBall.y - currBladeCenter.y;
+  const rel1z = currBall.z - currBladeCenter.z;
+
+  const d0 = rel0x * nx + rel0y * ny + rel0z * nz;
+  const d1 = rel1x * nx + rel1y * ny + rel1z * nz;
+
+  const contactDist = Math.max(0.012, paddleHalfThickness + ballRadius);
+  const tol = clamp(maxMargin, 0.002, 0.02);
+  const hitBand = contactDist + tol;
+
+  let t = -1;
+  let faceSign: 1 | -1 = d0 >= 0 ? 1 : -1;
+
+  if (d0 >= contactDist && d1 <= contactDist && d0 > d1 + 1e-6) {
+    t = clamp((d0 - contactDist) / (d0 - d1), 0, 1);
+    faceSign = 1;
+  } else if (d0 <= -contactDist && d1 >= -contactDist && d1 > d0 + 1e-6) {
+    t = clamp((-contactDist - d0) / (d1 - d0), 0, 1);
+    faceSign = -1;
+  } else if (Math.abs(d0) <= hitBand) {
+    t = 0;
+    faceSign = d0 >= 0 ? 1 : -1;
+  } else if (Math.abs(d1) <= hitBand) {
+    t = 1;
+    faceSign = d1 >= 0 ? 1 : -1;
+  }
+
+  if (t < 0) {
+    res.hit = false;
+    res.t = 1;
+    res.contact.x = currBall.x;
+    res.contact.y = currBall.y;
+    res.contact.z = currBall.z;
+    res.distance = Math.abs(d1);
+    res.contactGapCm = Math.abs(Math.abs(d1) - contactDist) * 100;
+    return res;
+  }
+
+  const rx = rel0x + (rel1x - rel0x) * t;
+  const ry = rel0y + (rel1y - rel0y) * t;
+  const rz = rel0z + (rel1z - rel0z) * t;
+
+  const inU = rx * ux + ry * uy + rz * uz;
+  const inV = rx * vx + ry * vy + rz * vz;
+
+  const effU = Math.max(0.03, bladeRadiusU + ballRadius * 0.45 + tol * 0.5);
+  const effV = Math.max(0.03, bladeRadiusV + ballRadius * 0.45 + tol * 0.5);
+  const ellipSq = (inU * inU) / (effU * effU) + (inV * inV) / (effV * effV);
+
+  const distAtT = Math.hypot(rx, ry, rz);
+  const rawPlaneDist = Math.abs(rx * nx + ry * ny + rz * nz);
+  if (ellipSq > 1.0) {
+    res.hit = false;
+    res.t = t;
+    res.contact.x = currBall.x;
+    res.contact.y = currBall.y;
+    res.contact.z = currBall.z;
+    res.distance = distAtT;
+    res.contactGapCm = Math.abs(rawPlaneDist - contactDist) * 100;
+    return res;
+  }
+
+  // Blade world position at t + exact rubber surface snap along face normal
+  const bx = prevBladeCenter.x + (currBladeCenter.x - prevBladeCenter.x) * t;
+  const by = prevBladeCenter.y + (currBladeCenter.y - prevBladeCenter.y) * t;
+  const bz = prevBladeCenter.z + (currBladeCenter.z - prevBladeCenter.z) * t;
+
+  const offsetN = faceSign * contactDist;
+  res.hit = true;
+  res.t = t;
+  res.faceSign = faceSign;
+  res.distance = distAtT;
+  res.contactGapCm = Math.abs(rawPlaneDist - contactDist) * 100;
+  res.contact.x = bx + ux * inU + vx * inV + nx * offsetN;
+  res.contact.y = by + uy * inU + vy * inV + ny * offsetN;
+  res.contact.z = bz + uz * inU + vz * inV + nz * offsetN;
+  return res;
 }
 
 /**

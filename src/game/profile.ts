@@ -28,6 +28,8 @@ export interface Profile {
   bestJuggle: number;
   bestSpeedKmh: number;
   bestRally: number;
+  bestDartDarts?: number;
+  bestStoneSkips?: number;
   arenaPlays: Record<string, number>;
   daily: Daily;
 }
@@ -289,7 +291,9 @@ export function sanitizeProfile(raw: unknown): Profile {
       )
     : [];
   const rally = nonNegInt(d.rally);
-  return {
+  const dartRec = nonNegInt(src.bestDartDarts);
+  const stoneRec = nonNegInt(src.bestStoneSkips);
+  const result: Profile = {
     bestJuggle: nonNegInt(src.bestJuggle),
     bestSpeedKmh: nonNegInt(src.bestSpeedKmh),
     bestRally: Math.max(rally, nonNegInt(src.bestRally)),
@@ -309,6 +313,9 @@ export function sanitizeProfile(raw: unknown): Profile {
     trophies: nonNegInt(src.trophies),
     opponents,
   };
+  if (dartRec > 0) result.bestDartDarts = dartRec;
+  if (stoneRec > 0) result.bestStoneSkips = stoneRec;
+  return result;
 }
 
 export function loadProfile(): Profile {
@@ -319,16 +326,43 @@ export function loadProfile(): Profile {
   }
 }
 
-export function recordProfileRecords(patch: { speedKmh?: number; rally?: number }): void {
+export function recordProfileRecords(patch: {
+  speedKmh?: number;
+  rally?: number;
+  dartDarts?: number;
+  stoneSkips?: number;
+}): void {
   try {
     const p = loadProfile();
     const nextSpeed = Math.max(p.bestSpeedKmh, nonNegInt(patch.speedKmh));
     const nextRally = Math.max(p.bestRally, nonNegInt(patch.rally));
-    if (nextSpeed === p.bestSpeedKmh && nextRally === p.bestRally) return;
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({ ...p, bestSpeedKmh: nextSpeed, bestRally: nextRally }),
-    );
+    const candDart = nonNegInt(patch.dartDarts);
+    const nextDart =
+      candDart > 0
+        ? p.bestDartDarts
+          ? Math.min(p.bestDartDarts, candDart)
+          : candDart
+        : p.bestDartDarts;
+    const candStone = nonNegInt(patch.stoneSkips);
+    const nextStone =
+      candStone > 0 ? Math.max(p.bestStoneSkips ?? 0, candStone) : p.bestStoneSkips;
+
+    if (
+      nextSpeed === p.bestSpeedKmh &&
+      nextRally === p.bestRally &&
+      nextDart === p.bestDartDarts &&
+      nextStone === p.bestStoneSkips
+    ) {
+      return;
+    }
+    const updated: Profile = {
+      ...p,
+      bestSpeedKmh: nextSpeed,
+      bestRally: nextRally,
+    };
+    if (nextDart && nextDart > 0) updated.bestDartDarts = nextDart;
+    if (nextStone && nextStone > 0) updated.bestStoneSkips = nextStone;
+    localStorage.setItem(KEY, JSON.stringify(updated));
   } catch {
     /* depolama kapalı */
   }

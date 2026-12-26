@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { Camera, Check, SlidersHorizontal, X } from 'lucide-react';
+import { Camera, Check, Frame, SlidersHorizontal, X } from 'lucide-react';
 import type { PhotoModeSettings } from '../game/photoMode';
+import type { MemoryWallSlot } from '../game/memoryWallStore';
 
 interface PhotoModeOverlayProps {
   settings: PhotoModeSettings;
   isOnlineSnapshot?: boolean;
   onChange: (next: PhotoModeSettings) => void;
   onCapture: () => Promise<boolean>;
+  onPinToWall?: (slot: MemoryWallSlot) => Promise<{ ok: boolean; warning?: string }>;
   onClose: () => void;
 }
 
@@ -23,11 +25,15 @@ export function PhotoModeOverlay({
   isOnlineSnapshot = false,
   onChange,
   onCapture,
+  onPinToWall,
   onClose,
 }: PhotoModeOverlayProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [targetSlot, setTargetSlot] = useState<MemoryWallSlot>(0);
+  const [pinning, setPinning] = useState(false);
+  const [pinFeedback, setPinFeedback] = useState<string | null>(null);
 
   const handleCapture = async () => {
     if (saving) return;
@@ -37,6 +43,22 @@ export function PhotoModeOverlay({
     if (ok) {
       setSavedToast(true);
       window.setTimeout(() => setSavedToast(false), 1800);
+    }
+  };
+
+  const handlePin = async () => {
+    if (!onPinToWall || pinning) return;
+    setPinning(true);
+    setPinFeedback(null);
+    const res = await onPinToWall(targetSlot);
+    setPinning(false);
+    if (res.ok) {
+      setPinFeedback(`Çerçeve #${targetSlot + 1}'e asıldı.`);
+      window.setTimeout(() => setPinFeedback(null), 2400);
+    } else if (res.warning) {
+      setPinFeedback(res.warning);
+    } else {
+      setPinFeedback('Fotoğraf duvara asılamadı.');
     }
   };
 
@@ -187,17 +209,48 @@ export function PhotoModeOverlay({
             </label>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {onPinToWall && (
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Anı Duvarı Çerçevesi"
+                  value={targetSlot}
+                  onChange={(e) => setTargetSlot(Number(e.target.value) as MemoryWallSlot)}
+                  className="h-9 px-2.5 rounded-xl bg-white/10 border border-white/15 text-xs font-bold text-white focus:outline-none cursor-pointer"
+                >
+                  <option value={0} className="bg-slate-900">Çerçeve 1</option>
+                  <option value={1} className="bg-slate-900">Çerçeve 2</option>
+                  <option value={2} className="bg-slate-900">Çerçeve 3</option>
+                  <option value={3} className="bg-slate-900">Çerçeve 4</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={pinning}
+                  onClick={() => void handlePin()}
+                  className="h-9 px-3 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+                >
+                  <Frame className="w-4 h-4" />
+                  <span>{pinning ? 'Asılıyor...' : 'Duvara As'}</span>
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               disabled={saving}
               onClick={handleCapture}
-              className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs sm:text-sm font-black inline-flex items-center gap-2 cursor-pointer shadow-lg"
+              className="ml-auto px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs sm:text-sm font-black inline-flex items-center gap-2 cursor-pointer shadow-lg"
             >
               {savedToast ? <Check className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
               <span>{saving ? 'Kaydediliyor...' : savedToast ? 'Kartpostal İndirildi' : 'PNG Kartpostal İndir'}</span>
             </button>
           </div>
+
+          {pinFeedback && (
+            <div className="text-[11px] font-semibold text-sky-200 bg-sky-500/15 border border-sky-400/30 rounded-lg px-2.5 py-1.5">
+              {pinFeedback}
+            </div>
+          )}
         </div>
       )}
     </div>

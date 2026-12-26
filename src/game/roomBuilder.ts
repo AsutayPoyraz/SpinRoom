@@ -19,6 +19,9 @@ import {
   createCatBrain,
   type CatBrainInput,
 } from './catController';
+import { buildMemoryWallGallery } from './memoryWall3D';
+import { buildDartboardProp } from './dartGame';
+import { buildStoneSkipProp } from './stoneSkipGame';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -42,6 +45,20 @@ export interface RoomBuildResult {
   updateCat?: (input: CatBrainInput, elapsed: number) => { batImpulse?: { dx: number; dz: number } };
   triggerCatPet?: () => { x: number; y: number; z: number } | null;
   getCatPosition?: () => { x: number; y: number; z: number };
+  setMemoryWallPhoto?: (slot: number, dataUrl: string | null) => void;
+  dartboard?: {
+    throwAnimatedDart: (nx: number, ny: number) => void;
+    clearPinnedDarts: () => void;
+    setAimVisible: (visible: boolean, nx?: number, ny?: number) => void;
+  };
+  stoneSkip?: {
+    launchThrow: (
+      power01: number,
+      angleQuality01: number,
+      onBounce: (x: number, y: number, z: number, skipIndex: number) => void,
+      onFinish: (skips: number, distanceM: number) => void,
+    ) => void;
+  };
   applyTableCustomDesign?: (opts: {
     rimColor: string;
     monogram: string;
@@ -318,6 +335,18 @@ export function buildModernRoom(
   frontWall.position.set(0, roomH / 2, 6.28);
   freezeStatic(frontWall);
   group.add(frontWall);
+
+  // Anı Duvarı: 4 framed gallery slots mounted on front wall facing -Z
+  const memoryWall = buildMemoryWallGallery();
+  group.add(memoryWall.group);
+
+  // 301 Dartboard mounted on right-front bare wall (between wardrobe z=4.62 and front wall z=6.28)
+  const dartboard = buildDartboardProp();
+  group.add(dartboard.group);
+
+  // Bosphorus flat-stone skipping bowl & water ripple pool on outer pier edge
+  const stoneSkip = buildStoneSkipProp();
+  group.add(stoneSkip.group);
 
   // =========================================================================
   // PANORAMIC FLOOR-TO-CEILING BLACK ALUMINUM CURTAIN WALLS (LEFT + BACK)
@@ -1839,6 +1868,8 @@ export function buildModernRoom(
       raining: lastRaining,
     });
     bosphorusPier.update(dt, elapsed);
+    dartboard.update(dt);
+    stoneSkip.update(dt);
     // Smoothly animate Bay 3 sliding glass door panel
     const slideSpeed = 1 - Math.exp(-5.5 * Math.min(0.08, Math.max(0, dt)));
     slidingDoorCurrent += (slidingDoorTarget - slidingDoorCurrent) * slideSpeed;
@@ -1882,6 +1913,15 @@ export function buildModernRoom(
       y: catBrain.snapshot.y,
       z: catBrain.snapshot.z,
     }),
+    setMemoryWallPhoto: memoryWall.setSlotPhoto,
+    dartboard: {
+      throwAnimatedDart: dartboard.throwAnimatedDart,
+      clearPinnedDarts: dartboard.clearPinnedDarts,
+      setAimVisible: dartboard.setAimVisible,
+    },
+    stoneSkip: {
+      launchThrow: stoneSkip.launchThrow,
+    },
     applyTableCustomDesign,
     applyDecorations,
     updateWallClock,
@@ -1897,6 +1937,9 @@ export function buildModernRoom(
         monogramTex.dispose();
         monogramTex = null;
       }
+      stoneSkip.dispose();
+      dartboard.dispose();
+      memoryWall.dispose();
       catVisual.dispose();
       bosphorusPier.dispose();
       bosphorus.dispose();

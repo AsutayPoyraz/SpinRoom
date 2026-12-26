@@ -130,7 +130,7 @@ export function FreeRoamHudOverlay({
         <button
           type="button"
           onClick={onInteract}
-          className="pointer-events-auto absolute left-1/2 bottom-24 sm:bottom-10 -translate-x-1/2 px-5 py-2.5 rounded-2xl text-white flex items-center gap-3 cursor-pointer transition-transform active:scale-95 shadow-2xl bg-slate-950/90 border border-sky-400/70"
+          className="pointer-events-auto absolute left-1/2 bottom-36 sm:bottom-10 -translate-x-1/2 px-5 py-2.5 rounded-2xl text-white flex items-center gap-3 cursor-pointer transition-transform active:scale-95 shadow-2xl bg-slate-950/90 border border-sky-400/70"
         >
           <span className="w-7 h-7 rounded-lg bg-sky-500 text-slate-950 font-black text-sm inline-flex items-center justify-center shrink-0">
             E

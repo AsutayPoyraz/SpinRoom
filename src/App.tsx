@@ -68,12 +68,23 @@ const PhotoModeOverlay = lazy(() =>
     default: m.PhotoModeOverlay,
   })),
 );
+const MemoryFrameModal = lazy(() =>
+  import('./components/MemoryFrameModal').then((m) => ({
+    default: m.MemoryFrameModal,
+  })),
+);
+const MiniGameOverlay = lazy(() =>
+  import('./components/MiniGameOverlay').then((m) => ({
+    default: m.MiniGameOverlay,
+  })),
+);
 const TutorialOverlay = lazy(() =>
   import('./components/TutorialOverlay').then((m) => ({
     default: m.TutorialOverlay,
   })),
 );
 import type { PhoneTabId } from './components/PhoneTabletOverlay';
+import type { MiniGameHudSnapshot } from './components/MiniGameOverlay';
 import {
   loadCustomDesignState,
   saveCustomDesignState,
@@ -83,6 +94,14 @@ import {
   DEFAULT_PHOTO_SETTINGS,
   type PhotoModeSettings,
 } from './game/photoMode';
+import {
+  deleteMemoryFrame,
+  downscaleImageFileToDataUrl,
+  loadAllMemoryFrames,
+  saveMemoryFrame,
+  type MemoryFrameRecord,
+  type MemoryWallSlot,
+} from './game/memoryWallStore';
 import {
   TUTORIAL_REWARD_COINS,
   TUTORIAL_STEPS,
@@ -187,6 +206,7 @@ import {
 import type {
   AiPlayStyle,
   ArenaId,
+  BallColor,
   CameraView,
   CharacterData,
   CharacterKey,
@@ -290,6 +310,15 @@ export default function App() {
   const [photoSettings, setPhotoSettings] = useState<PhotoModeSettings>({
     ...DEFAULT_PHOTO_SETTINGS,
   });
+  const [memoryFrames, setMemoryFrames] = useState<Record<MemoryWallSlot, MemoryFrameRecord | null>>({
+    0: null,
+    1: null,
+    2: null,
+    3: null,
+  });
+  const [memoryWallSlotModal, setMemoryWallSlotModal] = useState<MemoryWallSlot | null>(null);
+  const [memoryWallWarning, setMemoryWallWarning] = useState<string | null>(null);
+  const [miniGameHud, setMiniGameHud] = useState<MiniGameHudSnapshot | null>(null);
   const [tutorialState, setTutorialState] = useState<TutorialProgressState>(() =>
     loadTutorialState(),
   );
@@ -417,6 +446,9 @@ export default function App() {
       onReplayUpdate: (snap) => {
         setReplayHud(snap);
       },
+      onMiniGameUpdate: (snap) => {
+        setMiniGameHud(snap);
+      },
       onPlayerHitEvent: (kind) => {
         const cur = tutorialStepRef.current;
         if (!cur || cur === 'done') return;
@@ -464,6 +496,12 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    void loadAllMemoryFrames().then((loaded) => {
+      setMemoryFrames(loaded);
+      for (const s of [0, 1, 2, 3] as MemoryWallSlot[]) {
+        engine.setMemoryWallPhoto(s, loaded[s]?.dataUrl ?? null);
+      }
+    });
 
     const unsubVoices = engine.subscribeVoices((list) => {
       setAvailableVoices(list);
@@ -544,6 +582,15 @@ export default function App() {
     });
   }, []);
 
+  const handleChangeBallColor = useCallback((ballColor: BallColor) => {
+    setSettings((prev) => {
+      const next: GameSettings = { ...prev, top_rengi: ballColor };
+      saveGameSettings(next);
+      engineRef.current?.setSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleChangePartyModifiers = useCallback((next: PartyModifiers) => {
     setPartyModifiers(next);
     engineRef.current?.setPartyModifiers(next);
@@ -587,6 +634,7 @@ export default function App() {
       engineRef.current?.setRemoteTableTheme(remoteTheme);
       engineRef.current?.setRemoteBallColor(room.ballColor ?? null);
       engineRef.current?.setOnlineSession(myRole, client, room.currentMatchId ?? null);
+      engineRef.current?.exitMiniGame();
       engineRef.current?.setMode('playing');
       setMode('playing');
     },
@@ -877,6 +925,47 @@ export default function App() {
     engineRef.current?.setPhotoModeSettings(next);
   }, []);
 
+  const handlePinPhotoToWall = useCallback(async (slot: MemoryWallSlot) => {
+    const eng = engineRef.current;
+    if (!eng) return { ok: false, warning: 'Sahne hazır değil.' };
+    const dataUrl = eng.capturePhotoMemoryDataUrl();
+    if (!dataUrl) return { ok: false, warning: 'Fotoğraf karesi alınamadı.' };
+    const stamp = new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+    const record: MemoryFrameRecord = {
+      slot,
+      dataUrl,
+      caption: `Boğaz Anısı · ${stamp}`,
+      savedAt: Date.now(),
+    };
+    eng.setMemoryWallPhoto(slot, dataUrl);
+    setMemoryFrames((prev) => ({ ...prev, [slot]: record }));
+    const res = await saveMemoryFrame(record);
+    setMemoryWallWarning(res.warning ?? null);
+    return res.warning ? { ok: true, warning: res.warning } : { ok: true };
+  }, []);
+
+  const handleUploadMemoryFile = useCallback(async (slot: MemoryWallSlot, file: File) => {
+    const dataUrl = await downscaleImageFileToDataUrl(file);
+    const caption = file.name.replace(/\.[^/.]+$/, '').slice(0, 48) || `Anı #${slot + 1}`;
+    const record: MemoryFrameRecord = {
+      slot,
+      dataUrl,
+      caption,
+      savedAt: Date.now(),
+    };
+    engineRef.current?.setMemoryWallPhoto(slot, dataUrl);
+    setMemoryFrames((prev) => ({ ...prev, [slot]: record }));
+    const res = await saveMemoryFrame(record);
+    setMemoryWallWarning(res.warning ?? null);
+  }, []);
+
+  const handleClearMemorySlot = useCallback(async (slot: MemoryWallSlot) => {
+    engineRef.current?.setMemoryWallPhoto(slot, null);
+    setMemoryFrames((prev) => ({ ...prev, [slot]: null }));
+    const res = await deleteMemoryFrame(slot);
+    setMemoryWallWarning(res.warning ?? null);
+  }, []);
+
   const handleStartTutorial = useCallback(() => {
     setTutorialStep('flat_hit');
     subtitleManager.show({
@@ -1085,6 +1174,19 @@ export default function App() {
             source: 'room:cat',
           });
         }
+      } else if (
+        id === 'memory_frame_0' ||
+        id === 'memory_frame_1' ||
+        id === 'memory_frame_2' ||
+        id === 'memory_frame_3'
+      ) {
+        const slot = Number(id.slice(-1)) as MemoryWallSlot;
+        engineRef.current?.releasePointerLock();
+        setMemoryWallSlotModal(slot);
+      } else if (id === 'dartboard') {
+        engineRef.current?.startMiniGame('dartboard');
+      } else if (id === 'stone_skip') {
+        engineRef.current?.startMiniGame('stone_skip');
       }
     },
     [handleStartMatch, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
@@ -1536,6 +1638,17 @@ export default function App() {
         return;
       }
 
+      if (memoryWallSlotModal !== null) {
+        if (e.code === 'Escape') setMemoryWallSlotModal(null);
+        return;
+      }
+
+      if (miniGameHud && e.code === 'Escape') {
+        e.preventDefault();
+        engineRef.current?.exitMiniGame();
+        return;
+      }
+
       if (photoModeOpen) {
         if (e.code === 'Escape' || e.code === 'KeyP') {
           e.preventDefault();
@@ -1550,6 +1663,7 @@ export default function App() {
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
+        !miniGameHud &&
         !(e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable="true"]') &&
         (cur === 'freeroam' || cur === 'playing' || cur === 'paused')
       ) {
@@ -1611,6 +1725,8 @@ export default function App() {
     trophyOpen,
     settingsOpen,
     photoModeOpen,
+    miniGameHud,
+    memoryWallSlotModal,
     handleTogglePhotoMode,
     handleOpenPhone,
     handleClosePhone,
@@ -1652,6 +1768,7 @@ export default function App() {
           matchFormat={settings.mac_formati}
           ruleMode={settings.kural_modu}
           aiStyle={settings.ai_stili ?? 'auto'}
+          ballColor={settings.top_rengi ?? 'white'}
           partyModifiers={partyModifiers}
           tournamentProgress={tournamentProgress}
           profile={profile}
@@ -1661,6 +1778,7 @@ export default function App() {
           onChangeMatchFormat={handleChangeMatchFormat}
           onChangeRuleMode={handleChangeRuleMode}
           onChangeAiStyle={handleChangeAiStyle}
+          onChangeBallColor={handleChangeBallColor}
           onChangePartyModifiers={handleChangePartyModifiers}
           onStartMatch={handleStartMatch}
           onOpenEditor={handleOpenEditor}
@@ -1702,7 +1820,7 @@ export default function App() {
           </button>
         )}
 
-      {mode === 'freeroam' && !shopOpen && !equipShopOpen && !phoneOpen && !photoModeOpen && (
+      {mode === 'freeroam' && !shopOpen && !equipShopOpen && !phoneOpen && !photoModeOpen && !miniGameHud && (
         <FreeRoamHudOverlay
           nearest={freeRoamNearest}
           pointerLocked={freeRoamLocked}
@@ -1714,6 +1832,18 @@ export default function App() {
           onExit={handleReturnMenu}
           onVirtualMove={(fwd, str, spr) => engineRef.current?.setFreeRoamVirtualMove(fwd, str, spr)}
         />
+      )}
+
+      {mode === 'freeroam' && !photoModeOpen && miniGameHud && (
+        <Suspense fallback={null}>
+          <MiniGameOverlay
+            hud={miniGameHud}
+            onDartThrow={() => engineRef.current?.throwMiniGameDart()}
+            onDartReset={() => engineRef.current?.resetMiniGameDart()}
+            onStoneThrow={() => engineRef.current?.throwMiniGameStone()}
+            onClose={() => engineRef.current?.exitMiniGame()}
+          />
+        </Suspense>
       )}
 
       {trickShotActive && trickShotHud && !trickShotPickerOpen && (mode === 'playing' || mode === 'paused') && (
@@ -2059,6 +2189,24 @@ export default function App() {
         </Suspense>
       )}
 
+      {memoryWallSlotModal !== null && !photoModeOpen && (
+        <Suspense fallback={null}>
+          <MemoryFrameModal
+            initialSlot={memoryWallSlotModal}
+            frames={memoryFrames}
+            warning={memoryWallWarning}
+            onSelectSlot={setMemoryWallSlotModal}
+            onUploadFile={handleUploadMemoryFile}
+            onClearSlot={handleClearMemorySlot}
+            onOpenPhotoMode={() => {
+              setMemoryWallSlotModal(null);
+              handleTogglePhotoMode();
+            }}
+            onClose={() => setMemoryWallSlotModal(null)}
+          />
+        </Suspense>
+      )}
+
       {photoModeOpen && (
         <Suspense fallback={null}>
           <PhotoModeOverlay
@@ -2068,28 +2216,35 @@ export default function App() {
             onCapture={async () =>
               (await engineRef.current?.capturePhotoPostcard()) ?? false
             }
+            onPinToWall={handlePinPhotoToWall}
             onClose={handleTogglePhotoMode}
           />
         </Suspense>
       )}
 
-      <SubtitleOverlay
-        bottom={
-          cutsceneMode !== 'none'
-            ? '12vh'
-            : settingsOpen
-              ? '1rem'
-              : mode === 'freeroam'
-                ? (freeRoamNearest ? '9.5rem' : '4.5rem')
-                : trickShotActive
-                  ? '7.25rem'
-                  : replayHud?.active
-                    ? '8rem'
-                    : mode === 'title'
-                      ? '1rem'
-                      : undefined
-        }
-      />
+      {!photoModeOpen && (
+        <SubtitleOverlay
+          bottom={
+            cutsceneMode !== 'none'
+              ? '12vh'
+              : settingsOpen
+                ? '1rem'
+                : mode === 'freeroam'
+                  ? miniGameHud
+                    ? '1.25rem'
+                    : freeRoamNearest
+                      ? '9.5rem'
+                      : '4.5rem'
+                  : trickShotActive
+                    ? '7.25rem'
+                    : replayHud?.active
+                      ? '8rem'
+                      : mode === 'title'
+                        ? '1rem'
+                        : undefined
+          }
+        />
+      )}
     </main>
   );
 }

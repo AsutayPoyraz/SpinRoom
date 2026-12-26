@@ -106,12 +106,21 @@ import {
 import {
   DEFAULT_PHOTO_SETTINGS,
   applyPhotoCamera,
+  capturePostcardDataUrl,
   createPhotoCameraState,
   exportPostcardPng,
   stepPhotoCamera,
   type PhotoCameraState,
   type PhotoModeSettings,
 } from './photoMode';
+import { MEMORY_WALL_SLOT_COUNT } from './memoryWallStore';
+import {
+  DARTBOARD_POS,
+  Dart301Session,
+  evaluateDartHit,
+} from './dartGame';
+import { STONE_LAUNCH_POS } from './stoneSkipGame';
+import type { MiniGameHudSnapshot } from '../components/MiniGameOverlay';
 import {
   applyFreeRoamLook,
   createInitialFreeRoamState,
@@ -123,14 +132,27 @@ import type { SpinRoomNetClient } from './networkClient';
 import type { NetBallSnapshot, NetPaddlePayload, NetRewardClaim, NetRole } from './networkTypes';
 import {
   FixedStepper,
+  FIXED_STEP,
   PaddleKinematics,
   SPIN_X_MAGNUS_ACCEL,
   bounceOnTable,
   checkNetCollision,
   integrateBall,
   resolvePaddleImpact,
-  sweptPaddleBallHit,
+  sweptBladePlaneHit,
+  type BladePlaneHitCandidate,
 } from './physics';
+import {
+  createDefaultArmIKPose,
+  createEmptyBladeWorldTransform,
+  createEmptyPrediction,
+  copyBladeWorldTransform,
+  dampArmIKPose,
+  measureBladeContactGapCm,
+  predictBallIntercept,
+  solveOpponentArmIK,
+  type ArmSwingStage,
+} from './armIKSolver';
 import {
   computeOpponentServePlan,
   effectiveAiErrorRate,
@@ -248,6 +270,7 @@ export interface EngineCallbacks {
   onCameraChange?: (view: CameraView) => void;
   onTrickShotUpdate?: (snapshot: TrickShotHudSnapshot | null) => void;
   onReplayUpdate?: (snapshot: ReplayHudSnapshot) => void;
+  onMiniGameUpdate?: (snapshot: MiniGameHudSnapshot | null) => void;
   onPlayerHitEvent?: (kind: 'flat' | 'spin' | 'serve') => void;
 }
 
@@ -385,6 +408,26 @@ export class TableTennisEngine {
   private oppTargetHitTime = 0;
   private oppPlannedError = false;
   private oppWillHitThisBall = false;
+  private oppSwingStage: ArmSwingStage = 'ready';
+  private oppSwingStageTimer = 0;
+  private oppMissBiasX = 0;
+  private oppMissBiasZ = 0;
+  private oppTargetIK = createDefaultArmIKPose();
+  private oppCurrentIK = createDefaultArmIKPose();
+  private oppPredScratch = createEmptyPrediction();
+  private prevOppBlade = createEmptyBladeWorldTransform();
+  private currOppBlade = createEmptyBladeWorldTransform();
+  private hasOppBladePrev = false;
+  private oppSubPrevBladeCenter = { x: 0, y: 0, z: 0 };
+  private oppSubCurrBladeCenter = { x: 0, y: 0, z: 0 };
+  private oppBladeCcdScratch: BladePlaneHitCandidate = {
+    hit: false,
+    t: 1,
+    contact: { x: 0, y: 0, z: 0 },
+    faceSign: 1,
+    distance: Infinity,
+    contactGapCm: Infinity,
+  };
   private lastLineIndex = new Map<string, number>();
   private hasSpokenThisPoint = false;
   private subtitle: SubtitleState | null = null;
@@ -401,9 +444,28 @@ export class TableTennisEngine {
   private pointerNDC = new THREE.Vector2(0.38, 0.64);
   private prevPointerNDC = new THREE.Vector2(0.38, 0.64);
   private pointerVel = new THREE.Vector2();
-  private racketTargetPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
-  private racketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
-  private readonly prevRacketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.39, TABLE_HALF_L + 0.24);
+  private racketTargetPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.25, TABLE_HALF_L + 0.24);
+  private racketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.25, TABLE_HALF_L + 0.24);
+  private readonly prevRacketPos = new THREE.Vector3(0.35, TABLE_HEIGHT + 0.25, TABLE_HALF_L + 0.24);
+  private prevPlayerBlade = createEmptyBladeWorldTransform();
+  private currPlayerBlade = createEmptyBladeWorldTransform();
+  private hasPlayerBladePrev = false;
+  private playerSubPrevBladeCenter = { x: 0, y: 0, z: 0 };
+  private playerSubCurrBladeCenter = { x: 0, y: 0, z: 0 };
+  private playerBladeCcdScratch: BladePlaneHitCandidate = {
+    hit: false,
+    t: 1,
+    contact: { x: 0, y: 0, z: 0 },
+    faceSign: 1,
+    distance: Infinity,
+    contactGapCm: Infinity,
+  };
+  private playerPredScratch = createEmptyPrediction();
+  private playerSwingHitDone = false;
+  private playerSwingTiming: TimingQuality | undefined = undefined;
+  private contactGapSumCm = 0;
+  private contactGapCount = 0;
+  private lastContactGapCm = 0;
   private readonly paddleKinematics = new PaddleKinematics(5);
   private readonly paddleNormalScratch = new THREE.Vector3(0, 0.14, -0.99);
   private playerSwingTimer = 0;
@@ -485,6 +547,22 @@ export class TableTennisEngine {
   private photoLastX = 0;
   private photoLastY = 0;
   private photoPrevMood: BosphorusMood | null = null;
+  private memoryWallPhotos: (string | null)[] = [null, null, null, null];
+
+  // Faz 6b: Bekleme mini oyunları (301 Dart & Boğazda Taş Sektirme)
+  private miniGameKind: 'none' | 'dartboard' | 'stone_skip' = 'none';
+  private dartSession = new Dart301Session(loadProfile().bestDartDarts ?? null);
+  private dartLastHitLabel = '';
+  private dartAimBaseX = 0;
+  private dartAimBaseY = 0;
+  private dartLastSwayX = 0;
+  private dartLastSwayY = 0;
+  private stoneInFlight = false;
+  private stoneGaugePhase = 0;
+  private stoneLastSkips: number | null = null;
+  private stoneLastDistanceM: number | null = null;
+  private stoneBestSkips = loadProfile().bestStoneSkips ?? 0;
+  private miniGameHudTimer = 0;
 
   // Faz 4: Trick Shot / Bardak Devirme modu
   private trickShotScene: TrickShotSceneController;
@@ -1198,6 +1276,12 @@ export class TableTennisEngine {
     }
 
     if (this.mode === 'freeroam') {
+      if (this.miniGameKind !== 'none') {
+        this.updatePointerFromClient(e.clientX, e.clientY);
+        this.dartAimBaseX = THREE.MathUtils.clamp(this.pointerNDC.x * 1.12, -1.08, 1.08);
+        this.dartAimBaseY = THREE.MathUtils.clamp(this.pointerNDC.y * 1.08, -1.08, 1.08);
+        return;
+      }
       const mouseScale = (this.settings.fare_hassasiyet ?? 100) / 100;
       if (this.freeRoamPointerLocked) {
         applyFreeRoamLook(this.freeRoam, e.movementX, e.movementY, 0.0022 * mouseScale);
@@ -1235,6 +1319,17 @@ export class TableTennisEngine {
     }
 
     if (this.mode === 'freeroam') {
+      if (this.miniGameKind === 'dartboard') {
+        this.updatePointerFromClient(e.clientX, e.clientY);
+        this.dartAimBaseX = THREE.MathUtils.clamp(this.pointerNDC.x * 1.12, -1.08, 1.08);
+        this.dartAimBaseY = THREE.MathUtils.clamp(this.pointerNDC.y * 1.08, -1.08, 1.08);
+        this.throwMiniGameDart();
+        return;
+      }
+      if (this.miniGameKind === 'stone_skip') {
+        this.throwMiniGameStone();
+        return;
+      }
       if (e.pointerType === 'touch') {
         if (this.freeRoamLookTouchId === null) {
           this.freeRoamLookTouchId = e.pointerId;
@@ -1335,6 +1430,26 @@ export class TableTennisEngine {
 
     if (
       this.mode === 'freeroam' &&
+      this.miniGameKind !== 'none' &&
+      !e.repeat &&
+      !(e.target as HTMLElement | null)?.closest('input, textarea, select')
+    ) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.exitMiniGame();
+        return;
+      }
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        if (this.miniGameKind === 'dartboard') this.throwMiniGameDart();
+        else if (this.miniGameKind === 'stone_skip') this.throwMiniGameStone();
+        return;
+      }
+    }
+
+    if (
+      this.mode === 'freeroam' &&
+      this.miniGameKind === 'none' &&
       e.code === 'KeyE' &&
       !e.repeat &&
       !(e.target as HTMLElement | null)?.closest('input, textarea, select')
@@ -1990,6 +2105,179 @@ export class TableTennisEngine {
     return exportPostcardPng(this.renderer, this.scene, this.camera, this.photoSettings);
   }
 
+  public capturePhotoMemoryDataUrl(): string | null {
+    if (!this.photoModeActive) return null;
+    return capturePostcardDataUrl(this.renderer, this.scene, this.camera, this.photoSettings);
+  }
+
+  public setMemoryWallPhoto(slot: number, dataUrl: string | null): void {
+    if (slot < 0 || slot >= MEMORY_WALL_SLOT_COUNT) return;
+    this.memoryWallPhotos[slot] = dataUrl;
+    if (this.currentArena === 'living_room') {
+      this.room.setMemoryWallPhoto?.(slot, dataUrl);
+    }
+  }
+
+  private syncMemoryWallToRoom(): void {
+    if (this.currentArena !== 'living_room') return;
+    for (let i = 0; i < MEMORY_WALL_SLOT_COUNT; i += 1) {
+      this.room.setMemoryWallPhoto?.(i, this.memoryWallPhotos[i] ?? null);
+    }
+  }
+
+  public startMiniGame(kind: 'dartboard' | 'stone_skip'): boolean {
+    if (this.currentArena !== 'living_room' || this.mode !== 'freeroam') return false;
+    this.releasePointerLock();
+    this.miniGameKind = kind;
+    this.miniGameHudTimer = 0;
+    const p = loadProfile();
+    if (kind === 'dartboard') {
+      this.dartSession.bestDarts = p.bestDartDarts ?? null;
+      this.dartSession.reset();
+      this.dartLastHitLabel = '';
+      this.dartAimBaseX = 0;
+      this.dartAimBaseY = 0;
+      this.room.dartboard?.clearPinnedDarts();
+      this.room.dartboard?.setAimVisible(true, 0, 0);
+    } else {
+      this.stoneInFlight = false;
+      this.stoneGaugePhase = 0;
+      this.stoneBestSkips = p.bestStoneSkips ?? 0;
+      this.room.dartboard?.setAimVisible(false);
+    }
+    this.emitMiniGameHud();
+    return true;
+  }
+
+  public exitMiniGame(): void {
+    if (this.miniGameKind === 'none') return;
+    this.miniGameKind = 'none';
+    this.stoneInFlight = false;
+    this.room.dartboard?.setAimVisible(false);
+    this.callbacks.onMiniGameUpdate?.(null);
+  }
+
+  public resetMiniGameDart(): void {
+    if (this.miniGameKind !== 'dartboard') return;
+    this.dartSession.reset();
+    this.dartLastHitLabel = '';
+    this.room.dartboard?.clearPinnedDarts();
+    this.emitMiniGameHud();
+  }
+
+  public throwMiniGameDart(): void {
+    if (this.miniGameKind !== 'dartboard' || this.currentArena !== 'living_room') return;
+    if (this.dartSession.finished) {
+      this.resetMiniGameDart();
+      return;
+    }
+    if (this.dartSession.visitDarts === 0) {
+      this.room.dartboard?.clearPinnedDarts();
+    }
+    const nx = THREE.MathUtils.clamp(
+      this.dartLastSwayX + (Math.random() - 0.5) * 0.075,
+      -1.15,
+      1.15,
+    );
+    const ny = THREE.MathUtils.clamp(
+      this.dartLastSwayY + (Math.random() - 0.5) * 0.075,
+      -1.15,
+      1.15,
+    );
+    const hit = evaluateDartHit(nx, ny);
+    const res = this.dartSession.applyHit(hit);
+    this.dartLastHitLabel = hit.label;
+    this.room.dartboard?.throwAnimatedDart(nx, ny);
+    this.audio.playDartHit(hit.multiplier, DARTBOARD_POS);
+    if (res.finished) {
+      recordProfileRecords({ dartDarts: this.dartSession.dartsThrown });
+      this.audio.playPointChime(true);
+      this.speakEventLine(
+        'player',
+        'Sen',
+        `301 tamamlandı! Toplam ${this.dartSession.dartsThrown} okla kapattın!`,
+        'normal',
+        'minigame:dart_win',
+      );
+    } else if (res.busted) {
+      this.audio.playPointChime(false);
+    }
+    this.emitMiniGameHud();
+  }
+
+  public throwMiniGameStone(): void {
+    if (
+      this.miniGameKind !== 'stone_skip' ||
+      this.currentArena !== 'living_room' ||
+      this.stoneInFlight
+    ) {
+      return;
+    }
+    const gauge01 = 0.5 - 0.5 * Math.cos(this.stoneGaugePhase);
+    const power01 = THREE.MathUtils.clamp(gauge01, 0.15, 1.0);
+    // Sweet spot centered around 0.73 gives ideal flat skip entry angle
+    const angleQuality01 = THREE.MathUtils.clamp(1 - Math.abs(gauge01 - 0.73) / 0.35, 0.08, 1.0);
+    this.stoneInFlight = true;
+    this.audio.playRacketHit(0.55, false, 0, STONE_LAUNCH_POS);
+    this.room.stoneSkip?.launchThrow(
+      power01,
+      angleQuality01,
+      (x, y, z, skipIdx) => {
+        this.audio.playWaterSkip(skipIdx, { x, y, z });
+      },
+      (skips, distanceM) => {
+        this.stoneInFlight = false;
+        this.stoneLastSkips = skips;
+        this.stoneLastDistanceM = distanceM;
+        if (skips > this.stoneBestSkips) {
+          this.stoneBestSkips = skips;
+          recordProfileRecords({ stoneSkips: skips });
+        }
+        if (skips >= 5) {
+          this.audio.playPointChime(true);
+          this.speakEventLine(
+            'player',
+            'Sen',
+            `${skips} kez sekti! Boğaz sularında harika atış!`,
+            'normal',
+            'minigame:stone_record',
+          );
+        }
+        this.emitMiniGameHud();
+      },
+    );
+    this.emitMiniGameHud();
+  }
+
+  private emitMiniGameHud(): void {
+    if (this.miniGameKind === 'none') {
+      this.callbacks.onMiniGameUpdate?.(null);
+      return;
+    }
+    if (this.miniGameKind === 'dartboard') {
+      const snap = this.dartSession.getSnapshot();
+      this.callbacks.onMiniGameUpdate?.({
+        kind: 'dartboard',
+        dart: {
+          ...snap,
+          lastHitLabel: this.dartLastHitLabel,
+        },
+      });
+      return;
+    }
+    const gauge01 = 0.5 - 0.5 * Math.cos(this.stoneGaugePhase);
+    this.callbacks.onMiniGameUpdate?.({
+      kind: 'stone_skip',
+      stone: {
+        inFlight: this.stoneInFlight,
+        gauge01,
+        lastSkips: this.stoneLastSkips,
+        lastDistanceM: this.stoneLastDistanceM,
+        bestSkips: this.stoneBestSkips,
+      },
+    });
+  }
+
   private applyEquipmentVisuals(): void {
     const blade = getBladeConfig(this.equipmentState.equippedBlade);
     const rubber = getRubberConfig(this.equipmentState.equippedRubber);
@@ -2080,11 +2368,15 @@ export class TableTennisEngine {
     if (
       this.flowState === 'RALLY' &&
       this.lastHitter === 'player' &&
+      this.oppBounceCount >= 1 &&
       this.ballPos.z < -0.14 &&
-      this.ballPos.z > -(TABLE_HALF_L + 1.15)
+      this.ballPos.z > -(TABLE_HALF_L + 0.92)
     ) {
       const dx = Math.abs(this.ballPos.x - this.onlineRemotePaddle.x);
-      if (dx < 0.96) {
+      const dy = Math.abs(this.ballPos.y - (this.onlineRemotePaddle.y + 0.16));
+      if (dx < 0.36 && dy < 0.42) {
+        this.oppSwingStage = 'strike';
+        this.oppSwingStageTimer = 0;
         this.performOpponentHit();
         this.sendOnlineSnapshot(true);
       }
@@ -2246,29 +2538,34 @@ export class TableTennisEngine {
       return;
     }
     if (this.flowState === 'RALLY' && this.playerSwingCooldown <= 0) {
+      // Vuruş sadece fiziksel raket lastiği topa temas ettiğinde tetiklenir; tıklama hamleyi başlatır
       this.playerSwingTimer = 0.24;
       this.playerSwingPower = 1.0;
       this.playerSwingCooldown = 0.16;
-      const isManual = this.settings.vurus_modu === 'manuel';
-      const maxZ = isManual ? TABLE_HALF_L + 1.02 : TABLE_HALF_L + 0.95;
-      if (this.lastHitter === 'opponent' && this.ballPos.z > 0.14 && this.ballPos.z < maxZ) {
-        const dx = this.ballPos.x - this.racketPos.x;
-        const dy = this.ballPos.y - this.racketPos.y;
-        const reachX = isManual ? 0.78 : 0.72;
-        const reachY = isManual ? 0.62 : 0.58;
-        if (Math.abs(dx) < reachX && Math.abs(dy) < reachY) {
-          let timing: TimingQuality | undefined;
-          if (isManual) {
-            const dz = this.ballPos.z - (TABLE_HALF_L + 0.18);
-            timing = Math.abs(dz) <= 0.22 ? 'Kusursuz' : dz < 0 ? 'Erken' : 'Geç';
-            this.hitFeedbackSeq += 1;
-            this.hitFeedback = { label: timing, seq: this.hitFeedbackSeq };
-            this.hitFeedbackTimer = 0.85;
-          }
-          this.performPlayerHit(true, timing);
-        }
+      this.playerSwingHitDone = false;
+      this.audio.playWhoosh();
+      if (this.settings.vurus_modu === 'manuel' && this.lastHitter === 'opponent') {
+        const dz = this.ballPos.z - (TABLE_HALF_L + 0.16);
+        this.playerSwingTiming = Math.abs(dz) <= 0.24 ? 'Kusursuz' : dz < 0 ? 'Erken' : 'Geç';
+      } else {
+        this.playerSwingTiming = undefined;
       }
     }
+  }
+
+  public getContactMetrics(): { count: number; lastCm: number; avgCm: number } {
+    return {
+      count: this.contactGapCount,
+      lastCm: this.lastContactGapCm,
+      avgCm: this.contactGapCount > 0 ? this.contactGapSumCm / this.contactGapCount : 0,
+    };
+  }
+
+  private recordContactGap(gapCm: number): void {
+    if (!Number.isFinite(gapCm)) return;
+    this.lastContactGapCm = gapCm;
+    this.contactGapSumCm += gapCm;
+    this.contactGapCount += 1;
   }
 
   public rotateEditorCharacter(deltaRad: number): void {
@@ -2323,6 +2620,7 @@ export class TableTennisEngine {
     }
 
     if (next !== 'freeroam') {
+      this.exitMiniGame();
       this.releasePointerLock();
       this.freeRoamLookTouchId = null;
       this.freeRoamVirtualMove.forward = 0;
@@ -2796,6 +3094,7 @@ export class TableTennisEngine {
       this.syncTvScoreboard();
       this.applyEquipmentAndDecorations();
       this.applyWindowWeather();
+      this.syncMemoryWallToRoom();
     } else {
       this.weatherFX.setRaining(false);
       this.trophyShelf.setCabinetHighlight(false);
@@ -3119,6 +3418,13 @@ export class TableTennisEngine {
     this.oppFootwork.reset();
     this.lastOppHipOffsetY = 0;
     this.lastOppLeanX = 0;
+    this.oppSwingStage = 'ready';
+    this.oppSwingStageTimer = 0;
+    this.oppCurrentIK.active = false;
+    this.oppTargetIK.active = false;
+    this.hasOppBladePrev = false;
+    this.hasPlayerBladePrev = false;
+    this.playerSwingHitDone = false;
     this.oppServeTimer = 0.85;
     this.ballPickupHeld = false;
     this.ballInFloorPickup = false;
@@ -3221,6 +3527,11 @@ export class TableTennisEngine {
     this.lastHitter = who;
     this.lastBounceSide = null;
     this.oppBounceCount = 0;
+    this.oppSwingStage = 'ready';
+    this.oppSwingStageTimer = 0;
+    this.playerSwingHitDone = false;
+    this.hasOppBladePrev = false;
+    this.hasPlayerBladePrev = false;
     this.isServeFlight = true;
     this.serveOwnBounceCount = 0;
     this.serveStartX = this.ballPos.x;
@@ -3309,6 +3620,13 @@ export class TableTennisEngine {
   }
 
   private performPlayerHit(isActiveSwing: boolean, timing?: TimingQuality): void {
+    if (timing) {
+      this.hitFeedbackSeq += 1;
+      this.hitFeedback = { label: timing, seq: this.hitFeedbackSeq };
+      this.hitFeedbackTimer = 0.85;
+    }
+
+    // Doğrulanmış temas anında fiziksel hız/mikro-hitstop/efekt
     this.serveHadReceiverHit = true;
     this.lastHitter = 'player';
     this.lastBounceSide = null;
@@ -3333,10 +3651,10 @@ export class TableTennisEngine {
       this.equalRackets,
     );
 
-    // Gerçek raket eğiminden normal vektörü ve filtrelenmiş doğrusal/açısal raket hızını kullan
-    const normal = this.paddleNormalScratch.set(0, 0.14, -0.99);
-    normal.applyEuler(this.fpRacket.group.rotation).normalize();
-    if (normal.z > -0.25) normal.z = -0.75;
+    // Gerçek görsel raket lastiği normalini kullan (Render = Fizik)
+    const normal = this.paddleNormalScratch.copy(this.currPlayerBlade.normal);
+    if (normal.z > 0) normal.negate();
+    if (normal.z > -0.25) normal.z = -0.78;
     normal.normalize();
 
     const pVel = {
@@ -3359,7 +3677,6 @@ export class TableTennisEngine {
       },
     );
 
-    // Yardımlı modda masa içi yönlendirmeyi koruyup gerçek spin/impuls şiddetiyle harmanla
     const isManual = this.settings.vurus_modu === 'manuel';
     const lateralAim = THREE.MathUtils.clamp(
       this.pointerNDC.x * 0.8 + (this.pointerVel.x * 0.16 + impact.velocity.x * 0.04) / equip.control,
@@ -3389,7 +3706,6 @@ export class TableTennisEngine {
       2.4,
     );
 
-    // Compensate initial vertical velocity for vertical Magnus acceleration + Party modifiers
     const rallyMult = getPartyRallySpeedMult(this.partyModifiers, this.rallyCount);
     const gravMult = getPartyGravityMult(this.partyModifiers);
     const effectiveGravity = GRAVITY * gravMult - spinX * SPIN_X_MAGNUS_ACCEL * equip.magnus;
@@ -3420,9 +3736,9 @@ export class TableTennisEngine {
       0.35,
       1.35,
     );
-    this.playerSwingTimer = 0.22;
+    this.playerSwingTimer = Math.min(0.14, this.playerSwingTimer > 0 ? this.playerSwingTimer : 0.14);
     this.playerRecoil = timing === 'Kusursuz' ? 1.2 : Math.max(0.5, hitEnergy * 0.9);
-    this.hitstopTimer = hitEnergy > 0.95 || timing === 'Kusursuz' ? 0.036 : isActiveSwing ? 0.026 : 0.014;
+    this.hitstopTimer = hitEnergy > 0.95 || timing === 'Kusursuz' ? 0.024 : isActiveSwing ? 0.018 : 0.012;
     if (this.settings.kamera_sarsintisi !== false) {
       this.shakeTrauma = Math.min(
         1,
@@ -3454,10 +3770,13 @@ export class TableTennisEngine {
   }
 
   private planOpponentReturn(): void {
-    // Occasional error based on opponent profile, AI style & rising rally fatigue
     const errRate = effectiveAiErrorRate(this.selectedOpponent.hata_orani, this.aiPlayStyle);
     this.oppPlannedError = planReturn(errRate, this.rallyCount);
     this.oppWillHitThisBall = !this.oppPlannedError;
+    this.oppMissBiasX = this.oppPlannedError ? (Math.random() < 0.5 ? -1 : 1) * 0.23 : 0;
+    this.oppMissBiasZ = this.oppPlannedError ? 0.14 : 0;
+    this.oppSwingStage = 'ready';
+    this.oppSwingStageTimer = 0;
     this.oppTargetHitTime = this.simTime + this.selectedOpponent.tepki_gecikmesi;
     this.oppFootwork.triggerSplitStep();
   }
@@ -3471,6 +3790,7 @@ export class TableTennisEngine {
     this.serveOwnBounceCount = 0;
     this.serveGrazedNet = false;
     this.hitNetAndFailed = false;
+    this.playerSwingHitDone = false;
     this.rallyCount += 1;
 
     const weakCol = pickWeakColumnFromHeat(this.stats.heat, this.stats.playerLossZones);
@@ -3499,10 +3819,15 @@ export class TableTennisEngine {
     this.ballSpinX = shot.spinX;
     this.registerShot(true);
     this.bestRally = this.stats.maxRally;
-    this.oppSwingTimer = 0.28;
+    this.oppSwingTimer = 0.24;
+    this.oppSwingStage = 'follow';
+    this.oppSwingStageTimer = 0;
     this.oppForehand = this.ballPos.x >= this.oppPos.x;
+    if (shot.hitIntensity >= 0.85) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.018);
+    }
     this.audio.playRacketHit(shot.hitIntensity, true, shot.spinZ, this.ballPos);
-    this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 6);
+    this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, shot.hitIntensity >= 0.85 ? 9 : 6);
     this.emitHud();
   }
 
@@ -4307,61 +4632,86 @@ export class TableTennisEngine {
         else this.stepMatch(dt);
       }
     } else if (this.mode === 'freeroam') {
-      const fwd =
-        (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
-        (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) +
-        this.freeRoamVirtualMove.forward;
-      const str =
-        (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0) -
-        (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') ? 1 : 0) +
-        this.freeRoamVirtualMove.strafe;
-      const sprint =
-        this.keysHeld.has('ShiftLeft') ||
-        this.keysHeld.has('ShiftRight') ||
-        this.freeRoamVirtualMove.sprint;
-      const activeColliders = getLivingRoomColliders(this.slidingDoorOpen);
-      const activeBounds = this.slidingDoorOpen || this.freeRoam.x < -4.0 ? PIER_BOUNDS : LIVING_ROOM_BOUNDS;
-      const ferryState = this.currentArena === 'living_room' ? this.room.getFerryWorldState?.() : undefined;
-      const ferryWaveReady = Boolean(
-        ferryState?.visibleFromPier && this.ferryWaveCooldown <= 0 && this.freeRoam.x < -4.2,
-      );
-      const catSpot = this.currentArena === 'living_room' ? this.room.getCatPosition?.() ?? null : null;
-      const activeInteractables = getLivingRoomInteractables(
-        this.slidingDoorOpen,
-        ferryWaveReady,
-        catSpot ? { x: catSpot.x, z: catSpot.z } : null,
-      );
-      stepFreeRoamState(
-        this.freeRoam,
-        { forward: fwd, strafe: str, sprint },
-        dt,
-        activeColliders,
-        activeBounds,
-        activeInteractables,
-      );
-      if (this.freeRoam.isMoving) {
-        const stepHalf = Math.floor(this.freeRoam.bobTime / Math.PI);
-        if (stepHalf !== this.lastStepHalf) {
-          this.lastStepHalf = stepHalf;
-          const surf = detectFloorSurface(this.freeRoam.x, this.freeRoam.z);
-          this.audio.playFootstep(surf, this.freeRoam.isSprinting ? 0.92 : 0.65);
+      if (this.miniGameKind === 'dartboard') {
+        this.dartLastSwayX = THREE.MathUtils.clamp(
+          this.dartAimBaseX + Math.sin(this.simTime * 2.4) * 0.055,
+          -1.1,
+          1.1,
+        );
+        this.dartLastSwayY = THREE.MathUtils.clamp(
+          this.dartAimBaseY + Math.cos(this.simTime * 1.9) * 0.065,
+          -1.1,
+          1.1,
+        );
+        this.room.dartboard?.setAimVisible(true, this.dartLastSwayX, this.dartLastSwayY);
+        this.stage.poseSeatedLounge(dt, this.simTime);
+      } else if (this.miniGameKind === 'stone_skip') {
+        if (!this.stoneInFlight) {
+          this.stoneGaugePhase = (this.stoneGaugePhase + dt * 3.1) % (Math.PI * 2);
         }
+        this.miniGameHudTimer += dt;
+        if (this.miniGameHudTimer >= 0.05) {
+          this.miniGameHudTimer = 0;
+          this.emitMiniGameHud();
+        }
+        this.stage.poseSeatedLounge(dt, this.simTime);
       } else {
-        this.lastStepHalf = -1;
-      }
-      const nextId = this.freeRoam.nearest?.id ?? null;
-      if (nextId !== this.freeRoamLastNearestId) {
-        this.freeRoamLastNearestId = nextId;
-        this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, this.freeRoamPointerLocked);
-        if (nextId) {
-          const pool = FREE_ROAM_INTERACTABLE_LINES[nextId];
-          if (pool && pool.length > 0) {
-            const pick = pool[Math.floor(Math.random() * pool.length)];
-            this.speakEventLine(pick.speakerId, pick.speakerName, pick.text, 'low', `freeroam:near:${nextId}`, 8000);
+        const fwd =
+          (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp') ? 1 : 0) -
+          (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown') ? 1 : 0) +
+          this.freeRoamVirtualMove.forward;
+        const str =
+          (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight') ? 1 : 0) -
+          (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft') ? 1 : 0) +
+          this.freeRoamVirtualMove.strafe;
+        const sprint =
+          this.keysHeld.has('ShiftLeft') ||
+          this.keysHeld.has('ShiftRight') ||
+          this.freeRoamVirtualMove.sprint;
+        const activeColliders = getLivingRoomColliders(this.slidingDoorOpen);
+        const activeBounds = this.slidingDoorOpen || this.freeRoam.x < -4.0 ? PIER_BOUNDS : LIVING_ROOM_BOUNDS;
+        const ferryState = this.currentArena === 'living_room' ? this.room.getFerryWorldState?.() : undefined;
+        const ferryWaveReady = Boolean(
+          ferryState?.visibleFromPier && this.ferryWaveCooldown <= 0 && this.freeRoam.x < -4.2,
+        );
+        const catSpot = this.currentArena === 'living_room' ? this.room.getCatPosition?.() ?? null : null;
+        const activeInteractables = getLivingRoomInteractables(
+          this.slidingDoorOpen,
+          ferryWaveReady,
+          catSpot ? { x: catSpot.x, z: catSpot.z } : null,
+        );
+        stepFreeRoamState(
+          this.freeRoam,
+          { forward: fwd, strafe: str, sprint },
+          dt,
+          activeColliders,
+          activeBounds,
+          activeInteractables,
+        );
+        if (this.freeRoam.isMoving) {
+          const stepHalf = Math.floor(this.freeRoam.bobTime / Math.PI);
+          if (stepHalf !== this.lastStepHalf) {
+            this.lastStepHalf = stepHalf;
+            const surf = detectFloorSurface(this.freeRoam.x, this.freeRoam.z);
+            this.audio.playFootstep(surf, this.freeRoam.isSprinting ? 0.92 : 0.65);
+          }
+        } else {
+          this.lastStepHalf = -1;
+        }
+        const nextId = this.freeRoam.nearest?.id ?? null;
+        if (nextId !== this.freeRoamLastNearestId) {
+          this.freeRoamLastNearestId = nextId;
+          this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, this.freeRoamPointerLocked);
+          if (nextId) {
+            const pool = FREE_ROAM_INTERACTABLE_LINES[nextId];
+            if (pool && pool.length > 0) {
+              const pick = pool[Math.floor(Math.random() * pool.length)];
+              this.speakEventLine(pick.speakerId, pick.speakerName, pick.text, 'low', `freeroam:near:${nextId}`, 8000);
+            }
           }
         }
+        this.stage.poseSeatedLounge(dt, this.simTime);
       }
-      this.stage.poseSeatedLounge(dt, this.simTime);
     } else if (this.replayActive) {
       this.stepReplay(dt);
     } else if (this.mode === 'playing') {
@@ -4456,6 +4806,14 @@ export class TableTennisEngine {
 
     if (this.photoModeActive && this.photoCamState) {
       applyPhotoCamera(this.photoCamState, this.camera);
+    } else if (this.mode === 'freeroam' && this.miniGameKind === 'dartboard') {
+      _v1.set(DARTBOARD_POS.x - 1.55, DARTBOARD_POS.y - 0.04, DARTBOARD_POS.z);
+      this.camera.position.lerp(_v1, 1 - Math.exp(-8 * dt));
+      this.camera.lookAt(DARTBOARD_POS.x, DARTBOARD_POS.y, DARTBOARD_POS.z);
+    } else if (this.mode === 'freeroam' && this.miniGameKind === 'stone_skip') {
+      _v1.set(STONE_LAUNCH_POS.x + 0.45, 1.48, STONE_LAUNCH_POS.z + 0.55);
+      this.camera.position.lerp(_v1, 1 - Math.exp(-6 * dt));
+      this.camera.lookAt(-15.5, -1.25, STONE_LAUNCH_POS.z);
     } else if (this.mode === 'freeroam') {
       this.camera.rotation.order = 'YXZ';
       const waveBobY = this.ferryWaveTimer > 0 ? Math.sin(this.ferryWaveTimer * 10) * 0.018 : 0;
@@ -4513,16 +4871,93 @@ export class TableTennisEngine {
       this.pointerNDC.y = THREE.MathUtils.clamp(this.pointerNDC.y - dt * 1.2, -0.8, 0.8);
     }
 
-    // Update foreground player racket smoothly & record filtered kinematics (v_paddle, ω_paddle)
+    // 1) Oyuncu girdisi ve kısa vadeli top kestirimi -> fpRacket pozu -> Gerçek dünya matrisi
     this.prevRacketPos.copy(this.racketPos);
     const rx = THREE.MathUtils.clamp(this.pointerNDC.x * 0.92, -0.95, 0.95);
-    const ry = THREE.MathUtils.clamp(TABLE_HEIGHT + 0.21 + this.pointerNDC.y * 0.28, TABLE_HEIGHT + 0.04, TABLE_HEIGHT + 0.56);
-    const rz = TABLE_HALF_L + 0.24 - (this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) * 0.22 : 0);
-    this.racketTargetPos.set(rx, ry, rz);
-    this.racketPos.lerp(this.racketTargetPos, 1 - Math.exp(-18 * dt));
+    const ry = THREE.MathUtils.clamp(
+      TABLE_HEIGHT + 0.06 + this.pointerNDC.y * 0.3,
+      TABLE_HEIGHT - 0.08,
+      TABLE_HEIGHT + 0.44,
+    );
+    const isManual = this.settings.vurus_modu === 'manuel';
+    const isOfficial = this.settings.kural_modu === 'official';
+    const swingWave = this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) : 0;
+    let targetGroupX = rx;
+    let targetGroupY = ry;
+    let targetGroupZ = TABLE_HALF_L + 0.25 - swingWave * 0.22;
+
+    if (
+      this.flowState === 'RALLY' &&
+      this.lastHitter === 'opponent' &&
+      this.ballVel.z > 0.1 &&
+      !this.playerSwingHitDone &&
+      (this.oppBounceCount >= 1 || (!isOfficial && this.ballPos.z >= TABLE_HALF_L))
+    ) {
+      const pGrav = getPartyGravityMult(this.partyModifiers);
+      const pDrag = getPartyDragMult(this.partyModifiers);
+      const pRadius = getPartyBallRadius(this.partyModifiers);
+      const strikePlaneZ = this.playerSwingTimer > 0 ? TABLE_HALF_L + 0.12 : TABLE_HALF_L + 0.22;
+      predictBallIntercept(
+        this.ballPos,
+        this.ballVel,
+        this.ballSpinZ,
+        this.ballSpinX,
+        pGrav,
+        pDrag,
+        1,
+        pRadius,
+        strikePlaneZ,
+        'player',
+        0.22,
+        this.oppBounceCount >= 1,
+        this.playerPredScratch,
+      );
+      if (this.playerPredScratch.valid) {
+        const bladeOffX = this.hasPlayerBladePrev
+          ? this.currPlayerBlade.center.x - this.fpRacket.group.position.x
+          : -0.06;
+        const bladeOffY = this.hasPlayerBladePrev
+          ? this.currPlayerBlade.center.y - this.fpRacket.group.position.y
+          : 0.16;
+        const desiredGroupY = THREE.MathUtils.clamp(
+          this.playerPredScratch.y - bladeOffY,
+          TABLE_HEIGHT - 0.11,
+          TABLE_HEIGHT + 0.46,
+        );
+        if (!isManual) {
+          // Yardımlı modda fiziksel kol erişimi (0.48 m) içinde lastik merkezini topa yaklaştır; uzak topta clamp!
+          const maxReachAssist = 0.48;
+          const clampedAssistX = THREE.MathUtils.clamp(
+            this.playerPredScratch.x,
+            rx - maxReachAssist,
+            rx + maxReachAssist,
+          );
+          const assistBlend = this.playerSwingTimer > 0 ? 0.94 : 0.46;
+          targetGroupX = THREE.MathUtils.lerp(rx, clampedAssistX - bladeOffX, assistBlend);
+          targetGroupY = THREE.MathUtils.lerp(ry, desiredGroupY, assistBlend);
+          if (this.playerSwingTimer > 0) {
+            targetGroupZ = THREE.MathUtils.clamp(
+              this.playerPredScratch.z - 0.02,
+              TABLE_HALF_L - 0.02,
+              TABLE_HALF_L + 0.44,
+            );
+          }
+        } else if (this.playerSwingTimer > 0) {
+          // Manuel modda oyuncunun yatay X/Y nişanı korunur; yalnızca vuruş düzleminde ince yükseklik uyumu
+          const dx = Math.abs(this.playerPredScratch.x - (rx + bladeOffX));
+          const dy = Math.abs(desiredGroupY - ry);
+          if (dx < 0.24 && dy < 0.2) {
+            targetGroupY = THREE.MathUtils.lerp(ry, desiredGroupY, 0.45);
+          }
+        }
+      }
+    }
+
+    this.racketTargetPos.set(targetGroupX, targetGroupY, targetGroupZ);
+    const racketFollowRate = this.playerSwingTimer > 0 ? 28 : 19;
+    this.racketPos.lerp(this.racketTargetPos, 1 - Math.exp(-racketFollowRate * dt));
     this.fpRacket.group.position.copy(this.racketPos);
 
-    const swingWave = this.playerSwingTimer > 0 ? Math.sin((this.playerSwingTimer / 0.24) * Math.PI) : 0;
     this.playerRecoil = Math.max(0, this.playerRecoil - dt * 5.2);
     this.fpRacket.group.rotation.set(
       -0.15 - swingWave * 0.42 - this.playerRecoil * 0.16,
@@ -4545,6 +4980,16 @@ export class TableTennisEngine {
       _q1.setFromAxisAngle(_v1.set(1, 0, 0), -Math.PI / 4)
         .multiply(_q2.copy(this.fpRacket.racket.quaternion).invert());
       this.fpRacket.group.quaternion.slerp(_q1, this.juggleTilt);
+    }
+
+    // Görsel raket lastiğinin gerçek dünya matrisini oku (Render = Fizik)
+    if (this.hasPlayerBladePrev) {
+      copyBladeWorldTransform(this.prevPlayerBlade, this.currPlayerBlade);
+    }
+    this.fpRacket.getBladeWorldTransform(this.currPlayerBlade);
+    if (!this.hasPlayerBladePrev) {
+      copyBladeWorldTransform(this.prevPlayerBlade, this.currPlayerBlade);
+      this.hasPlayerBladePrev = true;
     }
 
     // Smooth camera tracking per view mode (FPS / Takip / TV Broadcast)
@@ -4632,7 +5077,27 @@ export class TableTennisEngine {
           1 - Math.exp(-14 * dt),
         );
         this.syncOpponentTransform(0);
+        this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, Math.min(1, dt * 10));
         this.opponentChar.setPoseIdle(this.simTime, true);
+        solveOpponentArmIK(
+          {
+            rootX: this.oppPos.x,
+            rootZ: this.oppPos.z,
+            rootYaw: this.opponentChar.root.rotation.y,
+            hipY: this.opponentChar.hips.position.y,
+            hipYawY: 0,
+            hipRollZ: 0,
+            targetX: this.onlineRemotePaddle.x,
+            targetY: this.onlineRemotePaddle.y + 0.16,
+            targetZ: this.onlineRemotePaddle.z,
+            forehand: this.onlineRemotePaddle.x >= this.oppPos.x,
+            stage: this.oppSwingTimer > 0 ? 'strike' : 'ready',
+            stageT: this.oppSwingTimer > 0 ? 1 - this.oppSwingTimer / 0.24 : 0.4,
+          },
+          this.oppTargetIK,
+        );
+        dampArmIKPose(this.oppCurrentIK, this.oppTargetIK, 20, dt);
+        this.opponentChar.applyArmIK?.(this.oppCurrentIK);
         this.updateBallVisual(dt);
         this.hudThrottleTimer += dt;
         if (this.hudThrottleTimer > 0.15) {
@@ -4700,25 +5165,73 @@ export class TableTennisEngine {
     }
 
     if (this.flowState === 'RALLY') {
+      // 2) Önce rakip footwork + 2-Bone Arm IK güncellenir ve görsel raket matrisi okunur (Render = Fizik)
+      if (this.onlineRole === 'host') {
+        this.oppPos.x = THREE.MathUtils.lerp(
+          this.oppPos.x,
+          this.onlineRemotePaddle.x,
+          1 - Math.exp(-14 * dt),
+        );
+        this.syncOpponentTransform(0);
+        this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, dt * 9);
+        this.opponentChar.setPoseIdle(this.simTime, true);
+        solveOpponentArmIK(
+          {
+            rootX: this.oppPos.x,
+            rootZ: this.oppPos.z,
+            rootYaw: this.opponentChar.root.rotation.y,
+            hipY: this.opponentChar.hips.position.y,
+            hipYawY: 0,
+            hipRollZ: 0,
+            targetX: this.onlineRemotePaddle.x,
+            targetY: this.onlineRemotePaddle.y + 0.16,
+            targetZ: this.onlineRemotePaddle.z,
+            forehand: this.onlineRemotePaddle.x >= this.oppPos.x,
+            stage: this.oppSwingTimer > 0 ? 'strike' : 'ready',
+            stageT: this.oppSwingTimer > 0 ? 1 - this.oppSwingTimer / 0.24 : 0.4,
+          },
+          this.oppTargetIK,
+        );
+        dampArmIKPose(this.oppCurrentIK, this.oppTargetIK, 22, dt);
+        this.opponentChar.applyArmIK?.(this.oppCurrentIK);
+      } else {
+        this.stepOpponentPlay(dt);
+      }
+
+      if (this.hasOppBladePrev) {
+        copyBladeWorldTransform(this.prevOppBlade, this.currOppBlade);
+      }
+      this.opponentChar.getBladeWorldTransform?.(this.currOppBlade);
+      if (!this.hasOppBladePrev) {
+        copyBladeWorldTransform(this.prevOppBlade, this.currOppBlade);
+        this.hasOppBladePrev = true;
+      }
+
+      // 3) Aynı görsel raket dünya matrisleriyle CCD fizik alt-adımları çalışır
+      const estSubsteps = Math.max(1, Math.round(dt / FIXED_STEP));
+      let subIdx = 0;
       const alpha = this.stepper.advance(dt, (step) => {
+        const f0 = Math.min(1, subIdx / estSubsteps);
+        const f1 = Math.min(1, (subIdx + 1) / estSubsteps);
+        subIdx += 1;
+        this.playerSubPrevBladeCenter.x = THREE.MathUtils.lerp(this.prevPlayerBlade.center.x, this.currPlayerBlade.center.x, f0);
+        this.playerSubPrevBladeCenter.y = THREE.MathUtils.lerp(this.prevPlayerBlade.center.y, this.currPlayerBlade.center.y, f0);
+        this.playerSubPrevBladeCenter.z = THREE.MathUtils.lerp(this.prevPlayerBlade.center.z, this.currPlayerBlade.center.z, f0);
+        this.playerSubCurrBladeCenter.x = THREE.MathUtils.lerp(this.prevPlayerBlade.center.x, this.currPlayerBlade.center.x, f1);
+        this.playerSubCurrBladeCenter.y = THREE.MathUtils.lerp(this.prevPlayerBlade.center.y, this.currPlayerBlade.center.y, f1);
+        this.playerSubCurrBladeCenter.z = THREE.MathUtils.lerp(this.prevPlayerBlade.center.z, this.currPlayerBlade.center.z, f1);
+
+        this.oppSubPrevBladeCenter.x = THREE.MathUtils.lerp(this.prevOppBlade.center.x, this.currOppBlade.center.x, f0);
+        this.oppSubPrevBladeCenter.y = THREE.MathUtils.lerp(this.prevOppBlade.center.y, this.currOppBlade.center.y, f0);
+        this.oppSubPrevBladeCenter.z = THREE.MathUtils.lerp(this.prevOppBlade.center.z, this.currOppBlade.center.z, f0);
+        this.oppSubCurrBladeCenter.x = THREE.MathUtils.lerp(this.prevOppBlade.center.x, this.currOppBlade.center.x, f1);
+        this.oppSubCurrBladeCenter.y = THREE.MathUtils.lerp(this.prevOppBlade.center.y, this.currOppBlade.center.y, f1);
+        this.oppSubCurrBladeCenter.z = THREE.MathUtils.lerp(this.prevOppBlade.center.z, this.currOppBlade.center.z, f1);
+
         this.prevBallPos.copy(this.ballPos);
         this.stepBallPhysics(step);
         return this.flowState === 'RALLY';
       });
-      if ((this.flowState as GameFlowState) === 'RALLY') {
-        if (this.onlineRole === 'host') {
-          this.oppPos.x = THREE.MathUtils.lerp(
-            this.oppPos.x,
-            this.onlineRemotePaddle.x,
-            1 - Math.exp(-14 * dt),
-          );
-          this.syncOpponentTransform(0);
-          this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, dt * 9);
-          this.opponentChar.setPoseIdle(this.simTime, true);
-        } else {
-          this.stepOpponentPlay(dt);
-        }
-      }
       this.updateBallVisual(dt);
       if ((this.flowState as GameFlowState) === 'RALLY') {
         this.ballMesh.position.lerpVectors(this.prevBallPos, this.ballPos, alpha);
@@ -4744,6 +5257,20 @@ export class TableTennisEngine {
             this.oppPos.z,
             this.lastOppHipOffsetY,
             this.lastOppLeanX,
+            this.oppCurrentIK.spineX,
+            this.oppCurrentIK.spineY,
+            this.oppCurrentIK.chestX,
+            this.oppCurrentIK.chestY,
+            this.oppCurrentIK.shoulderProtractZ,
+            this.oppCurrentIK.shoulderX,
+            this.oppCurrentIK.shoulderY,
+            this.oppCurrentIK.shoulderZ,
+            this.oppCurrentIK.elbowX,
+            this.oppCurrentIK.elbowY,
+            this.oppCurrentIK.wristX,
+            this.oppCurrentIK.wristY,
+            this.oppCurrentIK.wristZ,
+            this.oppCurrentIK.active ? 1 : 0,
           );
         }
       }
@@ -4868,7 +5395,28 @@ export class TableTennisEngine {
       if (f.oHipY) {
         this.opponentChar.hips.position.y += Math.max(0, f.oHipY);
       }
-      if (f.oLeanX) {
+      if ((f.oIkActive ?? 0) > 0.5) {
+        this.opponentChar.applyArmIK?.({
+          active: true,
+          spineX: f.oSpineX ?? 0.11,
+          spineY: f.oSpineY ?? 0,
+          chestX: f.oChestX ?? 0.1,
+          chestY: f.oChestY ?? 0,
+          shoulderProtractZ: f.oProZ ?? 0,
+          shoulderX: f.oShX ?? -0.46,
+          shoulderY: f.oShY ?? -0.2,
+          shoulderZ: f.oShZ ?? 0.36,
+          elbowX: f.oElX ?? -1.18,
+          elbowY: f.oElY ?? 0.28,
+          wristX: f.oWrX ?? 0,
+          wristY: f.oWrY ?? 0,
+          wristZ: f.oWrZ ?? 0,
+          leftArmPitch: -0.22,
+          leftArmRoll: -0.24,
+          reachRatio: 0.7,
+          reachable: true,
+        });
+      } else if (f.oLeanX) {
         this.opponentChar.spine.rotation.x += f.oLeanX;
       }
 
@@ -5026,29 +5574,92 @@ export class TableTennisEngine {
         }
       }
 
-      // Swept-segment CCD paddle check (tunneling önleme + 'yardimli' modda geniş temas penceresi)
+      // Oyuncu gerçek görünür raket lastiği düzlemi CCD testi (hayalet/boşluklu vuruş yok!)
+      const isOfficialMode = this.settings.kural_modu === 'official';
+      const playerBounceLegal = isOfficialMode
+        ? this.oppBounceCount >= 1
+        : this.oppBounceCount >= 1 || this.ballPos.z >= TABLE_HALF_L + 0.04;
       if (
-        this.settings.vurus_modu !== 'manuel' &&
         this.lastHitter === 'opponent' &&
         this.ballVel.z > 0 &&
-        this.ballPos.z >= TABLE_HALF_L - 0.18 &&
-        this.ballPos.z <= TABLE_HALF_L + 0.68
+        !this.playerSwingHitDone &&
+        this.hasPlayerBladePrev &&
+        playerBounceLegal &&
+        this.ballPos.z >= TABLE_HALF_L - 0.14
       ) {
-        const normal = this.paddleNormalScratch.set(0, 0.14, -0.99);
-        normal.applyEuler(this.fpRacket.group.rotation).normalize();
-        const ccd = sweptPaddleBallHit(
+        const ccd = sweptBladePlaneHit(
           { x: prevX, y: prevY, z: prevZ },
           { x: this.ballPos.x, y: this.ballPos.y, z: this.ballPos.z },
-          this.prevRacketPos,
-          this.racketPos,
-          normal,
-          0.44,
-          0.4,
+          this.playerSubPrevBladeCenter,
+          this.playerSubCurrBladeCenter,
+          this.currPlayerBlade.normal,
+          this.currPlayerBlade.tangentU,
+          this.currPlayerBlade.tangentV,
+          this.currPlayerBlade.radiusU,
+          this.currPlayerBlade.radiusV,
+          this.currPlayerBlade.halfThickness,
           partyRadius,
+          0.014,
+          this.playerBladeCcdScratch,
         );
         if (ccd.hit) {
           this.ballPos.set(ccd.contact.x, ccd.contact.y, ccd.contact.z);
-          this.performPlayerHit(this.playerSwingTimer > 0);
+          this.recordContactGap(
+            measureBladeContactGapCm(
+              this.ballPos,
+              this.playerSubCurrBladeCenter,
+              this.currPlayerBlade.normal,
+              this.currPlayerBlade.halfThickness,
+              partyRadius,
+            ),
+          );
+          this.playerSwingHitDone = true;
+          const activeSwing = this.playerSwingTimer > 0;
+          const timing = activeSwing ? this.playerSwingTiming : undefined;
+          this.playerSwingTiming = undefined;
+          this.performPlayerHit(activeSwing, timing);
+          return;
+        }
+      }
+
+      // Rakip gerçek görünür raket lastiği düzlemi CCD testi (Render = Fizik)
+      if (
+        this.onlineRole !== 'host' &&
+        this.lastHitter === 'player' &&
+        this.ballVel.z < 0 &&
+        this.oppBounceCount >= 1 &&
+        this.oppSwingStage !== 'follow' &&
+        this.hasOppBladePrev &&
+        this.ballPos.z <= -TABLE_HALF_L + 0.14
+      ) {
+        const oppCcd = sweptBladePlaneHit(
+          { x: prevX, y: prevY, z: prevZ },
+          { x: this.ballPos.x, y: this.ballPos.y, z: this.ballPos.z },
+          this.oppSubPrevBladeCenter,
+          this.oppSubCurrBladeCenter,
+          this.currOppBlade.normal,
+          this.currOppBlade.tangentU,
+          this.currOppBlade.tangentV,
+          this.currOppBlade.radiusU,
+          this.currOppBlade.radiusV,
+          this.currOppBlade.halfThickness,
+          partyRadius,
+          0.015,
+          this.oppBladeCcdScratch,
+        );
+        if (oppCcd.hit) {
+          this.ballPos.set(oppCcd.contact.x, oppCcd.contact.y, oppCcd.contact.z);
+          this.recordContactGap(
+            measureBladeContactGapCm(
+              this.ballPos,
+              this.oppSubCurrBladeCenter,
+              this.currOppBlade.normal,
+              this.currOppBlade.halfThickness,
+              partyRadius,
+            ),
+          );
+          this.oppWillHitThisBall = false;
+          this.performOpponentHit();
           return;
         }
       }
@@ -5276,24 +5887,27 @@ export class TableTennisEngine {
       );
     }
 
-    // Player paddle swept-segment check for second ball
+    // Player paddle swept-blade check for second ball
     if (
       this.secondBallLastHitter === 'opponent' &&
       this.secondBallVel.z > 0 &&
-      this.secondBallPos.z >= TABLE_HALF_L - 0.18 &&
-      this.secondBallPos.z <= TABLE_HALF_L + 0.68
+      this.hasPlayerBladePrev &&
+      this.secondBallPos.z >= TABLE_HALF_L - 0.12 &&
+      this.secondBallPos.z <= TABLE_HALF_L + 0.72
     ) {
-      const normal = this.paddleNormalScratch.set(0, 0.14, -0.99);
-      normal.applyEuler(this.fpRacket.group.rotation).normalize();
-      const ccd = sweptPaddleBallHit(
+      const ccd = sweptBladePlaneHit(
         { x: prevX, y: prevY, z: prevZ },
         { x: this.secondBallPos.x, y: this.secondBallPos.y, z: this.secondBallPos.z },
-        this.prevRacketPos,
-        this.racketPos,
-        normal,
-        0.44,
-        0.4,
+        this.playerSubPrevBladeCenter,
+        this.playerSubCurrBladeCenter,
+        this.currPlayerBlade.normal,
+        this.currPlayerBlade.tangentU,
+        this.currPlayerBlade.tangentV,
+        this.currPlayerBlade.radiusU,
+        this.currPlayerBlade.radiusV,
+        this.currPlayerBlade.halfThickness,
         radius,
+        0.018,
       );
       if (ccd.hit) {
         const rallyMult = getPartyRallySpeedMult(this.partyModifiers, this.rallyCount);
@@ -5312,25 +5926,41 @@ export class TableTennisEngine {
       }
     }
 
-    // Simple AI return for second ball (keeps chaotic rally alive without ending main point)
+    // Simple AI return for second ball synced to opponent blade reach
     if (
       this.secondBallLastHitter === 'player' &&
       this.secondBallVel.z < 0 &&
-      this.secondBallPos.z <= -TABLE_HALF_L + 0.25 &&
-      this.secondBallPos.z >= -TABLE_HALF_L - 0.85 &&
-      this.secondBallPos.y >= TABLE_HEIGHT - 0.05 &&
-      Math.abs(this.secondBallPos.x - this.oppPos.x) < 0.82
+      this.hasOppBladePrev &&
+      this.secondBallPos.z <= -TABLE_HALF_L + 0.16 &&
+      this.secondBallPos.z >= -TABLE_HALF_L - 0.85
     ) {
-      const rallyMult = getPartyRallySpeedMult(this.partyModifiers, this.rallyCount);
-      const targetX = THREE.MathUtils.clamp(-this.secondBallPos.x * 0.35, -0.55, 0.55);
-      this.secondBallVel.set(
-        (targetX - this.secondBallPos.x) * 1.9,
-        1.45 * Math.sqrt(gravMult),
-        3.4 * Math.min(1.4, rallyMult),
+      const opp2Ccd = sweptBladePlaneHit(
+        { x: prevX, y: prevY, z: prevZ },
+        { x: this.secondBallPos.x, y: this.secondBallPos.y, z: this.secondBallPos.z },
+        this.oppSubPrevBladeCenter,
+        this.oppSubCurrBladeCenter,
+        this.currOppBlade.normal,
+        this.currOppBlade.tangentU,
+        this.currOppBlade.tangentV,
+        this.currOppBlade.radiusU + 0.03,
+        this.currOppBlade.radiusV + 0.03,
+        this.currOppBlade.halfThickness,
+        radius,
+        0.02,
       );
-      this.secondBallSpinX = -0.25;
-      this.secondBallLastHitter = 'opponent';
-      this.audio.playRacketHit(0.55, true, this.secondBallSpinZ, this.secondBallPos);
+      if (opp2Ccd.hit) {
+        this.secondBallPos.set(opp2Ccd.contact.x, opp2Ccd.contact.y, opp2Ccd.contact.z);
+        const rallyMult = getPartyRallySpeedMult(this.partyModifiers, this.rallyCount);
+        const targetX = THREE.MathUtils.clamp(-this.secondBallPos.x * 0.35, -0.55, 0.55);
+        this.secondBallVel.set(
+          (targetX - this.secondBallPos.x) * 1.9,
+          1.45 * Math.sqrt(gravMult),
+          3.4 * Math.min(1.4, rallyMult),
+        );
+        this.secondBallSpinX = -0.25;
+        this.secondBallLastHitter = 'opponent';
+        this.audio.playRacketHit(0.55, true, this.secondBallSpinZ, this.secondBallPos);
+      }
     }
 
     // Floor or out-of-bounds respawn cleanly without affecting main point
@@ -5368,19 +5998,93 @@ export class TableTennisEngine {
   }
 
   private stepOpponentPlay(dt: number): void {
-    // Track predicted ball X position smoothly (Kerem / Smaççı starts early anticipatory tracking)
-    if (this.lastHitter === 'player' && this.ballVel.z < 0 && this.simTime >= this.oppTargetHitTime) {
-      this.oppTargetX = predictTargetX(this.ballPos, this.ballVel, this.oppPos.z, this.oppPlannedError);
-    } else if (
-      this.lastHitter === 'player' &&
-      (this.selectedOpponent.id === 'kerem' || this.aiPlayStyle === 'smacci') &&
-      this.ballVel.z < 0
-    ) {
-      this.oppTargetX = THREE.MathUtils.lerp(this.oppTargetX, THREE.MathUtils.clamp(this.ballPos.x * 0.6, -1.1, 1.1), dt * 3.5);
-    } else if (this.lastHitter === 'opponent') {
+    const partyGrav = getPartyGravityMult(this.partyModifiers);
+    const partyDrag = getPartyDragMult(this.partyModifiers);
+    const partyRadius = getPartyBallRadius(this.partyModifiers);
+    const targetBackZ = preferredBackZForAiStyle(this.aiPlayStyle);
+    const strikePlaneZ = Math.min(-TABLE_HALF_L + 0.04, targetBackZ + 0.42);
+    this.oppSwingStageTimer += dt;
+
+    let ikTargetX = this.oppPos.x + 0.2;
+    let ikTargetY = TABLE_HEIGHT + 0.24;
+    let ikTargetZ = strikePlaneZ;
+    let stageT = 0;
+
+    if (this.lastHitter === 'player' && this.ballVel.z < -0.05) {
+      predictBallIntercept(
+        this.ballPos,
+        this.ballVel,
+        this.ballSpinZ,
+        this.ballSpinX,
+        partyGrav,
+        partyDrag,
+        1,
+        partyRadius,
+        strikePlaneZ,
+        'opponent',
+        0.24,
+        this.oppBounceCount >= 1,
+        this.oppPredScratch,
+      );
+      const errX = this.oppPlannedError ? this.oppMissBiasX : 0;
+      const errZ = this.oppPlannedError ? this.oppMissBiasZ : 0;
+
+      if (this.simTime >= this.oppTargetHitTime) {
+        const predX = this.oppPredScratch.valid
+          ? this.oppPredScratch.x
+          : predictTargetX(this.ballPos, this.ballVel, this.oppPos.z, this.oppPlannedError);
+        // Sağ omuz +0.183 m ofsetini telafi ederek gövdeyi doğal vuruş hizasına al
+        this.oppTargetX = THREE.MathUtils.clamp(predX - 0.16 + errX, -1.2, 1.2);
+      } else if (this.selectedOpponent.id === 'kerem' || this.aiPlayStyle === 'smacci') {
+        this.oppTargetX = THREE.MathUtils.lerp(
+          this.oppTargetX,
+          THREE.MathUtils.clamp(this.ballPos.x * 0.6, -1.1, 1.1),
+          dt * 3.5,
+        );
+      }
+
+      if (this.oppSwingStage === 'ready' && this.oppPredScratch.valid && this.oppPredScratch.timeSec <= 0.23) {
+        this.oppSwingStage = 'backswing';
+        this.oppSwingStageTimer = 0;
+      } else if (
+        this.oppSwingStage === 'backswing' &&
+        (this.oppPredScratch.timeSec <= 0.11 ||
+          (this.oppBounceCount >= 1 && this.ballPos.z <= strikePlaneZ + 0.24))
+      ) {
+        this.oppSwingStage = 'strike';
+        this.oppSwingStageTimer = 0;
+      }
+
+      // Doğrudan top yaklaştıkça veya vuruş aşamasında canlı top konumuna nişan al
+      const useLiveBall =
+        this.oppSwingStage === 'strike' &&
+        (this.oppPredScratch.timeSec <= 0.025 || this.ballPos.z <= strikePlaneZ + 0.06);
+      ikTargetX = (useLiveBall ? this.ballPos.x : this.oppPredScratch.x) + errX;
+      ikTargetY = useLiveBall ? this.ballPos.y : this.oppPredScratch.y;
+      ikTargetZ = (useLiveBall ? this.ballPos.z : this.oppPredScratch.z) + errZ;
+
+      if (this.oppSwingStage === 'backswing') {
+        stageT = THREE.MathUtils.clamp(this.oppSwingStageTimer / 0.12, 0, 1);
+      } else if (this.oppSwingStage === 'strike') {
+        stageT =
+          this.oppPredScratch.timeSec > 0.005
+            ? THREE.MathUtils.clamp(1 - this.oppPredScratch.timeSec / 0.11, 0, 0.9)
+            : THREE.MathUtils.clamp(0.55 + this.oppSwingStageTimer * 3.8, 0.55, 1);
+      }
+      this.oppForehand = ikTargetX >= this.oppPos.x - 0.05;
+    } else {
       const recoveryRate =
         this.selectedOpponent.id === 'kerem' || this.aiPlayStyle === 'smacci' ? 2.8 : 1.8;
       this.oppTargetX = THREE.MathUtils.lerp(this.oppTargetX, 0, dt * recoveryRate);
+      if (this.oppSwingStage === 'follow') {
+        stageT = THREE.MathUtils.clamp(this.oppSwingStageTimer / 0.22, 0, 1);
+        if (this.oppSwingStageTimer >= 0.22) {
+          this.oppSwingStage = 'ready';
+          this.oppSwingStageTimer = 0;
+        }
+      } else {
+        this.oppSwingStage = 'ready';
+      }
     }
 
     const prevX = this.oppPos.x;
@@ -5389,8 +6093,12 @@ export class TableTennisEngine {
     const diff = this.oppTargetX - this.oppPos.x;
     const step = THREE.MathUtils.clamp(diff, -speed * dt, speed * dt);
     this.oppPos.x += step;
-    const targetBackZ = preferredBackZForAiStyle(this.aiPlayStyle);
-    this.oppPos.z = THREE.MathUtils.lerp(this.oppPos.z, targetBackZ, dt * 4);
+    // Kısa düşen toplara küçük öne adım at
+    const forwardStepZ =
+      this.lastHitter === 'player' && this.ballVel.z < 0 && this.oppPredScratch.valid
+        ? THREE.MathUtils.clamp(this.oppPredScratch.z - 0.42, targetBackZ - 0.08, -TABLE_HALF_L - 0.26)
+        : targetBackZ;
+    this.oppPos.z = THREE.MathUtils.lerp(this.oppPos.z, forwardStepZ, dt * 4.5);
     const nextYaw = THREE.MathUtils.lerp(this.opponentChar.root.rotation.y, 0, dt * 8);
     this.syncOpponentTransform(nextYaw);
 
@@ -5398,37 +6106,26 @@ export class TableTennisEngine {
     const safeDt = Math.max(0.001, dt);
     const vx = (this.oppPos.x - prevX) / safeDt;
     const vz = (this.oppPos.z - prevZ) / safeDt;
-    const movedSpeed = Math.abs(vx);
+    const movedSpeed = Math.hypot(vx, vz);
     const activeOppGlb = this.glbModels[this.selectedOpponent.id] ?? null;
-    if (this.oppSwingTimer > 0) {
-      const swingAmt = 1 - this.oppSwingTimer / 0.28;
-      // Reset base stance before layering swing so applyFootwork never accumulates leg drift
-      if (movedSpeed > 0.25) {
-        this.oppWalkPhase += dt * (movedSpeed * 4.5);
-        this.opponentChar.setPoseWalk(this.oppWalkPhase, Math.min(1, movedSpeed / 2.2));
-      } else {
-        this.opponentChar.setPoseIdle(this.simTime, true);
-      }
-      this.opponentChar.setPoseSwing(swingAmt, this.oppForehand);
-      if (this.oppAnimKind !== 'hit') {
-        this.oppAnimKind = 'hit';
-        playMatchingGlbClip(activeOppGlb, 'hit');
-      }
-    } else if (movedSpeed > 0.25) {
+    if (movedSpeed > 0.25) {
       this.oppWalkPhase += dt * (movedSpeed * 4.5);
       const ratio = Math.min(1, movedSpeed / 2.2);
       this.opponentChar.setPoseWalk(this.oppWalkPhase, ratio);
-      if (this.oppAnimKind !== 'walk') {
-        this.oppAnimKind = 'walk';
-        playMatchingGlbClip(activeOppGlb, 'walk');
+      const desiredKind = this.oppSwingTimer > 0 ? 'hit' : 'walk';
+      if (this.oppAnimKind !== desiredKind) {
+        this.oppAnimKind = desiredKind;
+        playMatchingGlbClip(activeOppGlb, desiredKind);
       }
     } else {
       this.opponentChar.setPoseIdle(this.simTime, true);
-      if (this.oppAnimKind !== 'idle') {
-        this.oppAnimKind = 'idle';
-        playMatchingGlbClip(activeOppGlb, 'idle');
+      const desiredKind = this.oppSwingTimer > 0 ? 'hit' : 'idle';
+      if (this.oppAnimKind !== desiredKind) {
+        this.oppAnimKind = desiredKind;
+        playMatchingGlbClip(activeOppGlb, desiredKind);
       }
     }
+
     const ft = this.oppFootwork.update({
       dt,
       time: this.simTime,
@@ -5439,27 +6136,35 @@ export class TableTennisEngine {
     this.lastOppHipOffsetY = ft.hipOffsetY;
     this.lastOppLeanX = ft.torsoLeanX;
     this.opponentChar.applyFootwork?.(ft);
+
+    // 2-Bone Arm IK + Gövde Eğilme (ayağın yere basmasını bozmadan üst gövde ve kolu topa uzat)
+    solveOpponentArmIK(
+      {
+        rootX: this.oppPos.x,
+        rootZ: this.oppPos.z,
+        rootYaw: this.opponentChar.root.rotation.y,
+        hipY: this.opponentChar.hips.position.y,
+        hipYawY: this.opponentChar.hips.rotation.y,
+        hipRollZ: this.opponentChar.hips.rotation.z,
+        targetX: ikTargetX,
+        targetY: ikTargetY,
+        targetZ: ikTargetZ,
+        forehand: this.oppForehand,
+        stage: this.oppSwingStage,
+        stageT,
+      },
+      this.oppTargetIK,
+    );
+    const ikLambda = this.oppSwingStage === 'strike' ? 32 : 16;
+    dampArmIKPose(this.oppCurrentIK, this.oppTargetIK, ikLambda, dt);
+    this.opponentChar.applyArmIK?.(this.oppCurrentIK);
+
     this.opponentChar.setTalking(this.opponentTalking, this.simTime);
     this.opponentChar.updateFace?.({
       dt,
       time: this.simTime,
       speaking: this.opponentTalking,
     });
-
-    // Opponent strikes the ball cleanly when it arrives near opponent side
-    if (
-      this.lastHitter === 'player' &&
-      this.oppWillHitThisBall &&
-      this.oppBounceCount >= 1 &&
-      this.ballPos.z <= -TABLE_HALF_L + 0.16 &&
-      this.ballPos.z >= -TABLE_HALF_L - 0.72
-    ) {
-      const dist = Math.abs(this.ballPos.x - this.oppPos.x);
-      if (dist < 0.76) {
-        this.oppWillHitThisBall = false;
-        this.performOpponentHit();
-      }
-    }
   }
 
   /**

@@ -4,7 +4,7 @@ import { DAILY_TASKS, dailyFor, loadProfile, type Profile } from '../game/profil
 import { clampTargetScore } from '../game/rules';
 import { loadTournament, type TournamentProgress } from '../game/tournament';
 import { DEFAULT_PARTY_MODIFIERS, type PartyModifiers } from '../game/partyModifiers';
-import type { AiPlayStyle, MatchFormat, OpponentProfile, RuleMode } from '../game/types';
+import type { AiPlayStyle, BallColor, MatchFormat, OpponentProfile, RuleMode } from '../game/types';
 import { PartyModifiersBar } from './PartyModifiersBar';
 import { PWAInstallButton } from './PwaControls';
 
@@ -14,6 +14,7 @@ interface MainMenuOverlayProps {
   matchFormat?: MatchFormat;
   ruleMode?: RuleMode;
   aiStyle?: AiPlayStyle;
+  ballColor?: BallColor;
   partyModifiers?: PartyModifiers;
   tournamentProgress?: TournamentProgress;
   profile?: Profile;
@@ -23,6 +24,7 @@ interface MainMenuOverlayProps {
   onChangeMatchFormat?: (format: MatchFormat) => void;
   onChangeRuleMode?: (mode: RuleMode) => void;
   onChangeAiStyle?: (style: AiPlayStyle) => void;
+  onChangeBallColor?: (color: BallColor) => void;
   onChangePartyModifiers?: (modifiers: PartyModifiers) => void;
   onStartMatch: () => void;
   onOpenEditor: () => void;
@@ -50,6 +52,7 @@ export function MainMenuOverlay({
   matchFormat = 'single',
   ruleMode = 'casual',
   aiStyle = 'auto',
+  ballColor = 'white',
   partyModifiers = DEFAULT_PARTY_MODIFIERS,
   tournamentProgress,
   profile: profileProp,
@@ -59,6 +62,7 @@ export function MainMenuOverlay({
   onChangeMatchFormat,
   onChangeRuleMode,
   onChangeAiStyle,
+  onChangeBallColor,
   onChangePartyModifiers,
   onStartMatch,
   onOpenEditor,
@@ -447,8 +451,8 @@ export function MainMenuOverlay({
           )}
         </div>
 
-        {/* AI Play Style Selector (independent of difficulty) */}
-        {onChangeAiStyle && (
+        {/* AI Play Style & Ball Color Selector */}
+        {(onChangeAiStyle || onChangeBallColor) && (
           <div
             className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl pointer-events-auto"
             style={{
@@ -456,26 +460,61 @@ export function MainMenuOverlay({
               border: '1px solid rgba(255, 255, 255, 0.14)',
             }}
           >
-            <span className="text-xs font-semibold text-white/75 mr-1">AI Stili:</span>
-            {AI_PLAY_STYLES.map((st) => {
-              const active = aiStyle === st.id;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  title={st.hint}
-                  onClick={() => onChangeAiStyle(st.id)}
-                  aria-pressed={active}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-amber-400 text-slate-950 border border-amber-200 shadow-sm'
-                      : 'bg-white/5 text-white/80 hover:bg-white/10 border border-white/15'
-                  }`}
-                >
-                  {st.label}
-                </button>
-              );
-            })}
+            {onChangeAiStyle && (
+              <>
+                <span className="text-xs font-semibold text-white/75 mr-1">AI Stili:</span>
+                {AI_PLAY_STYLES.map((st) => {
+                  const active = aiStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      title={st.hint}
+                      onClick={() => onChangeAiStyle(st.id)}
+                      aria-pressed={active}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-400 text-slate-950 border border-amber-200 shadow-sm'
+                          : 'bg-white/5 text-white/80 hover:bg-white/10 border border-white/15'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </>
+            )}
+            {onChangeBallColor && (
+              <div className="flex items-center gap-1.5 sm:pl-2.5 sm:ml-1 sm:border-l sm:border-white/15">
+                <span className="text-xs font-semibold text-white/75">Top Rengi:</span>
+                {(
+                  [
+                    { id: 'white', label: 'Beyaz Top', dot: 'bg-white' },
+                    { id: 'orange', label: 'Turuncu Top', dot: 'bg-orange-500' },
+                  ] as const
+                ).map((bc) => {
+                  const active = ballColor === bc.id;
+                  return (
+                    <button
+                      key={bc.id}
+                      type="button"
+                      onClick={() => onChangeBallColor(bc.id)}
+                      aria-pressed={active}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                        active
+                          ? bc.id === 'orange'
+                            ? 'bg-orange-500 text-slate-950 border border-orange-200 shadow-sm'
+                            : 'bg-sky-100 text-slate-950 border border-white shadow-sm'
+                          : 'bg-white/5 text-white/80 hover:bg-white/10 border border-white/15'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${bc.dot} border border-black/25`} />
+                      {bc.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 

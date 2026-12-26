@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { downscaleCanvasToDataUrl } from './memoryWallStore';
 
 export interface PhotoModeSettings {
   exposure: number; // 0.65 .. 1.45
@@ -82,20 +83,21 @@ export function applyPhotoCamera(
   }
 }
 
-/**
- * One-shot high-resolution PNG postcard export that respects `preserveDrawingBuffer: false`.
- * Renders synchronously onto the WebGL canvas (temporarily bumping pixel ratio up to 2x),
- * composites subtle postcard vignette & warmth on a 2D canvas, and triggers download.
- */
-export async function exportPostcardPng(
+function renderPostcardCanvas(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
   settings: PhotoModeSettings,
-): Promise<boolean> {
+  targetPixelRatio?: number,
+): HTMLCanvasElement | null {
   const prevPr = renderer.getPixelRatio();
   const prevExposure = renderer.toneMappingExposure;
-  const targetPr = Math.min(2, Math.max(prevPr, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) * 1.25));
+  const targetPr =
+    targetPixelRatio ??
+    Math.min(
+      2,
+      Math.max(prevPr, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) * 1.25),
+    );
   try {
     renderer.setPixelRatio(targetPr);
     renderer.toneMappingExposure = prevExposure * settings.exposure;
@@ -106,7 +108,7 @@ export async function exportPostcardPng(
     out.width = glCanvas.width;
     out.height = glCanvas.height;
     const ctx = out.getContext('2d');
-    if (!ctx) return false;
+    if (!ctx) return null;
 
     ctx.drawImage(glCanvas, 0, 0);
 
@@ -141,6 +143,42 @@ export async function exportPostcardPng(
     ctx.textBaseline = 'bottom';
     ctx.fillText('SpinRoom · İstanbul Boğazı', out.width - pad, out.height - pad);
 
+    return out;
+  } catch {
+    return null;
+  } finally {
+    renderer.setPixelRatio(prevPr);
+    renderer.toneMappingExposure = prevExposure;
+  }
+}
+
+export function capturePostcardDataUrl(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  settings: PhotoModeSettings,
+): string | null {
+  const out = renderPostcardCanvas(renderer, scene, camera, settings, 1.25);
+  if (!out) return null;
+  const dataUrl = downscaleCanvasToDataUrl(out);
+  return dataUrl || null;
+}
+
+/**
+ * One-shot high-resolution PNG postcard export that respects `preserveDrawingBuffer: false`.
+ * Renders synchronously onto the WebGL canvas (temporarily bumping pixel ratio up to 2x),
+ * composites subtle postcard vignette & warmth on a 2D canvas, and triggers download.
+ */
+export async function exportPostcardPng(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  settings: PhotoModeSettings,
+): Promise<boolean> {
+  try {
+    const out = renderPostcardCanvas(renderer, scene, camera, settings);
+    if (!out) return false;
+
     const blob = await new Promise<Blob | null>((resolve) =>
       out.toBlob((b) => resolve(b), 'image/png'),
     );
@@ -167,8 +205,5 @@ export async function exportPostcardPng(
     return true;
   } catch {
     return false;
-  } finally {
-    renderer.setPixelRatio(prevPr);
-    renderer.toneMappingExposure = prevExposure;
   }
 }

@@ -107,8 +107,7 @@ export function SaveBackupSection({ compact = false, onImported }: SaveBackupSec
           Kayıt Yedeği (Dışa / İçe Aktar)
         </div>
         <p className="text-[11px] text-white/55 leading-snug">
-          İlerlemeni cihazlar arasında taşı. Sunucu ELO puanı ve liderlik tablosu bu yedeğe dahil
-          edilmez.
+          İlerlemeni cihazlar arasında taşı. Sunucu ELO puanı ve tarayıcı içi Anı Duvarı fotoğrafları bu yedeğe dahil edilmez.
         </p>
       </div>
 

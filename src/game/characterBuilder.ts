@@ -15,6 +15,11 @@ import {
 } from './seatedGesture';
 import { createFacialAnimator, type FacialExpressionState } from './facialAnimator';
 import type { FootworkTargets } from './footworkAnimator';
+import {
+  extractBladeWorldTransform,
+  type ArmIKPose,
+  type BladeWorldTransform,
+} from './armIKSolver';
 
 export interface ArticulatedCharacter {
   root: THREE.Group; // named 'characterRoot', y = 0, rotation.x === 0 ALWAYS
@@ -76,6 +81,8 @@ export interface ArticulatedCharacter {
   resetFaceSpeech?: () => void;
   setIdleProp?: (prop: 'none' | 'towel' | 'tea', progress?: number) => void;
   applyFootwork?: (ft: FootworkTargets) => void;
+  applyArmIK?: (ik: ArmIKPose) => void;
+  getBladeWorldTransform?: (out: BladeWorldTransform) => boolean;
   dispose: () => void;
 }
 
@@ -1472,6 +1479,7 @@ export function createArticulatedCharacter(
 
     return {
       shoulder,
+      shoulderCap,
       upperArm,
       elbow,
       forearm,
@@ -1976,6 +1984,8 @@ export function createArticulatedCharacter(
     leftArm.shoulder.rotation.set(0, 0, -0.14);
     leftArm.elbow.rotation.set(-0.18, 0, 0);
     leftArm.wrist.rotation.set(0, 0, 0);
+    rightArm.shoulder.position.set(0.183, 0.348, 0.005);
+    rightArm.shoulderCap.position.set(0.174, 0.342, 0.005);
     rightArm.shoulder.rotation.set(0, 0, 0.14);
     rightArm.elbow.rotation.set(-0.22, 0, 0);
     rightArm.wrist.rotation.set(0, 0, 0);
@@ -2150,6 +2160,30 @@ export function createArticulatedCharacter(
       leftArm.shoulder.rotation.z += ft.counterArmRoll;
     }
   };
+
+  const applyArmIK = (ik: ArmIKPose) => {
+    if (!ik.active) return;
+    spine.rotation.x = ik.spineX;
+    spine.rotation.y = ik.spineY;
+    chest.rotation.x = ik.chestX;
+    chest.rotation.y = ik.chestY;
+    rightArm.shoulder.position.z = 0.005 + ik.shoulderProtractZ;
+    rightArm.shoulderCap.position.z = 0.005 + ik.shoulderProtractZ * 0.7;
+    rightArm.shoulder.rotation.set(ik.shoulderX, ik.shoulderY, ik.shoulderZ);
+    rightArm.elbow.rotation.set(ik.elbowX, ik.elbowY, 0);
+    rightArm.wrist.rotation.set(ik.wristX, ik.wristY, ik.wristZ);
+    if (activeIdleProp === 'none') {
+      leftArm.shoulder.rotation.x = THREE.MathUtils.clamp(
+        leftArm.shoulder.rotation.x + ik.leftArmPitch * 0.4,
+        -0.95,
+        0.2,
+      );
+      leftArm.shoulder.rotation.z = THREE.MathUtils.clamp(ik.leftArmRoll, -0.7, -0.08);
+    }
+  };
+
+  const getBladeWorldTransform = (out: BladeWorldTransform) =>
+    extractBladeWorldTransform(racketGroup, out);
 
   const setLookTarget = (worldX: number, worldY: number, worldZ: number, blend: number) => {
     const headWorldX = root.position.x;
@@ -2548,6 +2582,8 @@ export function createArticulatedCharacter(
     resetFaceSpeech,
     setIdleProp,
     applyFootwork,
+    applyArmIK,
+    getBladeWorldTransform,
     dispose: () => {
       if (activeIdleProp !== 'none') {
         towelProp.visible = false;
@@ -2599,6 +2635,7 @@ export function buildFirstPersonRacket(
   group: THREE.Group;
   racket: THREE.Group;
   setStyle: (s: number, skin: string, showWristband?: boolean) => void;
+  getBladeWorldTransform: (out: BladeWorldTransform) => boolean;
   dispose: () => void;
 } {
   const group = new THREE.Group();
@@ -2781,6 +2818,8 @@ export function buildFirstPersonRacket(
       return racket;
     },
     setStyle,
+    getBladeWorldTransform: (out: BladeWorldTransform) =>
+      extractBladeWorldTransform(racket, out),
     dispose: () => {
       disposeCurrentRacket();
       geometries.forEach((g) => g.dispose());
