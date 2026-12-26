@@ -129,6 +129,9 @@ export const FREE_ROAM_INTERACTABLE_LINES: Record<InteractableId, SpokenLineSpec
   ferry_wave: [
     { speakerId: 'player', speakerName: 'Sen', text: 'Vapur tam karşımızdan geçiyor — kaptana el sallayabilirim!' },
   ],
+  cat: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Mırrr... Bizim yalının tekiri keyfine bakıyor!' },
+  ],
 };
 
 export const TRICK_SHOT_LINES = {

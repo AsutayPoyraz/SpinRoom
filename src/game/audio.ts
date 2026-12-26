@@ -1317,6 +1317,58 @@ export class TableTennisAudio {
     }, 920);
   }
 
+  /** Warm 3D spatial cat purr using low-frequency sawtooth modulated at ~26 Hz. */
+  public playCatPurr(worldPos?: Vec3Like): void {
+    if (!this.sfxEnabled) return;
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const target = this.getSfxTarget(worldPos) ?? ctx.destination;
+
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sawtooth';
+      carrier.frequency.setValueAtTime(52, now);
+      carrier.frequency.linearRampToValueAtTime(48, now + 1.15);
+      carrier.frequency.linearRampToValueAtTime(55, now + 2.2);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(190, now);
+      filter.Q.setValueAtTime(1.4, now);
+
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(26, now);
+
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.setValueAtTime(0.032, now);
+
+      const modGain = ctx.createGain();
+      modGain.gain.setValueAtTime(0.036, now);
+      lfo.connect(lfoGain);
+      lfoGain.connect(modGain.gain);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.95, now + 0.35);
+      env.gain.setValueAtTime(0.9, now + 1.45);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 2.35);
+
+      carrier.connect(filter);
+      filter.connect(modGain);
+      modGain.connect(env);
+      env.connect(target);
+
+      carrier.start(now);
+      lfo.start(now);
+      carrier.stop(now + 2.4);
+      lfo.stop(now + 2.4);
+    } catch {
+      // ignore
+    }
+  }
+
   private outdoorAmbienceWant = false;
   private outdoorAmbienceSrc: AudioBufferSourceNode | null = null;
   private outdoorAmbienceGain: GainNode | null = null;

@@ -1073,6 +1073,18 @@ export default function App() {
             source: 'pier:ferry_wave',
           });
         }
+      } else if (id === 'cat') {
+        const ok = engineRef.current?.triggerPetCat();
+        if (ok) {
+          subtitleManager.show({
+            speakerId: 'player',
+            speakerName: 'Yalı Kedisi',
+            text: 'Mırrr... Kulaklarını kısıp keyifle eline sürtündü.',
+            priority: 'normal',
+            durationMs: 2600,
+            source: 'room:cat',
+          });
+        }
       }
     },
     [handleStartMatch, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],

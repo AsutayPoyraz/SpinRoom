@@ -14,6 +14,11 @@ import { getBladeConfig, getRubberConfig, type BladeId, type RubberId } from './
 import type { DecorationStorageState, RugStyle } from './decorations';
 import { buildBosphorusView, type BosphorusMood } from './bosphorusView';
 import { buildBosphorusPier } from './bosphorusPier';
+import {
+  buildTabbyCatMesh,
+  createCatBrain,
+  type CatBrainInput,
+} from './catController';
 
 export interface RoomBuildResult {
   group: THREE.Group;
@@ -34,6 +39,9 @@ export interface RoomBuildResult {
   getSlidingDoorOpenAmount?: () => number;
   getFerryWorldState?: () => { x: number; y: number; z: number; progress: number; visibleFromPier: boolean };
   triggerPierTeaSip?: () => void;
+  updateCat?: (input: CatBrainInput, elapsed: number) => { batImpulse?: { dx: number; dz: number } };
+  triggerCatPet?: () => { x: number; y: number; z: number } | null;
+  getCatPosition?: () => { x: number; y: number; z: number };
   applyTableCustomDesign?: (opts: {
     rimColor: string;
     monogram: string;
@@ -461,6 +469,12 @@ export function buildModernRoom(
   // Exterior walkable Bosphorus yalı pier outside Bay 3
   const bosphorusPier = buildBosphorusPier();
   group.add(bosphorusPier.group);
+
+  // Cute low-poly tabby cat mascot (living room only)
+  const catBrain = createCatBrain();
+  const catVisual = buildTabbyCatMesh();
+  catVisual.updateVisual(catBrain.snapshot, 0);
+  group.add(catVisual.group);
 
   // Compact racket & table customization workbench right corner beside sideboard
   const workbench = new THREE.Group();
@@ -1854,6 +1868,20 @@ export function buildModernRoom(
     getSlidingDoorOpenAmount,
     getFerryWorldState: bosphorus.getFerryWorldState,
     triggerPierTeaSip: bosphorusPier.triggerTeaSip,
+    updateCat: (input: CatBrainInput, elapsed: number) => {
+      const res = catBrain.update(input);
+      catVisual.updateVisual(catBrain.snapshot, elapsed);
+      return res;
+    },
+    triggerCatPet: () => {
+      catBrain.triggerPet();
+      return { x: catBrain.snapshot.x, y: catBrain.snapshot.y + 0.16, z: catBrain.snapshot.z };
+    },
+    getCatPosition: () => ({
+      x: catBrain.snapshot.x,
+      y: catBrain.snapshot.y,
+      z: catBrain.snapshot.z,
+    }),
     applyTableCustomDesign,
     applyDecorations,
     updateWallClock,
@@ -1869,6 +1897,7 @@ export function buildModernRoom(
         monogramTex.dispose();
         monogramTex = null;
       }
+      catVisual.dispose();
       bosphorusPier.dispose();
       bosphorus.dispose();
       geometries.forEach((g) => g.dispose());

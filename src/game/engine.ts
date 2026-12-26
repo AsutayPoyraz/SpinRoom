@@ -1910,6 +1910,14 @@ export class TableTennisEngine {
     this.audio.playPointChime(true);
   }
 
+  public triggerPetCat(): boolean {
+    if (this.currentArena !== 'living_room') return false;
+    const pos = this.room.triggerCatPet?.();
+    if (!pos) return false;
+    this.audio.playCatPurr(pos);
+    return true;
+  }
+
   public isPhotoModeActive(): boolean {
     return this.photoModeActive;
   }
@@ -4152,6 +4160,33 @@ export class TableTennisEngine {
       const doorAmt = this.room.getSlidingDoorOpenAmount?.() ?? (this.slidingDoorOpen ? 1 : 0);
       const outside = this.mode === 'freeroam' && this.freeRoam.x < -4.2;
       this.audio.setBosphorusAmbience(true, outside ? 1 : doorAmt);
+      const catRes = this.room.updateCat?.(
+        {
+          dt,
+          doorOpen: this.slidingDoorOpen && doorAmt > 0.72,
+          cutsceneLocked: this.mode === 'title' || Boolean(this.stage?.isPostSelectRunning),
+          ballOnFloor:
+            this.mode === 'playing' &&
+            this.ballInFloorPickup &&
+            !this.ballPickupHeld &&
+            (this.flowState === 'POINT_END' || this.flowState === 'PICKUP'),
+          ballX: this.floorBallPos.x,
+          ballZ: this.floorBallPos.z,
+        },
+        this.simTime,
+      );
+      if (catRes?.batImpulse && this.ballInFloorPickup && !this.ballPickupHeld) {
+        this.floorBallPos.x = THREE.MathUtils.clamp(
+          this.floorBallPos.x + catRes.batImpulse.dx * 0.45,
+          -3.65,
+          3.45,
+        );
+        this.floorBallPos.z = THREE.MathUtils.clamp(
+          this.floorBallPos.z + catRes.batImpulse.dz * 0.45,
+          -4.2,
+          4.2,
+        );
+      }
       this.ferryHornTimer -= dt;
       if (this.ferryHornTimer <= 0) {
         this.ferryHornTimer = 38 + Math.random() * 28;
@@ -4290,7 +4325,12 @@ export class TableTennisEngine {
       const ferryWaveReady = Boolean(
         ferryState?.visibleFromPier && this.ferryWaveCooldown <= 0 && this.freeRoam.x < -4.2,
       );
-      const activeInteractables = getLivingRoomInteractables(this.slidingDoorOpen, ferryWaveReady);
+      const catSpot = this.currentArena === 'living_room' ? this.room.getCatPosition?.() ?? null : null;
+      const activeInteractables = getLivingRoomInteractables(
+        this.slidingDoorOpen,
+        ferryWaveReady,
+        catSpot ? { x: catSpot.x, z: catSpot.z } : null,
+      );
       stepFreeRoamState(
         this.freeRoam,
         { forward: fwd, strafe: str, sprint },

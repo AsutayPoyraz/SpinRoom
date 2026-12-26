@@ -24,7 +24,8 @@ export type InteractableId =
   | 'sliding_door'
   | 'tea_tray'
   | 'workbench'
-  | 'ferry_wave';
+  | 'ferry_wave'
+  | 'cat';
 
 export interface InteractablePoint {
   id: InteractableId;
@@ -203,6 +204,7 @@ export function getLivingRoomColliders(doorOpen: boolean): readonly Aabb2D[] {
 export function getLivingRoomInteractables(
   doorOpen: boolean,
   ferryWaveReady = false,
+  catSpot?: { x: number; z: number } | null,
 ): readonly InteractablePoint[] {
   const list: InteractablePoint[] = [
     ...LIVING_ROOM_INTERACTABLES,
@@ -239,6 +241,16 @@ export function getLivingRoomInteractables(
       x: -6.55,
       z: -0.35,
       radius: 1.65,
+    });
+  }
+  if (catSpot) {
+    list.push({
+      id: 'cat',
+      label: 'Tekir Yalı Kedisi',
+      actionHint: 'Sev',
+      x: catSpot.x,
+      z: catSpot.z,
+      radius: 1.35,
     });
   }
   return list;
