@@ -12,6 +12,7 @@ export interface TableBounceResult {
   impact: number;
   spinZ: number;
   spinX: number;
+  frictionPhase: FrictionPhase;
 }
 
 export interface PaddleHitCandidate {
@@ -47,6 +48,8 @@ export interface PaddleImpactResult {
   tangentialSpeed: number;
   impactStrength: number; // normalized 0..1.5 for SFX/shake/particles
   spinMagnitude: number;
+  frictionPhase: FrictionPhase;
+  tangentialImpulse: number; // birim kütle; <= friction * normalImpulse
 }
 
 /** Topspin (spinX > 0) aşağı çökme, backspin (spinX < 0) süzülme kuvveti. */
@@ -462,7 +465,10 @@ export function resolvePaddleImpact(
   // Teğetsel sürtünme etkisi (tarama yönü: -relTan yani raketin topa göre sürtme yönü)
   const brushX = -relTan.x;
   const brushY = -relTan.y;
-  const kickScale = friction * 0.28;
+  // Coulomb: kauçuğun istediği kayma impulsu mu*J_n'i aşarsa temas kayar
+  const gripScale = coulombScale(tanSpeed * SHELL_STICK_FACTOR, normalImpulse, friction);
+  const kickScale = friction * 0.28 * gripScale;
+  const frictionPhase: FrictionPhase = gripScale < 1 ? 'slip' : 'stick';
 
   const velocity: Vec3 = {
     x: effPaddleVel.x + n.x * outNormalSpeed + brushX * kickScale + ballSpinZ * 0.04,
@@ -473,12 +479,12 @@ export function resolvePaddleImpact(
   // Spin transferi: yukarı tarama => topspin (+), aşağı tarama => backspin (-), yana tarama => sidespin
   const incomingDecay = 0.22;
   const spinX = clamp(
-    -ballSpinX * incomingDecay + (brushY * spinTransfer + bias * 0.72) * (0.65 + friction * 0.55),
+    -ballSpinX * incomingDecay + (brushY * spinTransfer * gripScale + bias * 0.72) * (0.65 + friction * 0.55),
     -3.2,
     3.2,
   );
   const spinZ = clamp(
-    -ballSpinZ * incomingDecay + brushX * spinTransfer * (0.65 + friction * 0.55),
+    -ballSpinZ * incomingDecay + brushX * spinTransfer * gripScale * (0.65 + friction * 0.55),
     -3.2,
     3.2,
   );
@@ -492,6 +498,8 @@ export function resolvePaddleImpact(
     spinZ,
     spinX,
     omega,
+    frictionPhase,
+    tangentialImpulse: tanSpeed * kickScale,
     normalImpulse,
     tangentialSpeed: tanSpeed,
     impactStrength,
@@ -569,6 +577,8 @@ export function bounceOnTable(
 
   const restitution = clamp(0.82 - spinX * 0.035, 0.66, 0.92);
   vel.y = impact * restitution;
+  const inX = vel.x;
+  const inZ = vel.z;
   vel.x = applySpinOnBounce(vel.x, spinZ);
 
   const dirZ = vel.z >= 0 ? 1 : -1;
@@ -581,7 +591,16 @@ export function bounceOnTable(
     vel.z = dirZ * Math.max(speedZ * 0.42, speedZ + spinX * 0.4);
   }
 
-  return { side, impact, spinZ: spinZ * 0.64, spinX: spinX * 0.62 };
+  // Spin kaynaklı teğetsel impuls Coulomb konisini aşamaz (alçak/sıyırma sekmelerde kayar)
+  const dvx = vel.x - inX;
+  const dvz = vel.z - inZ;
+  const grip = coulombScale(Math.hypot(dvx, dvz), impact * (1 + restitution), TABLE_FRICTION_MU);
+  if (grip < 1) {
+    vel.x = inX + dvx * grip;
+    vel.z = inZ + dvz * grip;
+  }
+
+  return { side, impact, spinZ: spinZ * 0.64, spinX: spinX * 0.62, frictionPhase: grip < 1 ? 'slip' : 'stick' };
 }
 
 /** Sabit adımlı akümülatör. step false dönerse kalan süre atılır. Dönüş: ara değerleme oranı (0..1). */
@@ -615,3 +634,97 @@ export class FixedStepper {
   }
 }
 
+
+/* ---------- Coulomb tutma/kayma ---------- */
+
+export type FrictionPhase = 'stick' | 'slip';
+
+/** Masa yüzeyi - top sürtünme katsayısı. */
+export const TABLE_FRICTION_MU = 0.25;
+/** İnce kabuk küre: kaymayı tamamen durduran teğetsel impuls = 0.4 * m * |u_t|. */
+export const SHELL_STICK_FACTOR = 0.4;
+
+/** İstenen teğetsel hız değişimini |J_t| <= mu * J_n konisine sığdıran ölçek (birim kütle). */
+export function coulombScale(demandImpulse: number, normalImpulse: number, mu: number): number {
+  const limit = Math.max(0, mu * normalImpulse);
+  return demandImpulse <= limit || demandImpulse <= 1e-9 ? 1 : limit / demandImpulse;
+}
+
+/* ---------- Görsel dönüş (quaternion) ---------- */
+
+export interface QuatLike {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
+/** Okunabilirlik için: 60 Hz'de kare başına ~36° üst sınırı. */
+export const MAX_VISUAL_OMEGA = 38;
+const VISUAL_OMEGA_PER_SPIN = 14;
+
+/** spinPairToOmega ile aynı eksen/işaret kuralı, görsel hızda (rad/s). Yerinde yazar. */
+export function visualOmega(spinX: number, spinZ: number, velZ: number, out: Vec3): Vec3 {
+  const dir = velZ <= 0 ? 1 : -1;
+  out.x = -spinX * dir * VISUAL_OMEGA_PER_SPIN;
+  out.y = -spinZ * dir * VISUAL_OMEGA_PER_SPIN;
+  out.z = 0;
+  const len = Math.hypot(out.x, out.y);
+  if (len > MAX_VISUAL_OMEGA) {
+    out.x *= MAX_VISUAL_OMEGA / len;
+    out.y *= MAX_VISUAL_OMEGA / len;
+  }
+  return out;
+}
+
+/** q <- exp(omega*dt/2) * q (dünya eksenli). Tahsis yapmaz. */
+export function integrateOrientation(q: QuatLike, omega: Vec3, dt: number): void {
+  const speed = Math.hypot(omega.x, omega.y, omega.z);
+  if (speed * dt < 1e-7) return;
+  const half = speed * dt * 0.5;
+  const s = Math.sin(half) / speed;
+  const ax = omega.x * s;
+  const ay = omega.y * s;
+  const az = omega.z * s;
+  const aw = Math.cos(half);
+  const { x, y, z, w } = q;
+  const nx = aw * x + ax * w + ay * z - az * y;
+  const ny = aw * y + ay * w + az * x - ax * z;
+  const nz = aw * z + az * w + ax * y - ay * x;
+  const nw = aw * w - ax * x - ay * y - az * z;
+  const inv = 1 / Math.hypot(nx, ny, nz, nw);
+  q.x = nx * inv;
+  q.y = ny * inv;
+  q.z = nz * inv;
+  q.w = nw * inv;
+}
+
+/* ---------- Görsel squash & stretch ---------- */
+
+export const SQUASH_DURATION = 0.032;
+export const SQUASH_PEAK = 0.18;
+export const SQUASH_MIN_KMH = 80;
+
+/** + basılma, - esneme; süre bitince 0. İlk karede tepe değerdedir. */
+export function squashEnvelope(elapsed: number): number {
+  const p = elapsed / SQUASH_DURATION;
+  if (!(p >= 0 && p < 1)) return 0;
+  if (p < 0.6) return SQUASH_PEAK * Math.cos((p / 0.6) * Math.PI * 0.5);
+  return -0.35 * SQUASH_PEAK * Math.sin(((p - 0.6) / 0.4) * Math.PI);
+}
+
+/**
+ * Sütun düzenli 4x4 matrisin 3x3 kısmına dünya ekseni n boyunca hacim koruyan
+ * ölçek uygular (n birim vektör). Konum sütununa dokunmaz.
+ */
+export function applySquashToMatrix(e: number[], n: Vec3, amount: number): void {
+  if (amount === 0) return;
+  const axial = 1 - amount;
+  const perp = 1 / Math.sqrt(axial);
+  for (let c = 0; c < 12; c += 4) {
+    const along = (e[c] * n.x + e[c + 1] * n.y + e[c + 2] * n.z) * (axial - perp);
+    e[c] = e[c] * perp + n.x * along;
+    e[c + 1] = e[c + 1] * perp + n.y * along;
+    e[c + 2] = e[c + 2] * perp + n.z * along;
+  }
+}

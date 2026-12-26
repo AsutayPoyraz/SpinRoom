@@ -35,6 +35,46 @@ function configureTexture(
   return tex;
 }
 
+export type BallTextureVariant = 'white' | 'orange';
+
+/**
+ * Spin okunsun diye dalgalı dikiş + iki yanda farklı işaret (3 yıldız / marka).
+ * Sahibi çağırandır: değişimde ve unmount'ta dispose() edilmelidir.
+ */
+export function createBallTexture(variant: BallTextureVariant, maxAniso: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 256);
+  const white = variant === 'white';
+  ctx.fillStyle = white ? '#fafbfc' : '#ff8a24';
+  ctx.fillRect(0, 0, 512, 256);
+  const ink = white ? '#14233c' : '#241005';
+
+  // Dikiş: her eksende dönüş fark edilsin diye dalgalı
+  ctx.strokeStyle = white ? '#e11d48' : '#fff7ed';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  for (let x = 0; x <= 512; x += 4) {
+    const y = 128 + Math.sin((x / 512) * Math.PI * 4) * 34;
+    if (x === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = ink;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 34px system-ui, sans-serif';
+  ctx.fillText('★★★', 128, 60);
+  ctx.font = '800 28px system-ui, sans-serif';
+  ctx.fillText('SPIN 40+', 384, 196);
+  ctx.beginPath();
+  ctx.arc(384, 66, 13, 0, Math.PI * 2);
+  ctx.fill();
+
+  const tex = configureTexture(new THREE.CanvasTexture(canvas), maxAniso, true, 1, 1);
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
 /** Masa yüzeyi + çizgileri. Tema değişince yeniden üretilir; eskisini çağıran dispose eder. */
 export function createTableMap(theme: TableTheme, maxAniso: number): THREE.CanvasTexture {
   const { surface, line } = TABLE_THEMES[theme];
@@ -96,7 +136,6 @@ export interface ProceduralTexturePack {
   walnutWoodMap: THREE.CanvasTexture;
   hairStrandBump: THREE.CanvasTexture;
   leafCardMap: THREE.CanvasTexture;
-  ballMap: THREE.CanvasTexture;
   tvScreenCanvas: HTMLCanvasElement;
   tvScreenMap: THREE.CanvasTexture;
   dispose: () => void;
@@ -681,27 +720,6 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const hairStrandBump = track(createHairStrandBumpTexture(maxAniso));
   const leafCardMap = track(createLeafCardTexture(maxAniso));
 
-  // 11) Ping-Pong Ball Equator Stripe + Spin Mark (makes spin readable in flight)
-  const [bCanvas, bCtx] = makeCanvas(512, 256);
-  bCtx.fillStyle = '#fafbfc';
-  bCtx.fillRect(0, 0, 512, 256);
-  // Subtle equator band + parallel hairline
-  bCtx.fillStyle = '#e11d48';
-  bCtx.fillRect(0, 123, 512, 10);
-  bCtx.fillStyle = '#1e293b';
-  bCtx.fillRect(0, 118, 512, 2);
-  bCtx.fillRect(0, 136, 512, 2);
-  // Clean 3-star emblem stamps on opposite sides
-  bCtx.fillStyle = '#1e293b';
-  bCtx.font = '700 18px system-ui, sans-serif';
-  bCtx.textAlign = 'center';
-  bCtx.textBaseline = 'middle';
-  bCtx.fillText('★★★', 128, 92);
-  bCtx.fillText('★★★', 384, 92);
-  const ballMap = track(configureTexture(new THREE.CanvasTexture(bCanvas), maxAniso, true, 1, 1));
-  ballMap.wrapS = THREE.RepeatWrapping;
-  ballMap.wrapT = THREE.ClampToEdgeWrapping;
-
   // 12) Live Rear-Wall TV Scoreboard CanvasTexture (redrawn only on state change)
   const [tvScreenCanvas, _tvCtx] = makeCanvas(512, 288);
   const tvScreenMap = track(
@@ -747,7 +765,6 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     walnutWoodMap,
     hairStrandBump,
     leafCardMap,
-    ballMap,
     tvScreenCanvas,
     tvScreenMap,
     dispose: () => {

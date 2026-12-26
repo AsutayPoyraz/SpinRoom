@@ -132,6 +132,11 @@ import type { SpinRoomNetClient } from './networkClient';
 import type { NetBallSnapshot, NetPaddlePayload, NetRewardClaim, NetRole } from './networkTypes';
 import {
   FixedStepper,
+  SQUASH_MIN_KMH,
+  applySquashToMatrix,
+  integrateOrientation,
+  squashEnvelope,
+  visualOmega,
   FIXED_STEP,
   PaddleKinematics,
   SPIN_X_MAGNUS_ACCEL,
@@ -153,6 +158,7 @@ import {
   solveOpponentArmIK,
   type ArmSwingStage,
 } from './armIKSolver';
+import { createBallTexture, type BallTextureVariant } from './textures';
 import {
   computeOpponentServePlan,
   effectiveAiErrorRate,
@@ -316,6 +322,12 @@ export class TableTennisEngine {
   private oppAnimKind: 'idle' | 'walk' | 'pickup' | 'hit' = 'idle';
 
   private ballMesh: THREE.Mesh;
+  private ballTexture: THREE.CanvasTexture | null = null;
+  private ballTextureVariant: BallTextureVariant | null = null;
+  private readonly ballOmega = new THREE.Vector3();
+  private readonly squashAxis = new THREE.Vector3(0, 0, 1);
+  private squashElapsed = Infinity;
+  private squashAmount = 0;
   private ballShadow: THREE.Mesh;
   private vignette!: HTMLDivElement;
   private juggle = new Juggle();
@@ -811,7 +823,6 @@ export class TableTennisEngine {
     const ballGeo = new THREE.SphereGeometry(BALL_RADIUS, 20, 16);
     const ballMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      map: this.textures.ballMap,
       roughness: 0.26,
       metalness: 0.02,
       emissive: 0xffffff,
@@ -820,6 +831,12 @@ export class TableTennisEngine {
     this.ballMesh = new THREE.Mesh(ballGeo, ballMat);
     this.ballMesh.castShadow = true;
     this.ballMesh.position.copy(this.ballPos);
+    // Ezilme yalnızca render matrisine uygulanır; fizik küresi ve scale değişmez
+    const mesh = this.ballMesh;
+    mesh.updateMatrix = () => {
+      THREE.Mesh.prototype.updateMatrix.call(mesh);
+      applySquashToMatrix(mesh.matrix.elements, this.squashAxis, this.squashAmount);
+    };
     this.scene.add(this.ballMesh);
     this.applyBallColorVisual();
 
@@ -1795,6 +1812,7 @@ export class TableTennisEngine {
       const prevY = this.ballPos.y;
       const prevZ = this.ballPos.z;
       this.prevBallPos.copy(this.ballPos);
+      this.spinBallVisual(subDt);
 
       integrateBall(
         this.ballPos,
@@ -1974,6 +1992,15 @@ export class TableTennisEngine {
     const color = this.getEffectiveBallColor();
     this.trail.setBallColor(color);
     this.secondBallTrail.setBallColor(color);
+    const variant: BallTextureVariant = color === 'orange' ? 'orange' : 'white';
+    if (variant !== this.ballTextureVariant) {
+      const old = this.ballTexture;
+      this.ballTexture = createBallTexture(variant, this.renderer.capabilities.getMaxAnisotropy());
+      this.ballTextureVariant = variant;
+      ballMat.map = this.ballTexture;
+      ballMat.needsUpdate = true;
+      old?.dispose();
+    }
     if (this.neonActive) {
       ballMat.color.setHex(0x80faff);
       ballMat.emissive.setHex(0x00f5ff);
@@ -1985,7 +2012,7 @@ export class TableTennisEngine {
       this.settings.oda_temasi === 'night' ||
       this.currentArena === 'rooftop_night';
     if (color === 'orange') {
-      ballMat.color.setHex(0xff741c);
+      ballMat.color.setHex(0xffffff); // turuncu dokuda; ikinci kez boyama
       ballMat.emissive.setHex(0xff5a00);
       ballMat.emissiveIntensity = isNight ? 0.34 : 0.14;
     } else {
@@ -3751,6 +3778,7 @@ export class TableTennisEngine {
       Math.hypot(this.ballSpinZ, this.ballSpinX),
       this.ballPos,
     );
+    this.triggerBallSquash(normal);
     this.spawnBurst(
       this.ballPos.x,
       this.ballPos.y,
@@ -3827,6 +3855,7 @@ export class TableTennisEngine {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.018);
     }
     this.audio.playRacketHit(shot.hitIntensity, true, shot.spinZ, this.ballPos);
+    this.triggerBallSquash(this.currOppBlade.normal);
     this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, shot.hitIntensity >= 0.85 ? 9 : 6);
     this.emitHud();
   }
@@ -4848,6 +4877,7 @@ export class TableTennisEngine {
 
     // Render scene
     this.renderer.render(this.scene, this.camera);
+    this.tickBallSquash(dt);
     this.scheduleNextFrame();
   }
 
@@ -5098,6 +5128,7 @@ export class TableTennisEngine {
         );
         dampArmIKPose(this.oppCurrentIK, this.oppTargetIK, 20, dt);
         this.opponentChar.applyArmIK?.(this.oppCurrentIK);
+        this.spinBallVisual(dt); // konuk tarafında sabit adım fiziği yok
         this.updateBallVisual(dt);
         this.hudThrottleTimer += dt;
         if (this.hudThrottleTimer > 0.15) {
@@ -5230,6 +5261,7 @@ export class TableTennisEngine {
 
         this.prevBallPos.copy(this.ballPos);
         this.stepBallPhysics(step);
+        this.spinBallVisual(step);
         return this.flowState === 'RALLY';
       });
       this.updateBallVisual(dt);
@@ -5272,6 +5304,7 @@ export class TableTennisEngine {
             this.oppCurrentIK.wristZ,
             this.oppCurrentIK.active ? 1 : 0,
           );
+          this.replayBuffer.annotateBall(this.ballMesh.quaternion, this.squashAmount, this.squashAxis);
         }
       }
       this.sendOnlineSnapshot(false);
@@ -5352,6 +5385,8 @@ export class TableTennisEngine {
 
   private finishReplayRestore(): void {
     this.trail.clear();
+    this.squashElapsed = Infinity;
+    this.squashAmount = 0;
     this.ballMesh.position.copy(this.ballPos);
     this.opponentChar.root.position.set(this.oppPos.x, 0, this.oppPos.z);
     this.updateCameraTargets();
@@ -5371,6 +5406,9 @@ export class TableTennisEngine {
       this.replayCurrentKmh = f.kmh;
       this.ballMesh.position.set(f.bx, f.by, f.bz);
       this.ballMesh.visible = true;
+      if (f.bqw !== undefined) this.ballMesh.quaternion.set(f.bqx ?? 0, f.bqy ?? 0, f.bqz ?? 0, f.bqw);
+      this.squashAmount = f.bSq ?? 0;
+      this.squashAxis.set(f.bSnx ?? 0, f.bSny ?? 0, f.bSnz ?? 1);
       const overTable =
         Math.abs(f.bx) <= TABLE_HALF_W + 0.04 &&
         Math.abs(f.bz) <= TABLE_HALF_L + 0.04 &&
@@ -6334,13 +6372,26 @@ export class TableTennisEngine {
     }
   }
 
+  private spinBallVisual(dt: number): void {
+    visualOmega(this.ballSpinX, this.ballSpinZ, this.ballVel.z, this.ballOmega);
+    integrateOrientation(this.ballMesh.quaternion, this.ballOmega, dt);
+  }
+
+  private triggerBallSquash(normal: { x: number; y: number; z: number }): void {
+    if (this.ballVel.length() * 3.6 * SPEED_SCALE < SQUASH_MIN_KMH) return;
+    this.squashAxis.set(normal.x, normal.y, normal.z).normalize();
+    this.squashElapsed = 0;
+    this.squashAmount = squashEnvelope(0);
+  }
+
+  private tickBallSquash(dt: number): void {
+    if (this.replayActive) return; // tekrarda değer kayıttan gelir
+    this.squashElapsed += dt;
+    this.squashAmount = squashEnvelope(this.squashElapsed);
+  }
+
   private updateBallVisual(dt = 0): void {
     this.ballMesh.position.copy(this.ballPos);
-    if (dt > 0 && this.flowState === 'RALLY') {
-      this.ballMesh.rotation.y += this.ballSpinZ * dt * 14;
-      this.ballMesh.rotation.x += (this.ballSpinX * 15 + (this.ballVel.z / BALL_RADIUS) * 0.32) * dt;
-      this.ballMesh.rotation.z -= (this.ballVel.x / BALL_RADIUS) * dt * 0.45;
-    }
     const overTable =
       Math.abs(this.ballPos.x) <= TABLE_HALF_W + 0.04 &&
       Math.abs(this.ballPos.z) <= TABLE_HALF_L + 0.04 &&
@@ -6393,6 +6444,7 @@ export class TableTennisEngine {
     this.envRenderTarget = null;
     this.scene.environment = null;
     this.textures.dispose();
+    this.ballTexture?.dispose();
     this.ballMesh.geometry.dispose();
     (this.ballMesh.material as THREE.Material).dispose();
     this.ballShadow.geometry.dispose();

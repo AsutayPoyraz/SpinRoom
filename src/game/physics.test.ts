@@ -8,6 +8,12 @@ import {
   collideNet,
   computeMagnusAccel,
   integrateBall,
+  SQUASH_DURATION,
+  TABLE_FRICTION_MU,
+  applySquashToMatrix,
+  integrateOrientation,
+  squashEnvelope,
+  visualOmega,
   resolvePaddleImpact,
   spinPairToOmega,
   sweptPaddleBallHit,
@@ -265,3 +271,43 @@ test('checkNetCollision file sürtmesinde (graze) spinli topu yana saptırıp ya
   assert.ok(vel.x > 0, 'sidespin deflects ball on net-cord graze');
 });
 
+
+test('Coulomb: raket teması tutma/kayma ayrımı yapar ve |Jt| <= mu*Jn kalır', () => {
+  const ball = { x: 0, y: 0, z: 3 };
+  const n = { x: 0, y: 0, z: -1 };
+  const zero = { x: 0, y: 0, z: 0 };
+  const grip = resolvePaddleImpact(ball, 0, 0, { x: 0, y: 1, z: -1 }, zero, n, { friction: 0.6 });
+  const slip = resolvePaddleImpact(ball, 0, 0, { x: 0, y: 30, z: -1 }, zero, n, { friction: 0.6 });
+  assert.equal(grip.frictionPhase, 'stick');
+  assert.equal(slip.frictionPhase, 'slip');
+  for (const r of [grip, slip]) assert.ok(r.tangentialImpulse <= 0.6 * r.normalImpulse + 1e-9);
+});
+
+test('Coulomb: alçak sekmede masa spin itmesi sınırlanır', () => {
+  const y = TABLE_HEIGHT + BALL_RADIUS;
+  const bounce = (vy: number) => {
+    const v = { x: 0, y: vy, z: -4 };
+    const r = bounceOnTable(y + 0.01, { x: 0, y: y - 0.01, z: -0.5 }, v, 0, 2);
+    return { r, dvz: Math.abs(v.z + 4), jn: Math.abs(vy) * (1 + (0.82 - 2 * 0.035)) };
+  };
+  const hard = bounce(-3);
+  const graze = bounce(-0.4);
+  assert.equal(hard.r?.frictionPhase, 'stick');
+  assert.equal(graze.r?.frictionPhase, 'slip');
+  assert.ok(graze.dvz <= TABLE_FRICTION_MU * graze.jn + 1e-9);
+});
+
+test('görsel dönüş: quaternion birim kalır, ezilme hacmi korur ve söner', () => {
+  const q = { x: 0, y: 0, z: 0, w: 1 };
+  const omega = visualOmega(1, 0, -4, { x: 0, y: 0, z: 0 });
+  assert.ok(omega.x < 0, 'ileri topspin -X ekseninde döner');
+  for (let i = 0; i < 1000; i++) integrateOrientation(q, omega, 1 / 120);
+  assert.ok(Math.abs(Math.hypot(q.x, q.y, q.z, q.w) - 1) < 1e-9);
+
+  const m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1];
+  applySquashToMatrix(m, { x: 0, y: 0, z: 1 }, squashEnvelope(0));
+  assert.ok(m[10] < 1 && m[0] > 1);
+  assert.ok(Math.abs(m[0] * m[5] * m[10] - 1) < 1e-9);
+  assert.deepEqual(m.slice(12), [5, 6, 7, 1]);
+  assert.equal(squashEnvelope(SQUASH_DURATION), 0);
+});

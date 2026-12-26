@@ -39,3 +39,23 @@ describe('replayBuffer', () => {
     assert.equal(shouldAutoTriggerReplay(72, 4, false), null);
   });
 });
+
+it('top yönelimi ve ezilme tekrarda korunur, eski kareler alansız kalır', () => {
+  const buf = new ReplayRingBuffer(30);
+  const out = {} as Parameters<ReplayRingBuffer['sample']>[1];
+  const push = (i: number) => buf.push(i * 0.02, 0, 1, 0, 50, 0, 0, 0, 1, 1.5, 0, 0, 0, 0, -1.8);
+  for (let i = 0; i < 12; i++) push(i);
+  buf.captureClip('manual', 50, 1);
+  buf.sample(0.5, out);
+  assert.equal(out.bqw, undefined);
+  buf.clear();
+  for (let i = 0; i < 12; i++) {
+    push(i);
+    buf.annotateBall({ x: 0, y: 0, z: 0, w: i % 2 ? -1 : 1 }, 0.1, { x: 0, y: 1, z: 0 });
+  }
+  buf.captureClip('manual', 50, 1);
+  buf.sample(0.5, out);
+  assert.ok(Math.abs(Math.abs(out.bqw ?? 0) - 1) < 1e-9);
+  assert.ok(Math.abs((out.bSq ?? 0) - 0.1) < 1e-9);
+  assert.equal(out.bSny, 1);
+});

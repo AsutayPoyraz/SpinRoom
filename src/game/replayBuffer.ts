@@ -30,6 +30,16 @@ export interface ReplayFrame {
   oWrY?: number;
   oWrZ?: number;
   oIkActive?: number;
+  /** Top yönelimi (opsiyonel). */
+  bqx?: number;
+  bqy?: number;
+  bqz?: number;
+  bqw?: number;
+  /** Görsel ezilme miktarı ve dünya ekseni (opsiyonel). */
+  bSq?: number;
+  bSnx?: number;
+  bSny?: number;
+  bSnz?: number;
 }
 
 export interface ReplayClipMeta {
@@ -209,11 +219,32 @@ export class ReplayRingBuffer {
     f.oWrY = oWrY;
     f.oWrZ = oWrZ;
     f.oIkActive = oIkActive;
+    // Havuz karesi yeniden kullanılıyor: eski top görseli sızmasın
+    f.bqx = f.bqy = f.bqz = f.bqw = undefined;
+    f.bSq = f.bSnx = f.bSny = f.bSnz = 0;
 
     this.head = (this.head + 1) % this.capacity;
     if (this.count < this.capacity) {
       this.count += 1;
     }
+  }
+
+  /** Son push edilen kareye top yönelimi ve ezilmesini ekler. */
+  public annotateBall(
+    q: { x: number; y: number; z: number; w: number },
+    squash: number,
+    axis: { x: number; y: number; z: number },
+  ): void {
+    if (this.count === 0) return;
+    const f = this.pool[(this.head - 1 + this.capacity) % this.capacity];
+    f.bqx = q.x;
+    f.bqy = q.y;
+    f.bqz = q.z;
+    f.bqw = q.w;
+    f.bSq = squash;
+    f.bSnx = axis.x;
+    f.bSny = axis.y;
+    f.bSnz = axis.z;
   }
 
   /** Copies current chronological ring buffer into reusable clip slot without allocating. */
@@ -258,6 +289,14 @@ export class ReplayRingBuffer {
       dst.oWrY = src.oWrY ?? 0;
       dst.oWrZ = src.oWrZ ?? 0;
       dst.oIkActive = src.oIkActive ?? 0;
+      dst.bqx = src.bqx;
+      dst.bqy = src.bqy;
+      dst.bqz = src.bqz;
+      dst.bqw = src.bqw;
+      dst.bSq = src.bSq ?? 0;
+      dst.bSnx = src.bSnx ?? 0;
+      dst.bSny = src.bSny ?? 0;
+      dst.bSnz = src.bSnz ?? 0;
     }
     this.clipCount = this.count;
     const firstT = this.clipFrames[0].t;
@@ -314,6 +353,28 @@ export class ReplayRingBuffer {
     out.oWrY = lerp(a.oWrY ?? 0, b.oWrY ?? 0, alpha);
     out.oWrZ = lerp(a.oWrZ ?? 0, b.oWrZ ?? 0, alpha);
     out.oIkActive = lerp(a.oIkActive ?? 0, b.oIkActive ?? 0, alpha);
+    if (a.bqw !== undefined && b.bqw !== undefined) {
+      // nlerp, kısa yay
+      const ax = a.bqx ?? 0, ay = a.bqy ?? 0, az = a.bqz ?? 0, aw = a.bqw;
+      const bx = b.bqx ?? 0, by = b.bqy ?? 0, bz = b.bqz ?? 0, bw = b.bqw;
+      const sign = ax * bx + ay * by + az * bz + aw * bw < 0 ? -1 : 1;
+      const x = lerp(ax, bx * sign, alpha);
+      const y = lerp(ay, by * sign, alpha);
+      const z = lerp(az, bz * sign, alpha);
+      const w = lerp(aw, bw * sign, alpha);
+      const len = Math.hypot(x, y, z, w) || 1;
+      out.bqx = x / len;
+      out.bqy = y / len;
+      out.bqz = z / len;
+      out.bqw = w / len;
+    } else {
+      out.bqx = out.bqy = out.bqz = out.bqw = undefined;
+    }
+    const sq = alpha < 0.5 ? a : b; // eksen yakın kareden alınır
+    out.bSq = lerp(a.bSq ?? 0, b.bSq ?? 0, alpha);
+    out.bSnx = sq.bSnx ?? 0;
+    out.bSny = sq.bSny ?? 0;
+    out.bSnz = sq.bSnz ?? 0;
     return true;
   }
 }
