@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { createArticulatedCharacter, opponentToCharacterData, type ArticulatedCharacter } from './characterBuilder';
 import { OPPONENTS } from './data';
 import { OPPONENT_SAFE_BACK_Z, TABLE_HALF_L } from './rules';
+import {
+  detectGestureMood,
+  type GestureMood,
+  type SeatedGestureInput,
+} from './seatedGesture';
 import type { CharacterData } from './types';
 
 export type CutscenePhase =
@@ -13,12 +18,19 @@ export type CutscenePhase =
   | 'INTRO_MOVE_TO_TABLE'
   | 'PLAYING';
 
-export const INTRO_LINES = [
-  { who: 'deniz', name: 'Deniz', text: 'Bugün evde boş oturduk, bir şeyler mi yapsak?' },
-  { who: 'kerem', name: 'Kerem', text: 'Dışarısı da serin, içeride takılalım.' },
-  { who: 'can', name: 'Can', text: 'Masa tenisi turnuvası yapalım! Raketler komodinde.' },
-  { who: 'player', name: 'Sen', text: 'Süper fikir, rakibimi seçeyim ve başlayalım!' },
-] as const;
+export interface IntroDialogueLine {
+  who: 'can' | 'deniz' | 'kerem' | 'player';
+  name: string;
+  text: string;
+  mood?: GestureMood;
+}
+
+export const INTRO_LINES: readonly IntroDialogueLine[] = [
+  { who: 'deniz', name: 'Deniz', text: 'Bugün evde boş oturduk, bir şeyler mi yapsak?', mood: 'question' },
+  { who: 'kerem', name: 'Kerem', text: 'Dışarısı da serin, içeride takılalım.', mood: 'neutral' },
+  { who: 'can', name: 'Can', text: 'Masa tenisi turnuvası yapalım! Raketler komodinde.', mood: 'invite' },
+  { who: 'player', name: 'Sen', text: 'Süper fikir, rakibimi seçeyim ve başlayalım!', mood: 'excited' },
+];
 
 const SEATING_END = 3.6;
 const LINE_DUR = 2.7;
@@ -37,6 +49,27 @@ export function introStateAt(t: number): { phase: CutscenePhase; line: number } 
     return { phase: 'INTRO_DIALOGUE', line: idx };
   }
   return { phase: 'OPPONENT_SELECT', line: -1 };
+}
+
+export function introDialogueDetailAt(t: number): {
+  phase: CutscenePhase;
+  line: number;
+  lineProgress: number;
+  mood: GestureMood;
+} {
+  const base = introStateAt(t);
+  if (base.line < 0) {
+    return { phase: base.phase, line: -1, lineProgress: 0, mood: 'neutral' };
+  }
+  const lineStart = SEATING_END + base.line * LINE_DUR;
+  const lineProgress = THREE.MathUtils.clamp((t - lineStart) / LINE_DUR, 0, 1);
+  const entry = INTRO_LINES[base.line];
+  return {
+    phase: base.phase,
+    line: base.line,
+    lineProgress,
+    mood: detectGestureMood(entry.text, entry.mood),
+  };
 }
 
 export function postSelectStateAt(t: number): {
@@ -135,9 +168,46 @@ const TABLE_LOOK_CURVE = new THREE.CatmullRomCurve3([
   new THREE.Vector3(0, 0.94, -0.58),
 ]);
 
+const PLAYER_CHAIR_YAW = Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]);
+
+// Ön-hesaplı yürüyüş eğrileri (zero per-frame GC allocation)
+const OPP_WALK_CURVES: Record<'can' | 'deniz' | 'kerem', THREE.CatmullRomCurve3> = {
+  can: new THREE.CatmullRomCurve3([
+    new THREE.Vector3(SOFA_SEATS.can[0], 0, SOFA_SEATS.can[1]),
+    new THREE.Vector3(1.28, 0, -2.65),
+    new THREE.Vector3(DRAWER_OPP_POS[0], 0, DRAWER_OPP_POS[1]),
+  ]),
+  deniz: new THREE.CatmullRomCurve3([
+    new THREE.Vector3(SOFA_SEATS.deniz[0], 0, SOFA_SEATS.deniz[1]),
+    new THREE.Vector3(1.28, 0, -2.65),
+    new THREE.Vector3(DRAWER_OPP_POS[0], 0, DRAWER_OPP_POS[1]),
+  ]),
+  kerem: new THREE.CatmullRomCurve3([
+    new THREE.Vector3(SOFA_SEATS.kerem[0], 0, SOFA_SEATS.kerem[1]),
+    new THREE.Vector3(1.28, 0, -2.65),
+    new THREE.Vector3(DRAWER_OPP_POS[0], 0, DRAWER_OPP_POS[1]),
+  ]),
+};
+
+const PLAYER_WALK_CURVE = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]),
+  new THREE.Vector3(1.38, 0, -2.15),
+  new THREE.Vector3(DRAWER_PLAYER_POS[0], 0, DRAWER_PLAYER_POS[1]),
+]);
+
 export class CutsceneStage {
   readonly group = new THREE.Group();
   private actors = {} as Record<Id, ArticulatedCharacter>;
+  private gestureScratch: Record<Id, SeatedGestureInput> = {
+    can: { speaking: false, mood: 'neutral', lineProgress: 0, listenerAttention: 0, dt: 0 },
+    deniz: { speaking: false, mood: 'neutral', lineProgress: 0, listenerAttention: 0, dt: 0 },
+    kerem: { speaking: false, mood: 'neutral', lineProgress: 0, listenerAttention: 0, dt: 0 },
+    player: { speaking: false, mood: 'neutral', lineProgress: 0, listenerAttention: 0, dt: 0 },
+  };
+  private tmpPt = new THREE.Vector3();
+  private tmpTan = new THREE.Vector3();
+  private tmpCamTarget = new THREE.Vector3();
+  private tmpLookTarget = new THREE.Vector3();
   private mode: 'idle' | 'intro' | 'select' | 'post_select' = 'idle';
   private t = 0;
   private selected: 'can' | 'deniz' | 'kerem' = 'deniz';
@@ -214,7 +284,7 @@ export class CutsceneStage {
     });
     const p = this.actors.player;
     p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
-    p.root.rotation.set(0, Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]), 0);
+    p.root.rotation.set(0, PLAYER_CHAIR_YAW, 0);
     p.setRacketVisible(false);
     p.setPoseSeated(0.6, 3, false);
     p.setTalking(false, 0);
@@ -261,23 +331,35 @@ export class CutsceneStage {
   endIntro() {
     this.mode = 'select';
     this.t = INTRO_END;
+    this.readyTime = 0;
     this.hooks.setDrawerOpen?.(0);
     this.hooks.setDrawerRacketsVisible?.(false, false);
     this.hooks.accentChairGroup?.position.copy(this.chairBasePos);
-    (['can', 'deniz', 'kerem', 'player'] as Id[]).forEach((id) => {
-      this.actors[id].setRacketVisible(true);
-      this.actors[id].setTalking(false, 0);
+    (['can', 'deniz', 'kerem', 'player'] as Id[]).forEach((id, i) => {
+      const a = this.actors[id];
+      a.setTalking(false, 0);
+      a.setRacketVisible(true);
+      if (id === 'player') {
+        a.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+        a.root.rotation.set(0, PLAYER_CHAIR_YAW, 0);
+        a.setPoseSeated(0, 3, false);
+      } else {
+        a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
+        a.root.rotation.set(0, -Math.PI / 2, 0);
+        a.setPoseSeated(i * 1.2, i, false);
+      }
     });
     this.drawerOpenPlayed = false;
     this.drawerClosePlayed = false;
   }
 
   update(dt: number, now: number, camPos: THREE.Vector3, camLook: THREE.Vector3) {
-    this.readyTime = Math.max(0, this.readyTime - dt);
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    this.readyTime = Math.max(0, this.readyTime - safeDt);
 
     if (this.mode === 'intro') {
-      this.t += dt;
-      const { phase, line } = introStateAt(this.t);
+      this.t += safeDt;
+      const { phase, line, lineProgress, mood } = introDialogueDetailAt(this.t);
       const speaker = line >= 0 ? (INTRO_LINES[line].who as Id) : null;
 
       (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
@@ -286,18 +368,34 @@ export class CutsceneStage {
         a.root.position.set(x, 0, z);
         a.root.rotation.set(0, -Math.PI / 2, 0);
         const look = speaker && speaker !== id ? this.actors[speaker].root.position : this.actors.player.root.position;
-        a.setLookTarget(look.x, 1.15, look.z, Math.min(1, dt * 5));
-        a.setPoseSeated(now + i * 0.9, i, id === speaker);
-        a.setTalking(id === speaker, now);
+        a.setLookTarget(look.x, 1.15, look.z, Math.min(1, safeDt * 5));
+
+        const g = this.gestureScratch[id];
+        const isSpk = id === speaker;
+        g.speaking = isSpk;
+        g.mood = isSpk ? mood : 'neutral';
+        g.lineProgress = isSpk ? lineProgress : 0;
+        g.listenerAttention = speaker && !isSpk ? 0.75 : 0.15;
+        g.dt = safeDt;
+
+        a.setPoseSeated(now + i * 0.9, i, g);
+        a.setTalking(isSpk, now);
       });
 
       const p = this.actors.player;
       p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
-      p.root.rotation.set(0, Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]), 0);
+      p.root.rotation.set(0, PLAYER_CHAIR_YAW, 0);
       const pLook = speaker && speaker !== 'player' ? this.actors[speaker].root.position : this.actors.deniz.root.position;
-      p.setLookTarget(pLook.x, 1.15, pLook.z, Math.min(1, dt * 5));
-      p.setPoseSeated(now + 2.1, 3, speaker === 'player');
-      p.setTalking(speaker === 'player', now);
+      p.setLookTarget(pLook.x, 1.15, pLook.z, Math.min(1, safeDt * 5));
+      const pg = this.gestureScratch.player;
+      const playerSpk = speaker === 'player';
+      pg.speaking = playerSpk;
+      pg.mood = playerSpk ? mood : 'neutral';
+      pg.lineProgress = playerSpk ? lineProgress : 0;
+      pg.listenerAttention = speaker && !playerSpk ? 0.85 : 0.2;
+      pg.dt = safeDt;
+      p.setPoseSeated(now + 2.1, 3, pg);
+      p.setTalking(playerSpk, now);
 
       if (phase === 'INTRO_SEATING') {
         const k = THREE.MathUtils.smoothstep(this.t / SEATING_END, 0, 1);
@@ -320,8 +418,8 @@ export class CutsceneStage {
     }
 
     if (this.mode === 'post_select') {
-      this.t += dt;
-      this.walkPhase += dt * 8.2;
+      this.t += safeDt;
+      this.walkPhase += safeDt * 8.2;
       const st = postSelectStateAt(this.t);
       const opp = this.actors[this.selected];
       const player = this.actors.player;
@@ -337,7 +435,13 @@ export class CutsceneStage {
         a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
         a.root.rotation.set(0, -Math.PI / 2, 0);
         a.setRacketVisible(false);
-        a.setPoseSeated(now + i * 0.7, i, false);
+        const g = this.gestureScratch[id];
+        g.speaking = false;
+        g.mood = 'neutral';
+        g.lineProgress = 0;
+        g.listenerAttention = 0.25;
+        g.dt = safeDt;
+        a.setPoseSeated(now + i * 0.7, i, g);
         a.setTalking(false, 0);
       });
 
@@ -350,6 +454,7 @@ export class CutsceneStage {
           opp.root.rotation.set(0, -Math.PI / 2, 0);
           opp.setPoseStandUp(s);
           player.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
+          player.root.rotation.set(0, PLAYER_CHAIR_YAW, 0);
           player.setPoseStandUp(s);
           this.hooks.accentChairGroup?.position.set(
             THREE.MathUtils.lerp(PLAYER_CHAIR_POS[0], PLAYER_CHAIR_PUSHED_POS[0], s),
@@ -357,32 +462,24 @@ export class CutsceneStage {
             THREE.MathUtils.lerp(PLAYER_CHAIR_POS[1], PLAYER_CHAIR_PUSHED_POS[1], s),
           );
         } else {
-          // Komodine doğru yürüme (slat kenarından dolaşarak)
-          const w = (p - 0.34) / 0.66;
-          const oppWay = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(oppSeatX, 0, oppSeatZ),
-            new THREE.Vector3(1.28, 0, -2.65),
-            new THREE.Vector3(DRAWER_OPP_POS[0], 0, DRAWER_OPP_POS[1]),
-          ]);
-          const plyWay = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]),
-            new THREE.Vector3(1.38, 0, -2.15),
-            new THREE.Vector3(DRAWER_PLAYER_POS[0], 0, DRAWER_PLAYER_POS[1]),
-          ]);
-          const oPt = oppWay.getPoint(w);
-          const oTan = oppWay.getTangent(w);
-          opp.root.position.copy(oPt);
-          opp.root.rotation.set(0, Math.atan2(oTan.x, oTan.z), 0);
+          // Komodine doğru yürüme (ön-hesaplı spline yollarıyla zero-GC)
+          const w = THREE.MathUtils.clamp((p - 0.34) / 0.66, 0, 1);
+          OPP_WALK_CURVES[this.selected].getPoint(w, this.tmpPt);
+          OPP_WALK_CURVES[this.selected].getTangent(w, this.tmpTan);
+          opp.root.position.copy(this.tmpPt);
+          opp.root.rotation.set(0, Math.atan2(this.tmpTan.x, this.tmpTan.z), 0);
           opp.setPoseWalk(this.walkPhase, 0.9);
 
-          const pPt = plyWay.getPoint(w);
-          const pTan = plyWay.getTangent(w);
-          player.root.position.copy(pPt);
-          player.root.rotation.set(0, Math.atan2(pTan.x, pTan.z), 0);
+          PLAYER_WALK_CURVE.getPoint(w, this.tmpPt);
+          PLAYER_WALK_CURVE.getTangent(w, this.tmpTan);
+          player.root.position.copy(this.tmpPt);
+          player.root.rotation.set(0, Math.atan2(this.tmpTan.x, this.tmpTan.z), 0);
           player.setPoseWalk(this.walkPhase + 1.1, 0.9);
         }
-        camPos.lerp(new THREE.Vector3(0.95, 1.72, -0.55), Math.min(1, dt * 3.5));
-        camLook.lerp(new THREE.Vector3(2.85, 0.98, -2.0), Math.min(1, dt * 3.5));
+        this.tmpCamTarget.set(0.95, 1.72, -0.55);
+        this.tmpLookTarget.set(2.85, 0.98, -2.0);
+        camPos.lerp(this.tmpCamTarget, Math.min(1, safeDt * 3.5));
+        camLook.lerp(this.tmpLookTarget, Math.min(1, safeDt * 3.5));
       } else if (st.phase === 'INTRO_DRAWER_GRAB') {
         const p = st.localProgress;
         if (!this.drawerOpenPlayed && p >= 0.04) {
@@ -404,8 +501,10 @@ export class CutsceneStage {
         player.setPoseReach(Math.max(0, p - 0.12), now + 0.5);
         player.setRacketVisible(!st.drawerHasPlayerRacket);
 
-        camPos.lerp(new THREE.Vector3(1.55, 1.56, -0.45), Math.min(1, dt * 4.5));
-        camLook.lerp(new THREE.Vector3(3.65, 0.72, -1.45), Math.min(1, dt * 4.5));
+        this.tmpCamTarget.set(1.55, 1.56, -0.45);
+        this.tmpLookTarget.set(3.65, 0.72, -1.45);
+        camPos.lerp(this.tmpCamTarget, Math.min(1, safeDt * 4.5));
+        camLook.lerp(this.tmpLookTarget, Math.min(1, safeDt * 4.5));
       } else if (st.phase === 'INTRO_MOVE_TO_TABLE') {
         const p = st.localProgress;
         const s = THREE.MathUtils.smoothstep(p, 0, 1);
@@ -440,21 +539,36 @@ export class CutsceneStage {
       return;
     }
 
-    // OPPONENT_SELECT: 3 rakip 3'lü koltukta oturur, seçili rakibe odaklanır
+    // OPPONENT_SELECT: 3 rakip 3'lü koltukta oturur, seçili rakip kısa onay/davet jesti verir
     (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
       const a = this.actors[id];
       a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
       a.root.rotation.set(0, -Math.PI / 2, 0);
       a.setRacketVisible(false);
-      a.setLookTarget(0.2, 1.25, -3.5, Math.min(1, dt * 5));
-      a.setPoseSeated(now + i * 0.9, i, id === this.selected && this.readyTime > 0);
+      a.setLookTarget(0.2, 1.25, -3.5, Math.min(1, safeDt * 5));
+
+      const g = this.gestureScratch[id];
+      const ack = id === this.selected && this.readyTime > 0;
+      g.speaking = ack;
+      g.mood = ack ? 'agree' : 'neutral';
+      g.lineProgress = ack ? THREE.MathUtils.clamp(1 - this.readyTime / 0.7, 0.05, 0.95) : 0;
+      g.listenerAttention = id === this.selected ? 0.5 : 0.15;
+      g.dt = safeDt;
+
+      a.setPoseSeated(now + i * 0.9, i, g);
       a.setTalking(false, 0);
     });
     const p = this.actors.player;
     p.root.position.set(PLAYER_CHAIR_POS[0], 0, PLAYER_CHAIR_POS[1]);
-    p.root.rotation.set(0, Math.atan2(2.24 - PLAYER_CHAIR_POS[0], -4.35 - PLAYER_CHAIR_POS[1]), 0);
+    p.root.rotation.set(0, PLAYER_CHAIR_YAW, 0);
     p.setRacketVisible(false);
-    p.setPoseSeated(now + 1.4, 3, false);
+    const pg = this.gestureScratch.player;
+    pg.speaking = false;
+    pg.mood = 'neutral';
+    pg.lineProgress = 0;
+    pg.listenerAttention = 0.2;
+    pg.dt = safeDt;
+    p.setPoseSeated(now + 1.4, 3, pg);
 
     const selZ = SOFA_SEATS[this.selected][1];
     camPos.set(0.15, 1.48, selZ + 1.35);
@@ -462,14 +576,21 @@ export class CutsceneStage {
   }
 
   public poseSeatedLounge(dt: number, now: number): void {
+    const safeDt = Math.min(0.05, Math.max(0, dt));
     (['can', 'deniz', 'kerem'] as const).forEach((id, i) => {
       const a = this.actors[id];
       a.root.visible = true;
       a.root.position.set(SOFA_SEATS[id][0], 0, SOFA_SEATS[id][1]);
       a.root.rotation.set(0, -Math.PI / 2, 0);
       a.setRacketVisible(false);
-      a.setLookTarget(0.8, 1.45, -2.5, Math.min(1, dt * 3));
-      a.setPoseSeated(now + i * 0.9, i, false);
+      a.setLookTarget(0.8, 1.45, -2.5, Math.min(1, safeDt * 3));
+      const g = this.gestureScratch[id];
+      g.speaking = false;
+      g.mood = 'neutral';
+      g.lineProgress = 0;
+      g.listenerAttention = 0.2;
+      g.dt = safeDt;
+      a.setPoseSeated(now + i * 0.9, i, g);
       a.setTalking(false, 0);
     });
     this.actors.player.root.visible = false;

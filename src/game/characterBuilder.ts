@@ -2,6 +2,17 @@ import * as THREE from 'three';
 import { drawFaceCanvas } from './characterTextures';
 import type { ProceduralTexturePack } from './textures';
 import type { CharacterData, OpponentProfile } from './types';
+import {
+  applySeatedGestureOverlay,
+  computeHandJointTargets,
+  createEmptySeatedPoseSpec,
+  dampValue,
+  evaluateSeatedIdlePose,
+  lerpValue,
+  type HandJointTargets,
+  type SeatedGestureInput,
+  type SeatedPoseSpec,
+} from './seatedGesture';
 
 export interface ArticulatedCharacter {
   root: THREE.Group; // named 'characterRoot', y = 0, rotation.x === 0 ALWAYS
@@ -16,11 +27,13 @@ export interface ArticulatedCharacter {
   upperArmL: THREE.Group;
   elbowL: THREE.Group;
   forearmL: THREE.Group;
+  wristL: THREE.Group;
   handL: THREE.Group;
   shoulderR: THREE.Group;
   upperArmR: THREE.Group;
   elbowR: THREE.Group;
   forearmR: THREE.Group;
+  wristR: THREE.Group;
   handR: THREE.Group;
   racketSocket: THREE.Group;
   hipL: THREE.Group;
@@ -40,7 +53,11 @@ export interface ArticulatedCharacter {
   setPoseWalk: (phase: number, speedRatio: number) => void;
   setPoseBendPickup: (amount: number, reachY: number) => void;
   setPoseSwing: (swingAmount: number, forehand: boolean) => void;
-  setPoseSeated: (time: number, variant?: number, gesture?: boolean) => void;
+  setPoseSeated: (
+    time: number,
+    variant?: number,
+    gesture?: boolean | SeatedGestureInput,
+  ) => void;
   setPoseStandUp: (progress: number) => void;
   setPoseReach: (progress: number, time?: number) => void;
   setRacketVisible: (visible: boolean) => void;
@@ -345,34 +362,79 @@ export function buildRacketAssembly(
   return g;
 }
 
+interface ArticulatedHandRig {
+  wrist: THREE.Group;
+  hand: THREE.Group;
+  applyJoints: (
+    curl: number,
+    spread: number,
+    thumbCurl: number,
+    gripFactor: number,
+    dt: number,
+  ) => void;
+}
+
 /**
- * Builds an articulated hand (sculpted palm + 4 curled fingers + opposing thumb)
- * that visibly wraps around a racket handle when `isRacketGrip = true`.
+ * Builds an articulated hand (`wristPivot -> palm -> thumb(proximal+distal) + 4x(proximal+distal)`)
+ * with smooth tapered 2-joint phalanges, rounded wrist-palm bridge, natural relaxed resting curl,
+ * and smooth transition into racket grip when `gripFactor = 1`.
  */
 function buildHandGroup(
   skinMat: THREE.Material,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   isRacketGrip: boolean,
   isLeft: boolean,
-): THREE.Group {
+): ArticulatedHandRig {
+  const s = isLeft ? -1 : 1;
+  const wrist = new THREE.Group();
+  wrist.name = isLeft ? 'wristL' : 'wristR';
+
+  // Smooth anatomical wrist-to-forearm joint bridge (eliminates spherical/detached look)
+  const wristBridgeGeo = trackGeo(
+    makeEllipticLathe(
+      [
+        [0.006, -0.016],
+        [0.0235, -0.008],
+        [0.0245, 0.005],
+        [0.0225, 0.016],
+        [0.006, 0.021],
+      ],
+      14,
+      1.04,
+      0.74,
+    ),
+  );
+  const wristBridge = new THREE.Mesh(wristBridgeGeo, skinMat);
+  wristBridge.castShadow = true;
+  wristBridge.receiveShadow = true;
+  wrist.add(wristBridge);
+
   const hg = new THREE.Group();
   hg.name = isLeft ? 'handL' : 'handR';
-  const s = isLeft ? -1 : 1;
+  wrist.add(hg);
 
-  // Sculpted palm (LatheGeometry, flattened laterally)
+  // Flattened, gently rounded anatomical palm with sculpted thenar arch
   const palmGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.004, -0.008],
-        [0.024, 0.0],
-        [0.035, 0.025],
-        [0.034, 0.054],
-        [0.024, 0.07],
-        [0.004, 0.074],
+        [0.005, -0.004],
+        [0.024, 0.004],
+        [0.034, 0.024],
+        [0.0355, 0.048],
+        [0.028, 0.064],
+        [0.008, 0.068],
       ],
-      14,
-      1.08,
-      0.56,
+      16,
+      1.12,
+      0.48,
+      (x, y, z) => {
+        // Subtle natural palmar cup toward the front (+Z) and slight thumb-pad fullness
+        if (y > 0.01 && y < 0.058 && z > 0) {
+          const hollow = Math.exp(-Math.pow((x / 0.024), 2)) * Math.sin(((y - 0.01) / 0.048) * Math.PI);
+          z -= hollow * 0.0025;
+        }
+        return [x, y, z];
+      },
     ),
   );
   const palm = new THREE.Mesh(palmGeo, skinMat);
@@ -380,56 +442,177 @@ function buildHandGroup(
   palm.receiveShadow = true;
   hg.add(palm);
 
-  // 4 organic tapered fingers (wrap tightly around racket handle along X-axis)
-  const fGeo = trackGeo(
+  // Shared 2-segment tapered capsule-lathe geometries for proximal & distal phalanges
+  const proxGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.003, 0],
-        [0.0086, 0.005],
-        [0.0078, 0.028],
-        [0.0066, 0.05],
-        [0.0042, 0.064],
+        [0.003, -0.004],
+        [0.0084, 0.003],
+        [0.0079, 0.018],
+        [0.0072, 0.033],
+        [0.0035, 0.037],
       ],
       10,
       1.0,
       0.92,
     ),
   );
-  const fingerLengths = [0.86, 1.02, 0.96, 0.74];
+  const distGeo = trackGeo(
+    makeEllipticLathe(
+      [
+        [0.0025, -0.0035],
+        [0.0068, 0.003],
+        [0.0061, 0.015],
+        [0.0046, 0.025],
+        [0.002, 0.029],
+      ],
+      10,
+      0.98,
+      0.9,
+    ),
+  );
+
+  const fingerProximals: THREE.Group[] = [];
+  const fingerDistals: THREE.Group[] = [];
+  const fingerWidthScales = [0.96, 1.0, 0.96, 0.84];
+  const fingerLenScales = [0.88, 1.02, 0.95, 0.76];
+  const knuckleY = [0.060, 0.063, 0.061, 0.056];
+
   for (let i = 0; i < 4; i++) {
-    const f = new THREE.Mesh(fGeo, skinMat);
-    const fx = (i - 1.5) * 0.0172 * (isLeft ? -1 : 1);
-    f.position.set(fx, isRacketGrip ? 0.062 : 0.063, isRacketGrip ? 0.009 : 0.005);
-    f.scale.set(0.95, fingerLengths[i], 0.95);
-    if (isRacketGrip) {
-      // Curled right over the walnut handle at (0, 0.052, 0.022)
-      f.rotation.x = 1.48 + i * 0.06;
-      f.rotation.z = s * (0.04 - i * 0.03);
-    } else {
-      f.rotation.x = 0.25 + i * 0.05;
-      f.rotation.z = s * (0.06 - i * 0.04);
+    const proxPivot = new THREE.Group();
+    proxPivot.name = `fingerProximal${isLeft ? 'L' : 'R'}_${i}`;
+    const fx = (i - 1.5) * 0.0168 * (isLeft ? -1 : 1);
+    proxPivot.position.set(fx, knuckleY[i], 0.003);
+
+    const proxMesh = new THREE.Mesh(proxGeo, skinMat);
+    proxMesh.scale.set(fingerWidthScales[i], fingerLenScales[i], fingerWidthScales[i]);
+    proxMesh.castShadow = true;
+    proxMesh.receiveShadow = true;
+    proxPivot.add(proxMesh);
+
+    const distPivot = new THREE.Group();
+    distPivot.name = `fingerDistal${isLeft ? 'L' : 'R'}_${i}`;
+    distPivot.position.set(0, 0.034 * fingerLenScales[i], 0);
+
+    const distMesh = new THREE.Mesh(distGeo, skinMat);
+    distMesh.scale.set(fingerWidthScales[i], fingerLenScales[i], fingerWidthScales[i]);
+    distMesh.castShadow = true;
+    distMesh.receiveShadow = true;
+    distPivot.add(distMesh);
+
+    proxPivot.add(distPivot);
+    hg.add(proxPivot);
+    fingerProximals.push(proxPivot);
+    fingerDistals.push(distPivot);
+  }
+
+  // Articulated 2-segment opposing thumb
+  const thumbProxPivot = new THREE.Group();
+  thumbProxPivot.name = `thumbProximal${isLeft ? 'L' : 'R'}`;
+  thumbProxPivot.position.set(-s * 0.029, 0.025, 0.009);
+  const thumbProxMesh = new THREE.Mesh(proxGeo, skinMat);
+  thumbProxMesh.scale.set(1.18, 0.78, 1.12);
+  thumbProxMesh.castShadow = true;
+  thumbProxMesh.receiveShadow = true;
+  thumbProxPivot.add(thumbProxMesh);
+
+  const thumbDistPivot = new THREE.Group();
+  thumbDistPivot.name = `thumbDistal${isLeft ? 'L' : 'R'}`;
+  thumbDistPivot.position.set(0, 0.027, 0);
+  const thumbDistMesh = new THREE.Mesh(distGeo, skinMat);
+  thumbDistMesh.scale.set(1.15, 0.82, 1.08);
+  thumbDistMesh.castShadow = true;
+  thumbDistMesh.receiveShadow = true;
+  thumbDistPivot.add(thumbDistMesh);
+
+  thumbProxPivot.add(thumbDistPivot);
+  hg.add(thumbProxPivot);
+
+  // Pre-allocated scratch target & state for zero-GC smoothing
+  const jointScratch: HandJointTargets = {
+    fingerProximalX: [0, 0, 0, 0],
+    fingerDistalX: [0, 0, 0, 0],
+    fingerSpreadZ: [0, 0, 0, 0],
+    thumbProximal: { x: 0, y: 0, z: 0 },
+    thumbDistalX: 0,
+  };
+  let initialized = false;
+
+  const applyJoints = (
+    curl: number,
+    spread: number,
+    thumbCurl: number,
+    gripFactor: number,
+    dt: number,
+  ) => {
+    computeHandJointTargets(curl, spread, thumbCurl, gripFactor, isLeft, jointScratch);
+    const lambda = 13.0;
+    if (!initialized || dt <= 0) {
+      for (let i = 0; i < 4; i++) {
+        fingerProximals[i].rotation.x = jointScratch.fingerProximalX[i];
+        fingerProximals[i].rotation.z = jointScratch.fingerSpreadZ[i];
+        fingerDistals[i].rotation.x = jointScratch.fingerDistalX[i];
+      }
+      thumbProxPivot.rotation.set(
+        jointScratch.thumbProximal.x,
+        jointScratch.thumbProximal.y,
+        jointScratch.thumbProximal.z,
+      );
+      thumbDistPivot.rotation.x = jointScratch.thumbDistalX;
+      initialized = true;
+      return;
     }
-    f.castShadow = true;
-    f.receiveShadow = true;
-    hg.add(f);
-  }
 
-  // Opposing thumb bracing against the racket throat / blade edge
-  const thumb = new THREE.Mesh(fGeo, skinMat);
-  if (isRacketGrip) {
-    thumb.position.set(-s * 0.028, 0.032, 0.022);
-    thumb.scale.set(1.18, 0.86, 1.1);
-    thumb.rotation.set(0.75, -s * 0.35, s * 0.55);
-  } else {
-    thumb.position.set(-s * 0.031, 0.028, 0.012);
-    thumb.scale.set(1.18, 0.78, 1.1);
-    thumb.rotation.set(0.28, -s * 0.3, -s * 0.52);
-  }
-  thumb.castShadow = true;
-  thumb.receiveShadow = true;
-  hg.add(thumb);
+    for (let i = 0; i < 4; i++) {
+      fingerProximals[i].rotation.x = dampValue(
+        fingerProximals[i].rotation.x,
+        jointScratch.fingerProximalX[i],
+        lambda,
+        dt,
+      );
+      fingerProximals[i].rotation.z = dampValue(
+        fingerProximals[i].rotation.z,
+        jointScratch.fingerSpreadZ[i],
+        lambda,
+        dt,
+      );
+      fingerDistals[i].rotation.x = dampValue(
+        fingerDistals[i].rotation.x,
+        jointScratch.fingerDistalX[i],
+        lambda,
+        dt,
+      );
+    }
+    thumbProxPivot.rotation.x = dampValue(
+      thumbProxPivot.rotation.x,
+      jointScratch.thumbProximal.x,
+      lambda,
+      dt,
+    );
+    thumbProxPivot.rotation.y = dampValue(
+      thumbProxPivot.rotation.y,
+      jointScratch.thumbProximal.y,
+      lambda,
+      dt,
+    );
+    thumbProxPivot.rotation.z = dampValue(
+      thumbProxPivot.rotation.z,
+      jointScratch.thumbProximal.z,
+      lambda,
+      dt,
+    );
+    thumbDistPivot.rotation.x = dampValue(
+      thumbDistPivot.rotation.x,
+      jointScratch.thumbDistalX,
+      lambda,
+      dt,
+    );
+  };
 
-  return hg;
+  // Initialize into natural relaxed curl or racket grip immediately
+  applyJoints(0.48, 0.05, 0.36, isRacketGrip ? 1 : 0, 0);
+
+  return { wrist, hand: hg, applyJoints };
 }
 
 export function createArticulatedCharacter(
@@ -1018,49 +1201,58 @@ export function createArticulatedCharacter(
   head.add(headband);
 
   // =========================================================================
-  // ARMS: shoulder -> upperArm -> elbow -> forearm -> hand (-> racketSocket on R)
+  // ARMS: shoulder -> upperArm -> elbow -> forearm -> wrist -> hand (-> racketSocket on R)
   // =========================================================================
+  const shoulderCapGeo = trackGeo(new THREE.SphereGeometry(0.0485, 18, 14));
+  const elbowCapGeo = trackGeo(new THREE.SphereGeometry(0.0355, 16, 12));
   const sleeveGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.052, -0.142],
-        [0.056, -0.088],
-        [0.061, -0.03],
-        [0.058, 0.014],
-        [0.045, 0.044],
-        [0.014, 0.06],
+        // Kapalı iç kol ağzı katmanı -> üst kol derisiyle sıfır boşluk/delik sağlar
+        [0.043, -0.108],
+        [0.0435, -0.142],
+        [0.052, -0.143],
+        [0.0565, -0.088],
+        [0.0595, -0.028],
+        [0.055, 0.018],
+        [0.044, 0.046],
+        [0.015, 0.060],
       ],
       24,
-      0.98,
-      1.04,
+      0.99,
+      1.02,
     ),
   );
   const upperArmGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.036, -0.278],
-        [0.039, -0.24],
-        [0.048, -0.17],
-        [0.052, -0.1],
-        [0.058, -0.02],
-        [0.04, 0.02],
+        [0.018, -0.282],
+        [0.035, -0.272],
+        [0.039, -0.235],
+        [0.0485, -0.165],
+        [0.0525, -0.095],
+        [0.0545, -0.015],
+        [0.041, 0.032],
+        [0.016, 0.045],
       ],
-      20,
+      22,
       0.96,
-      1.06,
+      1.02,
     ),
   );
   const forearmGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.024, -0.252],
-        [0.027, -0.21],
+        [0.012, -0.256],
+        [0.0235, -0.246],
+        [0.027, -0.208],
         [0.034, -0.13],
-        [0.041, -0.055],
-        [0.038, 0.005],
-        [0.03, 0.022],
+        [0.0405, -0.052],
+        [0.037, 0.006],
+        [0.029, 0.026],
+        [0.014, 0.032],
       ],
-      20,
+      22,
       0.98,
       1.04,
     ),
@@ -1082,9 +1274,18 @@ export function createArticulatedCharacter(
     const isLeft = side === -1;
     const tag = isLeft ? 'L' : 'R';
 
+    // Göğüs/omuz yuvası kapağı (omuz çizgisini bozmadan koltuk altı/omuz boşluğunu kapatır)
+    const shoulderCap = new THREE.Mesh(shoulderCapGeo, shirtMat);
+    shoulderCap.name = `shoulderCap${tag}`;
+    shoulderCap.position.set(side * 0.174, 0.342, 0.005);
+    shoulderCap.scale.set(0.92, 0.90, 0.86);
+    shoulderCap.castShadow = true;
+    shoulderCap.receiveShadow = true;
+    chest.add(shoulderCap);
+
     const shoulder = new THREE.Group();
     shoulder.name = `shoulder${tag}`;
-    shoulder.position.set(side * 0.188, 0.352, 0.006);
+    shoulder.position.set(side * 0.183, 0.348, 0.005);
     chest.add(shoulder);
 
     const upperArm = new THREE.Group();
@@ -1106,6 +1307,13 @@ export function createArticulatedCharacter(
     elbow.position.set(0, -0.268, 0);
     upperArm.add(elbow);
 
+    // Pürüzsüz dirsek eklem küresi
+    const elbowCap = new THREE.Mesh(elbowCapGeo, skinMat);
+    elbowCap.scale.set(0.96, 1.02, 1.02);
+    elbowCap.castShadow = true;
+    elbowCap.receiveShadow = true;
+    elbow.add(elbowCap);
+
     const forearm = new THREE.Group();
     forearm.name = `forearm${tag}`;
     elbow.add(forearm);
@@ -1121,12 +1329,21 @@ export function createArticulatedCharacter(
     wristband.receiveShadow = true;
     forearm.add(wristband);
 
-    const hand = buildHandGroup(skinMat, trackGeo, !isLeft, isLeft);
-    hand.position.set(0, -0.248, 0.004);
-    hand.rotation.set(Math.PI, isLeft ? Math.PI * 0.45 : -Math.PI * 0.5, 0);
-    forearm.add(hand);
+    const handRig = buildHandGroup(skinMat, trackGeo, !isLeft, isLeft);
+    handRig.wrist.position.set(0, -0.246, 0.003);
+    handRig.hand.rotation.set(Math.PI, isLeft ? Math.PI * 0.45 : -Math.PI * 0.5, 0);
+    forearm.add(handRig.wrist);
 
-    return { shoulder, upperArm, elbow, forearm, hand, wristband };
+    return {
+      shoulder,
+      upperArm,
+      elbow,
+      forearm,
+      wrist: handRig.wrist,
+      hand: handRig.hand,
+      applyHandJoints: handRig.applyJoints,
+      wristband,
+    };
   };
 
   const leftArm = buildArm(-1);
@@ -1177,9 +1394,11 @@ export function createArticulatedCharacter(
   // =========================================================================
   // LEGS: hip -> thigh -> knee -> shin -> foot (analytical flat ground lock!)
   // =========================================================================
+  const kneeCapGeo = trackGeo(new THREE.SphereGeometry(0.0505, 16, 12));
   const shortsLegGeo = trackGeo(
     makeEllipticLathe(
       [
+        [0.055, -0.245],
         [0.074, -0.25],
         [0.082, -0.16],
         [0.085, -0.05],
@@ -1194,7 +1413,8 @@ export function createArticulatedCharacter(
   const thighGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.05, -0.43],
+        [0.022, -0.44],
+        [0.049, -0.425],
         [0.056, -0.35],
         [0.066, -0.23],
         [0.068, -0.11],
@@ -1208,11 +1428,14 @@ export function createArticulatedCharacter(
   const calfGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.036, -0.385],
-        [0.042, -0.285],
+        [0.016, -0.398],
+        [0.029, -0.382],
+        [0.035, -0.295],
+        [0.0445, -0.252],
         [0.056, -0.165],
         [0.052, -0.055],
         [0.048, 0.018],
+        [0.024, 0.034],
       ],
       22,
       0.96,
@@ -1228,13 +1451,15 @@ export function createArticulatedCharacter(
   const sockGeo = trackGeo(
     makeEllipticLathe(
       [
-        [0.037, -0.408],
-        [0.039, -0.335],
-        [0.042, -0.275],
+        [0.018, -0.432],
+        [0.037, -0.422],
+        [0.0405, -0.345],
+        [0.044, -0.275],
+        [0.0375, -0.273],
       ],
-      18,
-      0.98,
-      1.04,
+      20,
+      0.96,
+      1.08,
     ),
   );
   const shoeUpperGeo = trackGeo(
@@ -1280,6 +1505,13 @@ export function createArticulatedCharacter(
     knee.name = `knee${tag}`;
     knee.position.set(0, -THIGH_LEN, 0);
     thigh.add(knee);
+
+    // Otururken dizlerdeki keskin silindir geçişini yumuşatan eklem kapağı
+    const kneeCap = new THREE.Mesh(kneeCapGeo, skinMat);
+    kneeCap.scale.set(0.95, 1.0, 1.04);
+    kneeCap.castShadow = true;
+    kneeCap.receiveShadow = true;
+    knee.add(kneeCap);
 
     const shin = new THREE.Group();
     shin.name = `shin${tag}`;
@@ -1392,11 +1624,13 @@ export function createArticulatedCharacter(
     rightArm.wristband.visible = data.aksesuar_stili === 3;
 
     if (data.raket_stili !== currentRacketStyle) {
+      const prevVisible = racketGroup.visible;
       currentRacketStyle = data.raket_stili;
       racketSocket.remove(racketGroup);
       disposeCurrentRacket();
       racketGroup = buildTrackedRacket(currentRacketStyle);
       racketGroup.rotation.y = Math.PI * 0.36;
+      racketGroup.visible = prevVisible;
       racketSocket.add(racketGroup);
     }
   };
@@ -1431,7 +1665,85 @@ export function createArticulatedCharacter(
     hips.position.y = Math.max(0.38, maxDrop + HIP_OFFSET_Y + SOLE_BOTTOM + hipOffsetBounce);
   };
 
+  const seatedIdleBuf: SeatedPoseSpec = createEmptySeatedPoseSpec();
+  const seatedTargetBuf: SeatedPoseSpec = createEmptySeatedPoseSpec();
+  const seatedCurrBuf: SeatedPoseSpec = createEmptySeatedPoseSpec();
+  const defaultSeatedGesture: SeatedGestureInput = {
+    speaking: false,
+    mood: 'neutral',
+    lineProgress: 0,
+    listenerAttention: 0,
+    dt: 0,
+  };
+  let hasSeatedCurr = false;
+
+  const dampArmSpec = (
+    cur: SeatedPoseSpec['leftArm'],
+    tgt: SeatedPoseSpec['leftArm'],
+    armLambda: number,
+    wristLambda: number,
+    dt: number,
+  ) => {
+    cur.shoulder.x = dampValue(cur.shoulder.x, tgt.shoulder.x, armLambda, dt);
+    cur.shoulder.y = dampValue(cur.shoulder.y, tgt.shoulder.y, armLambda, dt);
+    cur.shoulder.z = dampValue(cur.shoulder.z, tgt.shoulder.z, armLambda, dt);
+    cur.elbow.x = dampValue(cur.elbow.x, tgt.elbow.x, armLambda, dt);
+    cur.elbow.y = dampValue(cur.elbow.y, tgt.elbow.y, armLambda, dt);
+    cur.elbow.z = dampValue(cur.elbow.z, tgt.elbow.z, armLambda, dt);
+    cur.wrist.x = dampValue(cur.wrist.x, tgt.wrist.x, wristLambda, dt);
+    cur.wrist.y = dampValue(cur.wrist.y, tgt.wrist.y, wristLambda, dt);
+    cur.wrist.z = dampValue(cur.wrist.z, tgt.wrist.z, wristLambda, dt);
+    cur.fingerCurl = dampValue(cur.fingerCurl, tgt.fingerCurl, 10, dt);
+    cur.fingerSpread = dampValue(cur.fingerSpread, tgt.fingerSpread, 10, dt);
+    cur.thumbCurl = dampValue(cur.thumbCurl, tgt.thumbCurl, 10, dt);
+  };
+
+  const copySeatedSpec = (dst: SeatedPoseSpec, src: SeatedPoseSpec) => {
+    dst.hipsY = src.hipsY;
+    dst.spine.x = src.spine.x;
+    dst.spine.y = src.spine.y;
+    dst.spine.z = src.spine.z;
+    dst.chest.x = src.chest.x;
+    dst.chest.y = src.chest.y;
+    dst.chest.z = src.chest.z;
+    dst.neck.x = src.neck.x;
+    dst.neck.y = src.neck.y;
+    dst.neck.z = src.neck.z;
+    dst.head.x = src.head.x;
+    dst.head.y = src.head.y;
+    dst.head.z = src.head.z;
+    dst.hipL.x = src.hipL.x;
+    dst.hipL.y = src.hipL.y;
+    dst.hipL.z = src.hipL.z;
+    dst.kneeL.x = src.kneeL.x;
+    dst.kneeL.y = src.kneeL.y;
+    dst.kneeL.z = src.kneeL.z;
+    dst.hipR.x = src.hipR.x;
+    dst.hipR.y = src.hipR.y;
+    dst.hipR.z = src.hipR.z;
+    dst.kneeR.x = src.kneeR.x;
+    dst.kneeR.y = src.kneeR.y;
+    dst.kneeR.z = src.kneeR.z;
+    const copyArm = (d: SeatedPoseSpec['leftArm'], s: SeatedPoseSpec['leftArm']) => {
+      d.shoulder.x = s.shoulder.x;
+      d.shoulder.y = s.shoulder.y;
+      d.shoulder.z = s.shoulder.z;
+      d.elbow.x = s.elbow.x;
+      d.elbow.y = s.elbow.y;
+      d.elbow.z = s.elbow.z;
+      d.wrist.x = s.wrist.x;
+      d.wrist.y = s.wrist.y;
+      d.wrist.z = s.wrist.z;
+      d.fingerCurl = s.fingerCurl;
+      d.fingerSpread = s.fingerSpread;
+      d.thumbCurl = s.thumbCurl;
+    };
+    copyArm(dst.leftArm, src.leftArm);
+    copyArm(dst.rightArm, src.rightArm);
+  };
+
   const resetLimbs = () => {
+    hasSeatedCurr = false;
     root.position.y = 0;
     root.rotation.x = 0;
     root.rotation.z = 0;
@@ -1443,8 +1755,13 @@ export function createArticulatedCharacter(
 
     leftArm.shoulder.rotation.set(0, 0, -0.14);
     leftArm.elbow.rotation.set(-0.18, 0, 0);
+    leftArm.wrist.rotation.set(0, 0, 0);
     rightArm.shoulder.rotation.set(0, 0, 0.14);
     rightArm.elbow.rotation.set(-0.22, 0, 0);
+    rightArm.wrist.rotation.set(0, 0, 0);
+
+    leftArm.applyHandJoints(0.46, 0.05, 0.36, 0, 0);
+    rightArm.applyHandJoints(0.46, 0.05, 0.36, racketGroup.visible ? 1 : 0, 0);
 
     leftLeg.hip.rotation.set(0, 0, 0.04);
     leftLeg.knee.rotation.set(0, 0, 0);
@@ -1610,56 +1927,215 @@ export function createArticulatedCharacter(
     }
   };
 
-  const setPoseSeated = (time: number, variant = 0, gesture = false) => {
-    resetLimbs();
-    const breath = Math.sin(time * 1.9 + variant * 1.3);
-    const sway = Math.sin(time * 0.65 + variant * 2.1);
+  const setPoseSeated = (
+    time: number,
+    variant = 0,
+    gesture: boolean | SeatedGestureInput = false,
+  ) => {
+    root.position.y = 0;
+    root.rotation.x = 0;
+    root.rotation.z = 0;
 
-    // Doğal oturma: kalça koltuk/sandalye minderine (y ≈ 0.45) oturur, dizler 90° bükülü, ayaklar yerde
-    hips.position.set(0, 0.50 + breath * 0.004, 0);
-    leftLeg.hip.rotation.set(-1.52, 0.08 + variant * 0.02, 0.06);
-    leftLeg.knee.rotation.set(1.54, 0, 0);
-    rightLeg.hip.rotation.set(-1.52, -0.08 - variant * 0.02, -0.06);
-    rightLeg.knee.rotation.set(1.54, 0, 0);
-
-    spine.rotation.set(-0.08 + breath * 0.015, sway * 0.035, 0);
-    chest.rotation.set(-0.04, sway * 0.025, 0);
-    neck.rotation.set(0.06, 0, 0);
-    head.rotation.set(0.03 + lookPitch * 0.65 + Math.sin(time * 1.1 + variant) * 0.03, lookYaw * 0.8 + sway * 0.05, 0);
-
-    if (gesture) {
-      const gWave = Math.sin(time * 3.8);
-      leftArm.shoulder.rotation.set(-0.62 + gWave * 0.14, 0.18, -0.2);
-      leftArm.elbow.rotation.set(-0.98 + gWave * 0.18, 0, 0);
-      rightArm.shoulder.rotation.set(-0.56 - gWave * 0.1, -0.15, 0.24);
-      rightArm.elbow.rotation.set(-1.12, 0.12, 0);
+    let gInput: SeatedGestureInput;
+    if (typeof gesture === 'boolean') {
+      defaultSeatedGesture.speaking = gesture;
+      defaultSeatedGesture.mood = 'neutral';
+      defaultSeatedGesture.lineProgress = gesture ? (Math.sin(time * 2.2) * 0.5 + 0.5) * 0.8 + 0.1 : 0;
+      defaultSeatedGesture.listenerAttention = 0;
+      defaultSeatedGesture.dt = 0.016;
+      gInput = defaultSeatedGesture;
     } else {
-      leftArm.shoulder.rotation.set(-0.34, 0.06, -0.18);
-      leftArm.elbow.rotation.set(-0.88, 0, 0);
-      rightArm.shoulder.rotation.set(-0.32, -0.06, 0.18);
-      rightArm.elbow.rotation.set(-0.92, 0, 0);
+      gInput = gesture;
     }
+
+    evaluateSeatedIdlePose(variant, time, seatedIdleBuf);
+    copySeatedSpec(seatedTargetBuf, seatedIdleBuf);
+    applySeatedGestureOverlay(variant, time, gInput, seatedTargetBuf);
+
+    const dt = gInput.dt > 0 ? Math.min(0.05, gInput.dt) : 0;
+    if (!hasSeatedCurr || dt <= 0) {
+      copySeatedSpec(seatedCurrBuf, seatedTargetBuf);
+      hasSeatedCurr = true;
+    } else {
+      const bodyLambda = 7.5;
+      const armLambda = 8.0;
+      const wristLambda = 9.5;
+
+      seatedCurrBuf.hipsY = dampValue(seatedCurrBuf.hipsY, seatedTargetBuf.hipsY, bodyLambda, dt);
+      seatedCurrBuf.spine.x = dampValue(seatedCurrBuf.spine.x, seatedTargetBuf.spine.x, bodyLambda, dt);
+      seatedCurrBuf.spine.y = dampValue(seatedCurrBuf.spine.y, seatedTargetBuf.spine.y, bodyLambda, dt);
+      seatedCurrBuf.spine.z = dampValue(seatedCurrBuf.spine.z, seatedTargetBuf.spine.z, bodyLambda, dt);
+      seatedCurrBuf.chest.x = dampValue(seatedCurrBuf.chest.x, seatedTargetBuf.chest.x, bodyLambda, dt);
+      seatedCurrBuf.chest.y = dampValue(seatedCurrBuf.chest.y, seatedTargetBuf.chest.y, bodyLambda, dt);
+      seatedCurrBuf.chest.z = dampValue(seatedCurrBuf.chest.z, seatedTargetBuf.chest.z, bodyLambda, dt);
+      seatedCurrBuf.neck.x = dampValue(seatedCurrBuf.neck.x, seatedTargetBuf.neck.x, wristLambda, dt);
+      seatedCurrBuf.neck.y = dampValue(seatedCurrBuf.neck.y, seatedTargetBuf.neck.y, wristLambda, dt);
+      seatedCurrBuf.neck.z = dampValue(seatedCurrBuf.neck.z, seatedTargetBuf.neck.z, wristLambda, dt);
+      seatedCurrBuf.head.x = dampValue(seatedCurrBuf.head.x, seatedTargetBuf.head.x, wristLambda, dt);
+      seatedCurrBuf.head.y = dampValue(seatedCurrBuf.head.y, seatedTargetBuf.head.y, wristLambda, dt);
+      seatedCurrBuf.head.z = dampValue(seatedCurrBuf.head.z, seatedTargetBuf.head.z, wristLambda, dt);
+
+      seatedCurrBuf.hipL.x = dampValue(seatedCurrBuf.hipL.x, seatedTargetBuf.hipL.x, bodyLambda, dt);
+      seatedCurrBuf.hipL.y = dampValue(seatedCurrBuf.hipL.y, seatedTargetBuf.hipL.y, bodyLambda, dt);
+      seatedCurrBuf.hipL.z = dampValue(seatedCurrBuf.hipL.z, seatedTargetBuf.hipL.z, bodyLambda, dt);
+      seatedCurrBuf.kneeL.x = dampValue(seatedCurrBuf.kneeL.x, seatedTargetBuf.kneeL.x, bodyLambda, dt);
+      seatedCurrBuf.hipR.x = dampValue(seatedCurrBuf.hipR.x, seatedTargetBuf.hipR.x, bodyLambda, dt);
+      seatedCurrBuf.hipR.y = dampValue(seatedCurrBuf.hipR.y, seatedTargetBuf.hipR.y, bodyLambda, dt);
+      seatedCurrBuf.hipR.z = dampValue(seatedCurrBuf.hipR.z, seatedTargetBuf.hipR.z, bodyLambda, dt);
+      seatedCurrBuf.kneeR.x = dampValue(seatedCurrBuf.kneeR.x, seatedTargetBuf.kneeR.x, bodyLambda, dt);
+
+      dampArmSpec(seatedCurrBuf.leftArm, seatedTargetBuf.leftArm, armLambda, wristLambda, dt);
+      dampArmSpec(seatedCurrBuf.rightArm, seatedTargetBuf.rightArm, armLambda, wristLambda, dt);
+    }
+
+    hips.position.set(0, seatedCurrBuf.hipsY, 0);
+    leftLeg.hip.rotation.set(seatedCurrBuf.hipL.x, seatedCurrBuf.hipL.y, seatedCurrBuf.hipL.z);
+    leftLeg.knee.rotation.set(seatedCurrBuf.kneeL.x, 0, 0);
+    leftLeg.foot.rotation.set(-(seatedCurrBuf.hipL.x + seatedCurrBuf.kneeL.x), 0, -seatedCurrBuf.hipL.z);
+
+    rightLeg.hip.rotation.set(seatedCurrBuf.hipR.x, seatedCurrBuf.hipR.y, seatedCurrBuf.hipR.z);
+    rightLeg.knee.rotation.set(seatedCurrBuf.kneeR.x, 0, 0);
+    rightLeg.foot.rotation.set(-(seatedCurrBuf.hipR.x + seatedCurrBuf.kneeR.x), 0, -seatedCurrBuf.hipR.z);
+
+    spine.rotation.set(seatedCurrBuf.spine.x, seatedCurrBuf.spine.y, seatedCurrBuf.spine.z);
+    chest.rotation.set(seatedCurrBuf.chest.x, seatedCurrBuf.chest.y, seatedCurrBuf.chest.z);
+    neck.rotation.set(seatedCurrBuf.neck.x, seatedCurrBuf.neck.y, seatedCurrBuf.neck.z);
+    head.rotation.set(
+      seatedCurrBuf.head.x + lookPitch * 0.65,
+      seatedCurrBuf.head.y + lookYaw * 0.8,
+      seatedCurrBuf.head.z,
+    );
+
+    leftArm.shoulder.rotation.set(
+      seatedCurrBuf.leftArm.shoulder.x,
+      seatedCurrBuf.leftArm.shoulder.y,
+      seatedCurrBuf.leftArm.shoulder.z,
+    );
+    leftArm.elbow.rotation.set(
+      seatedCurrBuf.leftArm.elbow.x,
+      seatedCurrBuf.leftArm.elbow.y,
+      seatedCurrBuf.leftArm.elbow.z,
+    );
+    leftArm.wrist.rotation.set(
+      seatedCurrBuf.leftArm.wrist.x,
+      seatedCurrBuf.leftArm.wrist.y,
+      seatedCurrBuf.leftArm.wrist.z,
+    );
+
+    rightArm.shoulder.rotation.set(
+      seatedCurrBuf.rightArm.shoulder.x,
+      seatedCurrBuf.rightArm.shoulder.y,
+      seatedCurrBuf.rightArm.shoulder.z,
+    );
+    rightArm.elbow.rotation.set(
+      seatedCurrBuf.rightArm.elbow.x,
+      seatedCurrBuf.rightArm.elbow.y,
+      seatedCurrBuf.rightArm.elbow.z,
+    );
+    rightArm.wrist.rotation.set(
+      seatedCurrBuf.rightArm.wrist.x,
+      seatedCurrBuf.rightArm.wrist.y,
+      seatedCurrBuf.rightArm.wrist.z,
+    );
+
+    leftArm.applyHandJoints(
+      seatedCurrBuf.leftArm.fingerCurl,
+      seatedCurrBuf.leftArm.fingerSpread,
+      seatedCurrBuf.leftArm.thumbCurl,
+      0,
+      dt,
+    );
+    rightArm.applyHandJoints(
+      seatedCurrBuf.rightArm.fingerCurl,
+      seatedCurrBuf.rightArm.fingerSpread,
+      seatedCurrBuf.rightArm.thumbCurl,
+      racketGroup.visible ? 1 : 0,
+      dt,
+    );
   };
 
   const setPoseStandUp = (progress: number) => {
     const p = THREE.MathUtils.clamp(progress, 0, 1);
     const s = THREE.MathUtils.smoothstep(p, 0, 1);
-    resetLimbs();
+    // İlk %35 karede mevcut oturan omuz/dirsek/bilek açılarından yumuşakça kalkış pozuna geç (sıfır sıçrama)
+    const armStandBlend = THREE.MathUtils.smoothstep(p, 0.0, 0.35);
+
+    root.position.y = 0;
+    root.rotation.x = 0;
+    root.rotation.z = 0;
+
     const hX = THREE.MathUtils.lerp(-1.52, -0.08, s);
     const kX = THREE.MathUtils.lerp(1.54, 0.12, s);
     hips.position.set(0, THREE.MathUtils.lerp(0.5, 0.9, s), THREE.MathUtils.lerp(0, 0.06, Math.sin(s * Math.PI)));
     leftLeg.hip.rotation.set(hX, 0.06, 0.05);
     leftLeg.knee.rotation.set(kX, 0, 0);
+    leftLeg.foot.rotation.set(-(hX + kX), 0, -0.05);
     rightLeg.hip.rotation.set(hX, -0.06, -0.05);
     rightLeg.knee.rotation.set(kX, 0, 0);
+    rightLeg.foot.rotation.set(-(hX + kX), 0, 0.05);
+
     const lean = Math.sin(s * Math.PI) * 0.34;
     spine.rotation.set(lean, 0, 0);
     chest.rotation.set(lean * 0.5, 0, 0);
     neck.rotation.set(-lean * 0.5, 0, 0);
-    leftArm.shoulder.rotation.set(-0.42 + s * 0.3, 0, -0.18);
-    leftArm.elbow.rotation.set(-0.7 + s * 0.4, 0, 0);
-    rightArm.shoulder.rotation.set(-0.42 + s * 0.3, 0, 0.18);
-    rightArm.elbow.rotation.set(-0.7 + s * 0.4, 0, 0);
+    head.rotation.set(0, 0, 0);
+
+    const fromLShX = hasSeatedCurr ? seatedCurrBuf.leftArm.shoulder.x : -0.18;
+    const fromLShY = hasSeatedCurr ? seatedCurrBuf.leftArm.shoulder.y : 0;
+    const fromLShZ = hasSeatedCurr ? seatedCurrBuf.leftArm.shoulder.z : -0.18;
+    const fromLElX = hasSeatedCurr ? seatedCurrBuf.leftArm.elbow.x : -0.86;
+    const fromLElY = hasSeatedCurr ? seatedCurrBuf.leftArm.elbow.y : 0;
+    const fromLElZ = hasSeatedCurr ? seatedCurrBuf.leftArm.elbow.z : 0;
+    const fromLWrX = hasSeatedCurr ? seatedCurrBuf.leftArm.wrist.x : 0;
+    const fromLWrY = hasSeatedCurr ? seatedCurrBuf.leftArm.wrist.y : 0;
+    const fromLWrZ = hasSeatedCurr ? seatedCurrBuf.leftArm.wrist.z : 0;
+
+    const fromRShX = hasSeatedCurr ? seatedCurrBuf.rightArm.shoulder.x : -0.18;
+    const fromRShY = hasSeatedCurr ? seatedCurrBuf.rightArm.shoulder.y : 0;
+    const fromRShZ = hasSeatedCurr ? seatedCurrBuf.rightArm.shoulder.z : 0.18;
+    const fromRElX = hasSeatedCurr ? seatedCurrBuf.rightArm.elbow.x : -0.86;
+    const fromRElY = hasSeatedCurr ? seatedCurrBuf.rightArm.elbow.y : 0;
+    const fromRElZ = hasSeatedCurr ? seatedCurrBuf.rightArm.elbow.z : 0;
+    const fromRWrX = hasSeatedCurr ? seatedCurrBuf.rightArm.wrist.x : 0;
+    const fromRWrY = hasSeatedCurr ? seatedCurrBuf.rightArm.wrist.y : 0;
+    const fromRWrZ = hasSeatedCurr ? seatedCurrBuf.rightArm.wrist.z : 0;
+
+    leftArm.shoulder.rotation.set(
+      lerpValue(fromLShX, -0.42 + s * 0.3, armStandBlend),
+      lerpValue(fromLShY, 0, armStandBlend),
+      lerpValue(fromLShZ, -0.18, armStandBlend),
+    );
+    leftArm.elbow.rotation.set(
+      lerpValue(fromLElX, -0.7 + s * 0.4, armStandBlend),
+      lerpValue(fromLElY, 0, armStandBlend),
+      lerpValue(fromLElZ, 0, armStandBlend),
+    );
+    leftArm.wrist.rotation.set(
+      lerpValue(fromLWrX, 0, armStandBlend),
+      lerpValue(fromLWrY, 0, armStandBlend),
+      lerpValue(fromLWrZ, 0, armStandBlend),
+    );
+
+    rightArm.shoulder.rotation.set(
+      lerpValue(fromRShX, -0.42 + s * 0.3, armStandBlend),
+      lerpValue(fromRShY, 0, armStandBlend),
+      lerpValue(fromRShZ, 0.18, armStandBlend),
+    );
+    rightArm.elbow.rotation.set(
+      lerpValue(fromRElX, -0.7 + s * 0.4, armStandBlend),
+      lerpValue(fromRElY, 0, armStandBlend),
+      lerpValue(fromRElZ, 0, armStandBlend),
+    );
+    rightArm.wrist.rotation.set(
+      lerpValue(fromRWrX, 0, armStandBlend),
+      lerpValue(fromRWrY, 0, armStandBlend),
+      lerpValue(fromRWrZ, 0, armStandBlend),
+    );
+
+    leftArm.applyHandJoints(0.46, 0.05, 0.36, 0, 0);
+    rightArm.applyHandJoints(0.46, 0.05, 0.36, racketGroup.visible ? 1 : 0, 0);
+
+    if (p >= 0.99) hasSeatedCurr = false;
   };
 
   const setPoseReach = (progress: number, time = 0) => {
@@ -1678,6 +2154,7 @@ export function createArticulatedCharacter(
 
   const setRacketVisible = (visible: boolean) => {
     racketGroup.visible = visible;
+    rightArm.applyHandJoints(0.46, 0.05, 0.36, visible ? 1 : 0, 0);
   };
 
   // Initialize into grounded neutral stance immediately
@@ -1696,11 +2173,13 @@ export function createArticulatedCharacter(
     upperArmL: leftArm.upperArm,
     elbowL: leftArm.elbow,
     forearmL: leftArm.forearm,
+    wristL: leftArm.wrist,
     handL: leftArm.hand,
     shoulderR: rightArm.shoulder,
     upperArmR: rightArm.upperArm,
     elbowR: rightArm.elbow,
     forearmR: rightArm.forearm,
+    wristR: rightArm.wrist,
     handR: rightArm.hand,
     racketSocket,
     hipL: leftLeg.hip,
