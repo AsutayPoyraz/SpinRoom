@@ -6,13 +6,16 @@ import {
   introStateAt,
   postSelectStateAt,
   type CutscenePhase,
+  type IntroDialogueLine,
 } from '../game/cutsceneController';
-import { Subtitle } from './Subtitle';
+import { useActiveSubtitle } from './Subtitle';
 
 interface Props {
   mode?: 'intro' | 'post_select';
   onStart: () => void;
   onCue: (cue: 'line' | 'accent' | 'whoosh') => void;
+  onSpeakLine?: (line: IntroDialogueLine) => void;
+  onPhaseChange?: (phase: CutscenePhase, mode: 'intro' | 'post_select') => void;
   onFinish: () => void;
 }
 
@@ -23,14 +26,22 @@ const PHASE_LABELS: Partial<Record<CutscenePhase, string>> = {
   INTRO_MOVE_TO_TABLE: 'Masanın başına geçiliyor...',
 };
 
-export function IntroCutsceneOverlay({ mode = 'intro', onStart, onCue, onFinish }: Props) {
+export function IntroCutsceneOverlay({
+  mode = 'intro',
+  onStart,
+  onCue,
+  onSpeakLine,
+  onPhaseChange,
+  onFinish,
+}: Props) {
   const [started, setStarted] = useState(mode === 'post_select');
   const [phase, setPhase] = useState<CutscenePhase>(() =>
     mode === 'post_select' ? 'INTRO_STAND_AND_WALK' : 'INTRO_SEATING',
   );
   const [lineIdx, setLineIdx] = useState(-1);
-  const cb = useRef({ onCue, onFinish });
-  cb.current = { onCue, onFinish };
+  const activeSubtitle = useActiveSubtitle();
+  const cb = useRef({ onCue, onSpeakLine, onPhaseChange, onFinish });
+  cb.current = { onCue, onSpeakLine, onPhaseChange, onFinish };
 
   useEffect(() => {
     setStarted(mode === 'post_select');
@@ -55,6 +66,8 @@ export function IntroCutsceneOverlay({ mode = 'intro', onStart, onCue, onFinish 
     let t = 0;
     let last = performance.now();
     let key = '';
+    let prevPhase: CutscenePhase | null = null;
+    let prevLine = -1;
     const endAt = mode === 'post_select' ? POST_SELECT_END : INTRO_END;
     const id = window.setInterval(() => {
       const now = performance.now();
@@ -67,6 +80,10 @@ export function IntroCutsceneOverlay({ mode = 'intro', onStart, onCue, onFinish 
           setPhase(s.phase);
           setLineIdx(-1);
           cb.current.onCue('whoosh');
+          if (s.phase !== prevPhase) {
+            prevPhase = s.phase;
+            cb.current.onPhaseChange?.(s.phase, mode);
+          }
         }
         if (t >= endAt) cb.current.onFinish();
       } else {
@@ -76,8 +93,20 @@ export function IntroCutsceneOverlay({ mode = 'intro', onStart, onCue, onFinish 
           key = curKey;
           setPhase(s.phase);
           setLineIdx(s.line);
-          if (s.line >= 0) cb.current.onCue(s.line === 2 ? 'accent' : 'line');
-          else cb.current.onCue('whoosh');
+          if (s.phase !== prevPhase) {
+            prevPhase = s.phase;
+            cb.current.onPhaseChange?.(s.phase, mode);
+          }
+          if (s.line >= 0) {
+            cb.current.onCue(s.line === 2 ? 'accent' : 'line');
+            if (s.line !== prevLine && INTRO_LINES[s.line]) {
+              prevLine = s.line;
+              cb.current.onSpeakLine?.(INTRO_LINES[s.line]);
+            }
+          } else {
+            prevLine = -1;
+            cb.current.onCue('whoosh');
+          }
         }
         if (t >= endAt) cb.current.onFinish();
       }
@@ -85,18 +114,17 @@ export function IntroCutsceneOverlay({ mode = 'intro', onStart, onCue, onFinish 
     return () => window.clearInterval(id);
   }, [started, mode]);
 
-  const line = lineIdx >= 0 ? INTRO_LINES[lineIdx] : undefined;
   const bar = 'absolute inset-x-0 h-[10vh] bg-black transition-transform duration-1000';
   const out = phase === 'INTRO_MOVE_TO_TABLE';
   const hint = PHASE_LABELS[phase];
+  const hasSubtitle = Boolean(activeSubtitle) || lineIdx >= 0;
 
   return (
     <div className="absolute inset-0 z-30 text-white">
       <div className={`${bar} top-0 ${out ? '-translate-y-full' : ''}`} />
       <div className={`${bar} bottom-0 ${out ? 'translate-y-full' : ''}`} />
 
-      {line && <Subtitle speaker={line.name} text={line.text} bottom="12vh" />}
-      {!line && started && hint && (
+      {!hasSubtitle && started && hint && (
         <div className="absolute left-1/2 bottom-[12vh] -translate-x-1/2 px-4 py-1.5 rounded-full bg-black/55 border border-white/15 text-xs sm:text-sm font-semibold tracking-wide text-white/90">
           {hint}
         </div>

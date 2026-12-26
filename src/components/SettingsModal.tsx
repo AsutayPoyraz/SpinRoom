@@ -169,7 +169,7 @@ export function SettingsModal({
   return (
     <div
       data-ui-interactive="true"
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center px-4 pt-4 pb-20 sm:pb-24"
       style={{ background: 'rgba(10, 14, 20, 0.72)' }}
       role="dialog"
       aria-modal="true"
@@ -214,7 +214,7 @@ export function SettingsModal({
       />
 
       <div
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[82vh] flex flex-col rounded-2xl overflow-hidden"
         style={{
           background: 'rgba(22, 28, 36, 0.98)',
           border: '1px solid rgba(255, 255, 255, 0.18)',
@@ -889,7 +889,7 @@ export function SettingsModal({
                   [
                     ['ses_acik', 'Ses Efektleri'],
                     ['sesli_replik', 'Konuşma Sesi: Açık / Kapalı'],
-                    ['altyazi_acik', 'Sayı Sonrası Altyazılar'],
+                    ['altyazi_acik', 'Altyazılar (Diyalog & Tepkiler)'],
                     ['iki_fark_sarti', '2 Fark Kuralı (Deuce)'],
                   ] as const
                 ).map(([key, label]) => {

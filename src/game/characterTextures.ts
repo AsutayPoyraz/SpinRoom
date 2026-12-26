@@ -348,6 +348,80 @@ export function drawFaceCanvas(
   }
 }
 
+export interface ShirtTextureParams {
+  baseHex: string;
+  accentHex: string;
+  hasChestPanel: boolean;
+}
+
+/**
+ * Renders a smooth anti-aliased athletic jersey texture mapped to LatheGeometry UVs:
+ * - u = 0.0 and u = 1.0 correspond to front center (+Z)
+ * - u = 0.25 is +X side, u = 0.50 is back center (-Z), u = 0.75 is -X side
+ * - Canvas y = 0 (v = 1) is the collar/top; y = H (v = 0) is the bottom hem.
+ */
+export function drawShirtPatternCanvas(
+  canvas: HTMLCanvasElement,
+  params: ShirtTextureParams,
+): void {
+  const ctx = canvas.getContext('2d')!;
+  const W = canvas.width;
+  const H = canvas.height;
+  const base = hexToRgb(params.baseHex);
+  const accent = hexToRgb(params.accentHex);
+
+  ctx.fillStyle = shiftRgb(base, 0, 0, 0);
+  ctx.fillRect(0, 0, W, H);
+
+  if (!params.hasChestPanel) return;
+
+  // Draw crisp anti-aliased athletic raglan chest yoke wrapping seamlessly across u = 0 / 1
+  const drawYokeHalf = (originX: number, dir: 1 | -1) => {
+    ctx.beginPath();
+    ctx.moveTo(originX, 0);
+    ctx.lineTo(originX + dir * W * 0.23, 0);
+    // Smooth curve down over upper shoulder toward chest outer chevron
+    ctx.bezierCurveTo(
+      originX + dir * W * 0.22,
+      H * 0.22,
+      originX + dir * W * 0.19,
+      H * 0.42,
+      originX + dir * W * 0.11,
+      H * 0.49,
+    );
+    // Subtle athletic V-chevron dip at center chest
+    ctx.bezierCurveTo(
+      originX + dir * W * 0.055,
+      H * 0.535,
+      originX + dir * W * 0.02,
+      H * 0.555,
+      originX,
+      H * 0.555,
+    );
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  const yokeGrad = ctx.createLinearGradient(0, 0, 0, H * 0.56);
+  yokeGrad.addColorStop(0, shiftRgb(accent, 10, 8, 8));
+  yokeGrad.addColorStop(0.65, shiftRgb(accent, 0, 0, 0));
+  yokeGrad.addColorStop(1, shiftRgb(accent, -16, -12, -12));
+  ctx.fillStyle = yokeGrad;
+
+  // Left half of front (u = 0 -> 0.23) and right half of front (u = 1.0 -> 0.77)
+  drawYokeHalf(0, 1);
+  drawYokeHalf(W, -1);
+
+  // Subtle curved upper-back shoulder yoke connecting cleanly between side seams
+  ctx.beginPath();
+  ctx.moveTo(W * 0.21, 0);
+  ctx.lineTo(W * 0.79, 0);
+  ctx.lineTo(W * 0.79, H * 0.22);
+  ctx.bezierCurveTo(W * 0.66, H * 0.30, W * 0.34, H * 0.30, W * 0.21, H * 0.22);
+  ctx.closePath();
+  ctx.fill();
+}
+
 /** Creates an athletic jersey fabric weave bump + roughness pair (512x512). */
 export function createFabricWeaveTextures(maxAniso: number): {
   bump: THREE.CanvasTexture;

@@ -21,6 +21,7 @@ import {
 import { fetchAsset, optionalAssetExists, reportAssetError } from './assetErrors';
 import type { CustomSfxKey, CustomVoiceMeta, SpeechMode } from './types';
 import { OPPONENT_EXTRA_LINES } from './data';
+import { resolveFolderClipSubtitle } from './speechLines';
 
 export interface VoiceOptionInfo {
   uri: string;
@@ -49,6 +50,9 @@ const VOICE_PROFILES: Record<string, { pitch: number; rate: number; volume: numb
   can: { pitch: 1.22, rate: 1.14, volume: 0.95, voiceSlot: 0 },
   deniz: { pitch: 1.0, rate: 0.96, volume: 0.88, voiceSlot: 1 },
   kerem: { pitch: 0.74, rate: 0.88, volume: 1.0, voiceSlot: 2 },
+  player: { pitch: 1.04, rate: 1.02, volume: 0.92, voiceSlot: 3 },
+  spiker: { pitch: 0.95, rate: 1.03, volume: 0.9, voiceSlot: 1 },
+  turnuva: { pitch: 0.96, rate: 1.0, volume: 0.92, voiceSlot: 1 },
 };
 
 const NATURAL_VOICE_KEYWORDS = ['natural', 'neural', 'online', 'google', 'microsoft', 'emel', 'ahmet'];
@@ -523,6 +527,7 @@ export class TableTennisAudio {
     if (!src) return false;
     this.activeBufferSource = src;
     callbacks.onStart?.();
+    callbacks.onDuration?.(buf.duration);
     let finished = false;
     const finish = () => {
       if (finished) return;
@@ -955,6 +960,21 @@ export class TableTennisAudio {
     }
   }
 
+  public speakText(
+    speakerId: string,
+    text: string,
+    callbacks: SpeechCallbacks = {},
+    forceSpeak = false,
+  ): { mode: 'tts' | 'subtitle_only' | 'none'; text: string } {
+    if (!forceSpeak && (!this.voiceEnabled || this.speechMode !== 'auto_tts')) {
+      callbacks.onEnd?.();
+      return { mode: this.speechMode === 'subtitle_only' ? 'subtitle_only' : 'none', text };
+    }
+    this.stopSpeech();
+    const ttsMode = this.playTtsLine(speakerId, text, callbacks);
+    return { mode: ttsMode, text };
+  }
+
   /**
    * Speaks opponent reaction line honoring the 3-mode selector (`konusma_modu`)
    * and returns the active playback mode + matched subtitle text!
@@ -1000,10 +1020,12 @@ export class TableTennisAudio {
                 return;
               }
               const folderPool = this.folderVoiceBuffers.get(opponentId);
-              callbacks.onText?.(fallbackText);
               if (folderPool && folderPool.length > 0 && this.ctx) {
-                callbacks.onText?.('');
-                if (this.pickAndPlayPool(opponentId, folderPool, callbacks)) return;
+                const played = this.pickAndPlayPool(opponentId, folderPool, callbacks);
+                if (played) {
+                  callbacks.onText?.(resolveFolderClipSubtitle(opponentId, played.index, fallbackText));
+                  return;
+                }
               }
               callbacks.onText?.(fallbackText);
               if (forceSpeak || this.speechMode !== 'uploaded_only') {
@@ -1022,8 +1044,13 @@ export class TableTennisAudio {
     if (folderPool && folderPool.length > 0) {
       this.unlock();
       if (this.ctx) {
-        const src = this.pickAndPlayPool(opponentId, folderPool, callbacks);
-        if (src) return { mode: 'folder', text: '' }; // klip metni bilinmiyor
+        const played = this.pickAndPlayPool(opponentId, folderPool, callbacks);
+        if (played) {
+          return {
+            mode: 'folder',
+            text: resolveFolderClipSubtitle(opponentId, played.index, fallbackText),
+          };
+        }
       }
     }
 
@@ -1042,7 +1069,7 @@ export class TableTennisAudio {
     opponentId: string,
     pool: AudioBuffer[],
     callbacks: SpeechCallbacks,
-  ): AudioBufferSourceNode | null {
+  ): { src: AudioBufferSourceNode; index: number } | null {
     const key = `pool_${opponentId}`;
     const prev = this.lastVoiceIdx.get(key) ?? -1;
     let idx = Math.floor(Math.random() * pool.length);
@@ -1055,6 +1082,7 @@ export class TableTennisAudio {
 
     this.activeBufferSource = src;
     callbacks.onStart?.();
+    callbacks.onDuration?.(buf.duration);
     let finished = false;
     const finish = () => {
       if (finished) return;
@@ -1066,7 +1094,7 @@ export class TableTennisAudio {
     };
     src.onended = finish;
     this.scheduleSpeechTimer(finish, Math.max(1500, buf.duration * 1000 + 300));
-    return src;
+    return { src, index: idx };
   }
 
   public testVoice(

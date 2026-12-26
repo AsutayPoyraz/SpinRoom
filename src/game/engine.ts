@@ -67,7 +67,24 @@ import {
   type ReplayHudSnapshot,
 } from './replayBuffer';
 import { startCanvasWebmRecording, type ReplayRecorderHandle } from './replayRecorder';
-import { CutsceneStage } from './cutsceneController';
+import {
+  CutsceneStage,
+  type CutscenePhase,
+  type IntroDialogueLine,
+} from './cutsceneController';
+import {
+  EVENT_CALLOUTS,
+  FREE_ROAM_ENTER_LINE,
+  FREE_ROAM_INTERACTABLE_LINES,
+  OPPONENT_SELECT_REACTIONS,
+  POST_SELECT_DRAWER_LINES,
+  POST_SELECT_TABLE_LINES,
+  POST_SELECT_WALK_LINES,
+  TRICK_SHOT_LINES,
+  describeSpinRequirement,
+  pickRandomLine,
+} from './speechLines';
+import { subtitleManager, type SubtitlePriority } from './subtitleManager';
 import type { InteractableId, InteractablePoint } from './colliders';
 import {
   applyFreeRoamLook,
@@ -330,8 +347,14 @@ export class TableTennisEngine {
   private lastLineIndex = new Map<string, number>();
   private hasSpokenThisPoint = false;
   private subtitle: SubtitleState | null = null;
-  private subtitleTimer = 0;
   private opponentTalking = false;
+  private serveHadReceiverHit = false;
+  private maxPlayerDeficit = 0;
+  private maxOppDeficit = 0;
+  private comebackPlayerAnnounced = false;
+  private comebackOppAnnounced = false;
+  private deuceAnnounced = false;
+  private unsubscribeSubtitles: (() => void) | null = null;
 
   // Player paddle / input state
   private pointerNDC = new THREE.Vector2(0.38, 0.64);
@@ -469,6 +492,12 @@ export class TableTennisEngine {
     this.audio.setVoiceEnabled(initialSettings.sesli_replik);
     this.audio.setSpeechMode(initialSettings.konusma_modu);
     this.audio.setPreferredVoiceURI(initialSettings.secili_ses_uri || '');
+    subtitleManager.setEnabled(initialSettings.altyazi_acik);
+    this.unsubscribeSubtitles = subtitleManager.subscribe(() => {
+      const snap = subtitleManager.getSnapshot();
+      this.subtitle = snap ? { speaker: snap.speakerName, text: snap.text, active: true } : null;
+      this.emitHud();
+    });
 
     // Detect software WebGL (SwiftShader / llvmpipe / WARP)
     this.isSoftwareGl = (() => {
@@ -1246,12 +1275,12 @@ export class TableTennisEngine {
     this.keysHeld.delete(e.code);
   };
 
-  private clearDialogueAndTimers(emit = false): void {
+  private clearDialogueAndTimers(emit = false, reason = 'clear'): void {
     this.audio.stopSpeech();
     this.opponentTalking = false;
-    const hadSub = this.subtitle !== null;
+    const hadSub = this.subtitle !== null || subtitleManager.getSnapshot() !== null;
+    subtitleManager.clear(reason);
     this.subtitle = null;
-    this.subtitleTimer = 0;
     if (emit && hadSub) {
       this.emitHud();
     }
@@ -1409,6 +1438,14 @@ export class TableTennisEngine {
     this.setMode('playing');
     this.syncCharacterVisibility();
     this.emitTrickShotHud();
+    const spinHint = describeSpinRequirement(lvl.requiredSpin, SPIN_REQ_LABELS[lvl.requiredSpin]);
+    this.speakEventLine(
+      'spiker',
+      'Spiker',
+      spinHint ? `${lvl.title}: ${spinHint}` : `${lvl.title}: ${lvl.hint}`,
+      'normal',
+      `trickshot:start:${lvl.id}`,
+    );
   }
 
   public retryTrickShot(): void {
@@ -1418,6 +1455,7 @@ export class TableTennisEngine {
 
   public stopTrickShot(): void {
     if (!this.trickShotActive) return;
+    this.clearDialogueAndTimers(false, 'trickshot_stop');
     this.trickShotActive = false;
     this.trickShotLevel = null;
     this.trickShotBallInFlight = false;
@@ -1592,6 +1630,7 @@ export class TableTennisEngine {
         this.trickShotFeedback = 'Bardak Devrildi!';
         this.trickShotFeedbackTimer = 1.1;
         this.emitTrickShotHud();
+        this.speakEventLine('spiker', 'Spiker', pickRandomLine(TRICK_SHOT_LINES.cupHit).text, 'low', 'trickshot:cup', 1800);
       }
       if (chk.hitRing) {
         this.audio.playRingPass();
@@ -1599,11 +1638,17 @@ export class TableTennisEngine {
         this.trickShotFeedback = 'Halkadan Geçti!';
         this.trickShotFeedbackTimer = 1.1;
         this.emitTrickShotHud();
+        this.speakEventLine('spiker', 'Spiker', pickRandomLine(TRICK_SHOT_LINES.ringHit).text, 'low', 'trickshot:ring', 1800);
       }
       if (chk.spinRejected && !this.trickShotFeedback) {
-        this.trickShotFeedback = `Gerekli: ${SPIN_REQ_LABELS[this.trickShotLevel!.requiredSpin]}`;
+        const reqLabel = SPIN_REQ_LABELS[this.trickShotLevel!.requiredSpin];
+        this.trickShotFeedback = `Gerekli: ${reqLabel}`;
         this.trickShotFeedbackTimer = 1.4;
         this.emitTrickShotHud();
+        const spinHint = describeSpinRequirement(this.trickShotLevel!.requiredSpin, reqLabel);
+        if (spinHint) {
+          this.speakEventLine('spiker', 'Spiker', spinHint, 'normal', 'trickshot:spin', 2500);
+        }
       }
 
       if (chk.allCleared) {
@@ -1649,9 +1694,11 @@ export class TableTennisEngine {
         });
         if (ach.newlyUnlocked.length > 0) this.refreshTrophyShelf();
         this.audio.playMatchEndFanfare(true);
+        this.speakEventLine('spiker', 'Spiker', pickRandomLine(TRICK_SHOT_LINES.win).text, 'high', 'trickshot:win');
       } else if (this.trickShotBallsUsed >= this.trickShotLevel.ballLimit) {
         this.trickShotStatus = 'failed';
         this.audio.playMatchEndFanfare(false);
+        this.speakEventLine('spiker', 'Spiker', pickRandomLine(TRICK_SHOT_LINES.fail).text, 'high', 'trickshot:fail');
       }
       this.emitTrickShotHud();
     }
@@ -1989,7 +2036,7 @@ export class TableTennisEngine {
       if (this.currentArena !== 'living_room') {
         this.setArena('living_room');
       }
-      this.clearDialogueAndTimers(false);
+      this.clearDialogueAndTimers(false, 'enter_freeroam');
       this.hasSpokenThisPoint = false;
       this.freeRoam = createInitialFreeRoamState();
       this.freeRoamLastNearestId = this.freeRoam.nearest?.id ?? null;
@@ -1998,6 +2045,7 @@ export class TableTennisEngine {
       this.camera.rotation.set(this.freeRoam.pitch, this.freeRoam.yaw, 0);
       this.transitionFlowState('FREE_ROAM', 'enter_freeroam');
       this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, this.freeRoamPointerLocked);
+      this.speakEventLine('spiker', 'Spiker', FREE_ROAM_ENTER_LINE, 'normal', 'freeroam:enter', 15000);
     }
 
     if (next === 'title') {
@@ -2094,6 +2142,7 @@ export class TableTennisEngine {
   }
 
   public endIntro(): void {
+    this.clearDialogueAndTimers(false, 'end_intro');
     this.stage.endIntro();
     this.ballMesh.visible = this.mode !== 'editor';
     this.ballShadow.visible = this.mode !== 'editor';
@@ -2102,6 +2151,7 @@ export class TableTennisEngine {
 
   public startPostSelectCutscene(): boolean {
     if (this.currentArena !== 'living_room') return false;
+    this.clearDialogueAndTimers(false, 'post_select_start');
     this.stage.startPostSelect(this.selectedOpponent.id);
     this.ballMesh.visible = false;
     this.ballShadow.visible = false;
@@ -2111,6 +2161,7 @@ export class TableTennisEngine {
   }
 
   public skipPostSelectCutscene(): void {
+    this.clearDialogueAndTimers(false, 'skip_post_select');
     if (this.stage.isPostSelectRunning) {
       this.stage.endIntro();
     }
@@ -2120,11 +2171,36 @@ export class TableTennisEngine {
   }
 
   private finishPostSelectToMatch(): void {
+    this.clearDialogueAndTimers(false, 'finish_post_select');
     this.stage.endIntro();
     if (this.mode !== 'playing') {
       this.setMode('playing');
     }
     this.callbacks.onPostSelectDone?.();
+  }
+
+  public playCutsceneLine(line: IntroDialogueLine): void {
+    this.speakEventLine(line.who, line.name, line.text, 'high', `intro:line:${line.who}`);
+  }
+
+  public playCutscenePhaseLine(phase: CutscenePhase, cutsceneMode: 'intro' | 'post_select'): void {
+    if (cutsceneMode !== 'post_select') return;
+    const opp = this.selectedOpponent;
+    if (phase === 'INTRO_STAND_AND_WALK') {
+      this.speakEventLine(opp.id, opp.ad, POST_SELECT_WALK_LINES[opp.id], 'high', 'post_select:walk');
+    } else if (phase === 'INTRO_DRAWER_GRAB') {
+      const pick = pickRandomLine(POST_SELECT_DRAWER_LINES);
+      this.speakEventLine('player', 'Sen', pick.text, 'high', 'post_select:drawer');
+    } else if (phase === 'INTRO_MOVE_TO_TABLE') {
+      this.speakEventLine(opp.id, opp.ad, POST_SELECT_TABLE_LINES[opp.id], 'high', 'post_select:table');
+    }
+  }
+
+  public announceOpponentSelected(opp: OpponentProfile): void {
+    this.speakOpponentLineUnified(opp, 'select', OPPONENT_SELECT_REACTIONS[opp.id], {
+      priority: 'high',
+      source: `select:${opp.id}`,
+    });
   }
 
   public playCue(cue: 'line' | 'accent' | 'whoosh'): void {
@@ -2453,6 +2529,7 @@ export class TableTennisEngine {
     this.audio.setVoiceEnabled(settings.sesli_replik);
     this.audio.setSpeechMode(settings.konusma_modu);
     this.audio.setPreferredVoiceURI(settings.secili_ses_uri || '');
+    subtitleManager.setEnabled(settings.altyazi_acik);
     if (settings.kamera_sarsintisi === false) {
       this.shakeTrauma = 0;
     }
@@ -2524,14 +2601,13 @@ export class TableTennisEngine {
 
   public testOpponentVoice(): 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none' {
     const opp = this.selectedOpponent;
-    this.opponentTalking = true;
-    return this.audio.testVoice(opp.id, opp.ad, {
-      onStart: () => {
-        this.opponentTalking = true;
-      },
-      onEnd: () => {
-        this.opponentTalking = false;
-      },
+    const line = OPPONENT_EXTRA_LINES[opp.id]?.selam ?? `Merhaba! Ben ${opp.ad}.`;
+    const force = this.settings.konusma_modu === 'auto_tts';
+    this.audio.unlock();
+    return this.speakOpponentLineUnified(opp, 'test', [line], {
+      priority: 'high',
+      source: `test:${opp.id}`,
+      forceSpeak: force,
     });
   }
 
@@ -2584,14 +2660,38 @@ export class TableTennisEngine {
     opponentId: 'can' | 'deniz' | 'kerem',
     clipId: string,
   ): Promise<boolean> {
-    return this.audio.previewVoiceClip(opponentId, clipId, {
+    const meta = this.audio.getVoiceClipsMeta(opponentId).find((c) => c.id === clipId);
+    const oppName = OPPONENTS.find((o) => o.id === opponentId)?.ad ?? opponentId;
+    const cleanName = meta?.fileName
+      ?.replace(/\.(mp3|wav|ogg|m4a)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    const text = meta?.subtitle?.trim() || cleanName || 'Özel replik';
+    const subId = subtitleManager.show({
+      speakerId: opponentId,
+      speakerName: oppName,
+      text,
+      priority: 'high',
+      source: `preview:${clipId}`,
+      durationMs: meta?.duration ? Math.max(1600, meta.duration * 1000 + 450) : undefined,
+    });
+    const ok = await this.audio.previewVoiceClip(opponentId, clipId, {
       onStart: () => {
         this.opponentTalking = true;
+        subtitleManager.markVoiceStarted(subId, meta?.duration);
+      },
+      onDuration: (seconds) => {
+        subtitleManager.markVoiceStarted(subId, seconds);
       },
       onEnd: () => {
         this.opponentTalking = false;
+        subtitleManager.markVoiceEnded(subId);
       },
     });
+    if (!ok) {
+      subtitleManager.clear('preview_failed');
+    }
+    return ok;
   }
 
   public async updateVoiceClipSubtitle(
@@ -2635,8 +2735,14 @@ export class TableTennisEngine {
     this.onlineRewardPending = false;
     this.onlineRewardRejectedMsg = null;
     this.lastCoinReward = null;
-    this.clearDialogueAndTimers(false);
+    this.clearDialogueAndTimers(false, 'reset_match');
     this.hasSpokenThisPoint = false;
+    this.serveHadReceiverHit = false;
+    this.maxPlayerDeficit = 0;
+    this.maxOppDeficit = 0;
+    this.comebackPlayerAnnounced = false;
+    this.comebackOppAnnounced = false;
+    this.deuceAnnounced = false;
     this.playerScore = 0;
     this.opponentScore = 0;
     this.playerSets = 0;
@@ -2690,6 +2796,16 @@ export class TableTennisEngine {
     this.placeBallForServe();
     this.transitionFlowState('WAIT_SERVE', 'reset_match');
     this.emitHud();
+    if (!this.onlineRole && !this.trickShotActive && this.mode === 'playing') {
+      const greeting = OPPONENT_EXTRA_LINES[this.selectedOpponent.id]?.selam;
+      if (greeting) {
+        this.speakOpponentLineUnified(this.selectedOpponent, 'selam', [greeting], {
+          priority: 'normal',
+          source: 'match:start',
+          cooldownMs: 3500,
+        });
+      }
+    }
   }
 
   private clearVisualEffects(): void {
@@ -2749,11 +2865,14 @@ export class TableTennisEngine {
     this.placeBallForServe();
     this.transitionFlowState('WAIT_SERVE', 'serve_let_replay');
     this.emitHud();
+    const letPick = pickRandomLine(EVENT_CALLOUTS.letServe);
+    this.speakEventLine('spiker', 'Spiker', letPick.text, 'normal', 'event:let', 2500);
   }
 
   private serveBall(who: Side): void {
-    this.clearDialogueAndTimers(false);
+    this.clearDialogueAndTimers(false, 'serve_start');
     this.hasSpokenThisPoint = false;
+    this.serveHadReceiverHit = false;
     this.rallyStallTimer = 0;
     this.matchPhase = 'ralli';
     this.rallyCount = 0;
@@ -2850,6 +2969,7 @@ export class TableTennisEngine {
   }
 
   private performPlayerHit(isActiveSwing: boolean, timing?: TimingQuality): void {
+    this.serveHadReceiverHit = true;
     this.lastHitter = 'player';
     this.lastBounceSide = null;
     this.oppBounceCount = 0;
@@ -2983,6 +3103,10 @@ export class TableTennisEngine {
 
     this.planOpponentReturn();
     this.emitHud();
+    if (!this.trickShotActive && !this.onlineRole && (this.shotSpeed.kmh >= 85 || timing === 'Kusursuz')) {
+      const smashPick = pickRandomLine(EVENT_CALLOUTS.smashPlayer);
+      this.speakEventLine('spiker', 'Spiker', smashPick.text, 'low', 'event:smash', 7000);
+    }
   }
 
   private planOpponentReturn(): void {
@@ -2994,6 +3118,7 @@ export class TableTennisEngine {
   }
 
   private performOpponentHit(): void {
+    this.serveHadReceiverHit = true;
     this.lastHitter = 'opponent';
     this.lastBounceSide = null;
     this.oppBounceCount = 0;
@@ -3045,6 +3170,7 @@ export class TableTennisEngine {
     ) {
       return;
     }
+    const wasUnreturnedServe = this.isServeFlight && !this.serveHadReceiverHit;
     this.isServeFlight = false;
     this.serveOwnBounceCount = 0;
     this.serveGrazedNet = false;
@@ -3066,6 +3192,13 @@ export class TableTennisEngine {
       this.pointMessage = reason
         ? `${reason} · ${this.selectedOpponent.ad} sayı aldı`
         : `${this.selectedOpponent.ad} sayı aldı`;
+    }
+
+    if (this.opponentScore > this.playerScore) {
+      this.maxPlayerDeficit = Math.max(this.maxPlayerDeficit, this.opponentScore - this.playerScore);
+    }
+    if (this.playerScore > this.opponentScore) {
+      this.maxOppDeficit = Math.max(this.maxOppDeficit, this.playerScore - this.opponentScore);
     }
 
     this.audio.playPointChime(pointWinner === 'player');
@@ -3115,13 +3248,13 @@ export class TableTennisEngine {
         this.winner = seriesWinner;
         this.matchPhase = 'bitti';
         this.sendOnlineSnapshot(true);
-        this.clearDialogueAndTimers(false);
+        this.clearDialogueAndTimers(false, 'match_over');
         this.audio.playMatchEndFanfare(seriesWinner === 'player');
         this.transitionFlowState('MATCH_OVER', `${seriesWinner}_won_match`);
         const extra = OPPONENT_EXTRA_LINES[this.selectedOpponent.id];
         if (extra) {
           const lost = seriesWinner === 'player';
-          this.sayOpponentLine(lost ? 'mac_yenilgi' : 'mac_zafer', lost ? extra.mac_yenilgi : extra.mac_zafer);
+          this.sayOpponentLine(lost ? 'mac_yenilgi' : 'mac_zafer', lost ? extra.mac_yenilgi : extra.mac_zafer, 'high');
         }
         if (!this.onlineRole && !this.trickShotActive) {
           this.replayBuffer.captureClip('match_point', this.rallyPeakKmh, this.rallyCount);
@@ -3141,6 +3274,11 @@ export class TableTennisEngine {
       this.setMessageTimer = 2.8;
       this.playerScore = 0;
       this.opponentScore = 0;
+      this.maxPlayerDeficit = 0;
+      this.maxOppDeficit = 0;
+      this.comebackPlayerAnnounced = false;
+      this.comebackOppAnnounced = false;
+      this.deuceAnnounced = false;
       this.initialServer = nextSetInitialServer(this.initialServer);
       this.server = this.initialServer;
       this.oppPos.set(0, 0, OPPONENT_SAFE_BACK_Z);
@@ -3153,6 +3291,8 @@ export class TableTennisEngine {
       this.clearVisualEffects();
       this.placeBallForServe();
       this.transitionFlowState('WAIT_SERVE', `next_set_${finishedSetNo + 1}`);
+      const setPool = setWinner === 'player' ? EVENT_CALLOUTS.setWonPlayer : EVENT_CALLOUTS.setWonOpponent;
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(setPool).text, 'high', 'event:set_end');
       this.emitHud();
       return;
     }
@@ -3178,6 +3318,64 @@ export class TableTennisEngine {
     this.pickupWalkTimer = 0;
     this.oppBendTimer = 0;
     this.transitionFlowState('POINT_END', `${pointWinner}_scored`);
+
+    const twoPt = effectiveTwoPointLead(this.settings.kural_modu, this.settings.iki_fark_sarti);
+    const neededSets = setsToWin(this.settings.mac_formati);
+    const pMatchPt =
+      this.playerSets + 1 >= neededSets &&
+      checkMatchWinner({
+        playerScore: this.playerScore + 1,
+        opponentScore: this.opponentScore,
+        targetScore: this.targetScore,
+        twoPointLead: twoPt,
+      }) === 'player';
+    const oMatchPt =
+      this.opponentSets + 1 >= neededSets &&
+      checkMatchWinner({
+        playerScore: this.playerScore,
+        opponentScore: this.opponentScore + 1,
+        targetScore: this.targetScore,
+        twoPointLead: twoPt,
+      }) === 'opponent';
+    const deuceNow = isDeuceScore(this.playerScore, this.opponentScore, this.targetScore);
+    const justEnteredDeuce = deuceNow && !this.deuceAnnounced;
+    if (justEnteredDeuce) this.deuceAnnounced = true;
+
+    let comebackPool: readonly string[] | null = null;
+    if (
+      pointWinner === 'player' &&
+      !this.comebackPlayerAnnounced &&
+      this.maxPlayerDeficit >= 3 &&
+      this.playerScore >= this.opponentScore
+    ) {
+      this.comebackPlayerAnnounced = true;
+      comebackPool = EVENT_CALLOUTS.comebackPlayer;
+    } else if (
+      pointWinner === 'opponent' &&
+      !this.comebackOppAnnounced &&
+      this.maxOppDeficit >= 3 &&
+      this.opponentScore >= this.playerScore
+    ) {
+      this.comebackOppAnnounced = true;
+      comebackPool = EVENT_CALLOUTS.comebackOpponent;
+    }
+
+    if (reason === 'Çapraz servis hatası') {
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(EVENT_CALLOUTS.diagonalFault).text, 'normal', 'event:fault');
+    } else if (reason === 'Servis hatası') {
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(EVENT_CALLOUTS.serveFault).text, 'normal', 'event:fault');
+    } else if (pMatchPt) {
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(EVENT_CALLOUTS.matchPointPlayer).text, 'high', 'event:match_point', 12000);
+    } else if (oMatchPt) {
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(EVENT_CALLOUTS.matchPointOpponent).text, 'high', 'event:match_point', 12000);
+    } else if (comebackPool) {
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(comebackPool).text, 'high', 'event:comeback');
+    } else if (justEnteredDeuce) {
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(EVENT_CALLOUTS.deuce).text, 'high', 'event:deuce');
+    } else if (wasUnreturnedServe && !reason) {
+      const acePool = pointWinner === 'player' ? EVENT_CALLOUTS.acePlayer : EVENT_CALLOUTS.aceOpponent;
+      this.speakEventLine('spiker', 'Spiker', pickRandomLine(acePool).text, 'normal', 'event:ace', 5000);
+    }
 
     if (!this.onlineRole && !this.trickShotActive) {
       const autoReason = shouldAutoTriggerReplay(this.rallyPeakKmh, this.rallyCount, false);
@@ -3220,42 +3418,127 @@ export class TableTennisEngine {
     }
   }
 
-  private sayOpponentLine(category: string, pool: string[]): void {
-    const opp = this.selectedOpponent;
-    const key = `${opp.id}:${category}`;
+  private sayOpponentLine(category: string, pool: string[], priority: SubtitlePriority = 'normal'): void {
+    this.speakOpponentLineUnified(this.selectedOpponent, category, pool, {
+      priority,
+      source: `opp:${this.selectedOpponent.id}:${category}`,
+    });
+  }
+
+  private speakOpponentLineUnified(
+    opponent: OpponentProfile,
+    category: string,
+    pool: readonly string[],
+    options?: {
+      priority?: SubtitlePriority;
+      source?: string;
+      cooldownMs?: number;
+      forceSpeak?: boolean;
+      speak?: boolean;
+    },
+  ): 'custom' | 'folder' | 'tts' | 'subtitle_only' | 'none' {
+    if (pool.length === 0) return 'none';
+    const key = `${opponent.id}:${category}`;
     const idx = pickNonRepeatingIndex(pool.length, this.lastLineIndex.get(key) ?? -1);
     this.lastLineIndex.set(key, idx);
+    const fallbackText = pool[idx];
 
-    let clipSeconds = 0;
-    const show = (text: string) => {
-      if (!this.settings.altyazi_acik || !text) {
-        this.subtitle = null;
-      } else {
-        this.subtitle = { speaker: opp.ad, text, active: true };
-        this.subtitleTimer = clipSeconds
-          ? clipSeconds + 0.4
-          : Math.min(PHASE_TIMEOUTS.SUBTITLE_MAX_SEC, Math.max(2.6, text.length * 0.085 + 1.1));
-      }
-      this.emitHud();
-    };
+    const subId = subtitleManager.show(
+      {
+        speakerId: opponent.id,
+        speakerName: opponent.ad,
+        text: fallbackText,
+        priority: options?.priority ?? 'normal',
+        source: options?.source,
+      },
+      options?.cooldownMs ? { cooldownMs: options.cooldownMs } : undefined,
+    );
 
-    const spoken = this.audio.speakOpponentLine(opp.id, pool[idx], {
-      onStart: () => {
-        this.opponentTalking = true;
+    if (subtitleManager.isEnabled() && subId === null) {
+      return 'none';
+    }
+
+    if (options?.speak === false) {
+      return 'subtitle_only';
+    }
+
+    const spoken = this.audio.speakOpponentLine(
+      opponent.id,
+      fallbackText,
+      {
+        onStart: () => {
+          this.opponentTalking = true;
+          subtitleManager.markVoiceStarted(subId);
+        },
+        onDuration: (seconds) => {
+          subtitleManager.markVoiceStarted(subId, seconds);
+        },
+        onText: (actualText) => {
+          subtitleManager.updateText(subId, actualText);
+        },
+        onEnd: () => {
+          this.opponentTalking = false;
+          subtitleManager.markVoiceEnded(subId);
+        },
       },
-      onEnd: () => {
-        this.opponentTalking = false;
-      },
-      onText: show,
-      onDuration: (seconds) => {
-        clipSeconds = seconds;
-        if (this.subtitle) this.subtitleTimer = seconds + 0.4;
-      },
-    });
-    show(spoken.text);
+      Boolean(options?.forceSpeak),
+    );
+
+    if (spoken.text && spoken.text !== fallbackText) {
+      subtitleManager.updateText(subId, spoken.text);
+    }
     if (spoken.mode === 'none' || spoken.mode === 'subtitle_only') {
       this.opponentTalking = false;
     }
+    return spoken.mode;
+  }
+
+  public speakEventLine(
+    speakerId: string,
+    speakerName: string,
+    text: string,
+    priority: SubtitlePriority = 'normal',
+    source?: string,
+    cooldownMs?: number,
+    options?: { speak?: boolean; forceSpeak?: boolean; durationMs?: number },
+  ): void {
+    const clean = text.trim();
+    if (!clean) return;
+    const subId = subtitleManager.show(
+      {
+        speakerId,
+        speakerName,
+        text: clean,
+        priority,
+        source,
+        durationMs: options?.durationMs,
+      },
+      cooldownMs ? { cooldownMs } : undefined,
+    );
+    if (subtitleManager.isEnabled() && subId === null) {
+      return;
+    }
+    if (options?.speak === false) {
+      return;
+    }
+    this.audio.speakText(
+      speakerId,
+      clean,
+      {
+        onStart: () => {
+          if (speakerId === this.selectedOpponent.id) this.opponentTalking = true;
+          subtitleManager.markVoiceStarted(subId);
+        },
+        onDuration: (seconds) => {
+          subtitleManager.markVoiceStarted(subId, seconds);
+        },
+        onEnd: () => {
+          if (speakerId === this.selectedOpponent.id) this.opponentTalking = false;
+          subtitleManager.markVoiceEnded(subId);
+        },
+      },
+      Boolean(options?.forceSpeak),
+    );
   }
 
   private spawnBurst(x: number, y: number, z: number, count: number): void {
@@ -3513,15 +3796,6 @@ export class TableTennisEngine {
     }
     this.simTime += dt;
 
-    // Update subtitle countdown
-    if (this.subtitle && this.subtitleTimer > 0 && this.mode !== 'paused') {
-      this.subtitleTimer -= dt;
-      if (this.subtitleTimer <= 0) {
-        this.subtitle = null;
-        this.emitHud();
-      }
-    }
-
     // Subtle dust motes drift
     this.room.dustPoints.position.y = Math.sin(this.simTime * 0.45) * 0.06;
 
@@ -3614,6 +3888,13 @@ export class TableTennisEngine {
       if (nextId !== this.freeRoamLastNearestId) {
         this.freeRoamLastNearestId = nextId;
         this.callbacks.onFreeRoamUpdate?.(this.freeRoam.nearest, this.freeRoamPointerLocked);
+        if (nextId) {
+          const pool = FREE_ROAM_INTERACTABLE_LINES[nextId];
+          if (pool && pool.length > 0) {
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            this.speakEventLine(pick.speakerId, pick.speakerName, pick.text, 'low', `freeroam:near:${nextId}`, 8000);
+          }
+        }
       }
       this.stage.poseSeatedLounge(dt, this.simTime);
     } else if (this.replayActive) {
@@ -4840,7 +5121,9 @@ export class TableTennisEngine {
     this.stage.dispose();
     this.disposed = true;
     this.cancelScheduledFrame();
-    this.clearDialogueAndTimers(false);
+    this.unsubscribeSubtitles?.();
+    this.unsubscribeSubtitles = null;
+    this.clearDialogueAndTimers(false, 'dispose');
     this.resizeObserver.disconnect();
     this.unbindEvents();
     this.audio.dispose();

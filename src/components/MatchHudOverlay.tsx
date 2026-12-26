@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Download, Film, HelpCircle, Maximize2, Minimize2, Mic, Pause,
   Camera, RotateCcw, SkipForward, Smartphone, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { MatchStatsPanel } from './MatchStatsPanel';
-import { Subtitle } from './Subtitle';
+import { useActiveSubtitle } from './Subtitle';
 import {
   ONLINE_EMOTES,
   type EmoteSlot,
@@ -135,6 +135,7 @@ export function MatchHudOverlay({
   voiceState,
   onVoiceTransmit,
 }: MatchHudOverlayProps) {
+  const activeSubtitle = useActiveSubtitle();
   const [showHelp, setShowHelp] = useState(false);
   const [hideRotateHint, setHideRotateHint] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState<boolean>(() =>
@@ -553,7 +554,7 @@ export function MatchHudOverlay({
         !isSpectator &&
         hud.faz === 'servis' &&
         hud.servis_kimde === 'player' &&
-        !hud.altyazi?.active && (
+        !activeSubtitle && (
           <button
             type="button"
             tabIndex={-1}
@@ -571,9 +572,6 @@ export function MatchHudOverlay({
             Servis için Tık / Space
           </button>
         )}
-
-      {/* Post-Point Speaker Subtitle Bar (Responsive wrap, zero horizontal overflow) */}
-      {hud.altyazi?.active && <Subtitle speaker={hud.altyazi.speaker} text={hud.altyazi.text} />}
 
       {/* Mobile Portrait Landscape Suggestion (dismissible) */}
       {mode === 'playing' && touchUiActive && isPortraitMobile && !hideRotateHint && (

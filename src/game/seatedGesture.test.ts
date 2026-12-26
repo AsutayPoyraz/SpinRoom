@@ -104,23 +104,38 @@ test('seated idle poses are asymmetric across all 4 seats and prevent neighbor c
     return spec;
   });
 
-  // Left, middle, right sofa characters must differ significantly in arm posture
-  assert.ok(Math.abs(poses[0].leftArm.elbow.x - poses[2].rightArm.shoulder.x) > 0.4);
-  assert.ok(Math.abs(poses[1].rightArm.shoulder.x - poses[0].rightArm.shoulder.x) > 0.15);
-  assert.ok(Math.abs(poses[2].rightArm.shoulder.z - poses[1].rightArm.shoulder.z) > 0.4);
+  // Left, middle, right sofa characters must differ significantly in arm posture and spinal lean
+  assert.ok(Math.abs(poses[1].spine.x - poses[0].spine.x) > 0.12);
+  assert.ok(Math.abs(poses[2].rightArm.elbow.x - poses[1].rightArm.elbow.x) > 0.2);
+  assert.ok(Math.abs(poses[2].rightArm.shoulder.z - poses[0].rightArm.shoulder.z) > 0.2);
 
-  // Kerem (variant 2) right arm drapes along backrest behind torso rather than poking sideways
+  // Exact sofa backrest Box3 in Kerem's local space (matching roomBuilder.ts)
+  const backGeo = new THREE.CapsuleGeometry(0.11, 0.42, 6, 12);
+  const backMesh = new THREE.Mesh(backGeo);
+  backMesh.scale.set(0.85, 1, 2.35);
+  backMesh.rotation.z = -0.14;
+  backMesh.position.set(2.7, 0.66, -3.82);
+  backMesh.updateMatrixWorld(true);
+
+  const keremRoot = new THREE.Group();
+  keremRoot.position.set(2.24, 0, -3.82);
+  keremRoot.rotation.set(0, -Math.PI / 2, 0);
+  keremRoot.updateMatrixWorld(true);
+  const localBackBox = new THREE.Box3()
+    .setFromObject(backMesh)
+    .applyMatrix4(keremRoot.matrixWorld.clone().invert())
+    .expandByScalar(0.025); // 2.5cm safety clearance margin
+
+  const keremLeft = computeArmLocalPositions(poses[2], -1);
   const keremRight = computeArmLocalPositions(poses[2], 1);
-  assert.ok(
-    keremRight.elbowPos.z <= -0.22 && keremRight.elbowPos.y >= 0.82 && keremRight.elbowPos.x <= 0.35,
-    `Kerem right elbow off backrest: ${JSON.stringify(keremRight.elbowPos)}`,
-  );
-  assert.ok(
-    keremRight.handPos.z <= -0.18 && keremRight.handPos.y >= 0.78 && keremRight.handPos.x <= 0.34,
-    `Kerem right hand off backrest: ${JSON.stringify(keremRight.handPos)}`,
-  );
+  assert.equal(localBackBox.containsPoint(keremLeft.elbowPos), false, 'Kerem left elbow enters backrest');
+  assert.equal(localBackBox.containsPoint(keremLeft.handPos), false, 'Kerem left hand enters backrest');
+  assert.equal(localBackBox.containsPoint(keremRight.elbowPos), false, 'Kerem right elbow enters backrest');
+  assert.equal(localBackBox.containsPoint(keremRight.handPos), false, 'Kerem right hand enters backrest');
+  assert.ok(keremRight.handPos.z >= 0.05 && keremRight.handPos.y >= 0.47, 'Kerem outer hand clears cushion & backrest');
+  assert.ok(keremLeft.handPos.y >= 0.54, 'Kerem inner hand rests above thigh without sinking');
 
-  // Check world-space anti-clipping clearance on 0.58m sofa seat spacing
+  // Check world-space anti-clipping clearance and anatomical elbow hinge limits across all 4 seats & 7 moods
   for (const variant of [0, 1, 2, 3]) {
     for (const mood of ALL_MOODS) {
       for (const p of [0, 0.25, 0.5, 0.75, 1]) {
@@ -133,12 +148,18 @@ test('seated idle poses are asymmetric across all 4 seats and prevent neighbor c
           spec,
         );
 
+        for (const arm of [spec.leftArm, spec.rightArm]) {
+          assert.ok(arm.elbow.x <= -0.08 && arm.elbow.x >= -2.35, `Elbow hyperextension: ${arm.elbow.x}`);
+          assert.ok(Math.abs(arm.elbow.y) <= 0.321, `Elbow Y twist exceeded: ${arm.elbow.y}`);
+          assert.ok(Math.abs(arm.elbow.z) <= 0.141, `Elbow Z sideways exceeded: ${arm.elbow.z}`);
+        }
+
         const left = computeArmLocalPositions(spec, -1);
         const right = computeArmLocalPositions(spec, 1);
 
-        // No hand drops into the floor or floats weirdly high above shoulder
-        assert.ok(left.handPos.y > 0.36 && left.handPos.y < 1.35, `v=${variant} m=${mood} left y=${left.handPos.y}`);
-        assert.ok(right.handPos.y > 0.36 && right.handPos.y < 1.35, `v=${variant} m=${mood} right y=${right.handPos.y}`);
+        // No hand drops into the floor or cushion or floats weirdly high above shoulder
+        assert.ok(left.handPos.y > 0.45 && left.handPos.y < 1.35, `v=${variant} m=${mood} left y=${left.handPos.y}`);
+        assert.ok(right.handPos.y > 0.45 && right.handPos.y < 1.35, `v=${variant} m=${mood} right y=${right.handPos.y}`);
 
         // Middle seat (variant 1) keeps both elbows/hands inside +/-0.27m corridor (half of 0.58m spacing = 0.29m)
         if (variant === 1) {
@@ -152,10 +173,12 @@ test('seated idle poses are asymmetric across all 4 seats and prevent neighbor c
           assert.ok(right.elbowPos.x <= 0.27, `Can right elbow clipped Deniz: ${right.elbowPos.x}`);
           assert.ok(right.handPos.x <= 0.27, `Can right hand clipped Deniz: ${right.handPos.x}`);
         }
-        // Right sofa seat (variant 2) inner arm (-X) stays clear of Deniz
+        // Right sofa seat (variant 2) inner arm (-X) stays clear of Deniz & avoids backrest
         if (variant === 2) {
           assert.ok(left.elbowPos.x >= -0.27, `Kerem left elbow clipped Deniz: ${left.elbowPos.x}`);
           assert.ok(left.handPos.x >= -0.27, `Kerem left hand clipped Deniz: ${left.handPos.x}`);
+          assert.equal(localBackBox.containsPoint(right.elbowPos), false, `Kerem gesture elbow entered backrest (${mood})`);
+          assert.equal(localBackBox.containsPoint(right.handPos), false, `Kerem gesture hand entered backrest (${mood})`);
         }
       }
     }

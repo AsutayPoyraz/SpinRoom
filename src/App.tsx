@@ -129,6 +129,9 @@ import {
 } from './game/equipment';
 import { AssetWarning } from './components/AssetWarning';
 import { IntroCutsceneOverlay } from './components/IntroCutsceneOverlay';
+import { SubtitleOverlay } from './components/Subtitle';
+import { buildTournamentMatchCallout } from './game/speechLines';
+import { subtitleManager } from './game/subtitleManager';
 import { hasSeenIntro, markIntroSeen } from './game/storageDb';
 import {
   DEFAULT_PARTY_MODIFIERS,
@@ -220,10 +223,12 @@ export default function App() {
   const recordedTournamentRef = useRef<boolean>(false);
   const finishIntro = useCallback(() => {
     markIntroSeen();
+    subtitleManager.clear('finish_intro');
     engineRef.current?.endIntro();
     setCutsceneMode('none');
   }, []);
   const finishPostSelect = useCallback(() => {
+    subtitleManager.clear('finish_post_select');
     setCutsceneMode((prev) => (prev === 'post_select' ? 'none' : prev));
     engineRef.current?.skipPostSelectCutscene();
     setMode('playing');
@@ -271,6 +276,8 @@ export default function App() {
   const [bracketState, setBracketState] = useState<TournamentBracketState>(() =>
     loadBracketState(),
   );
+  const bracketRef = useRef<TournamentBracketState>(bracketState);
+  bracketRef.current = bracketState;
   const [trophyOpen, setTrophyOpen] = useState<boolean>(false);
   const [achievementsState, setAchievementsState] = useState<AchievementState>(() =>
     loadAchievements(),
@@ -410,6 +417,8 @@ export default function App() {
   const handleSelectOpponent = useCallback((opp: OpponentProfile) => {
     setSelectedOpponent(opp);
     engineRef.current?.setOpponent(opp);
+    engineRef.current?.unlockAudio();
+    engineRef.current?.announceOpponentSelected(opp);
   }, []);
 
   const handleTargetScore = useCallback((score: number) => {
@@ -555,6 +564,14 @@ export default function App() {
       },
       onEmote: (emote) => {
         setOnlineEmotes((prev) => [...prev.slice(-4), emote]);
+        subtitleManager.show({
+          speakerId: 'player',
+          speakerName: emote.name,
+          text: emote.text,
+          priority: 'low',
+          durationMs: 2600,
+          source: `emote:${emote.playerId}`,
+        });
         window.setTimeout(() => {
           setOnlineEmotes((prev) => prev.filter((item) => item.id !== emote.id));
         }, 3000);
@@ -670,6 +687,7 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    subtitleManager.clear('open_editor');
     setSettingsOpen(false);
     setProfile(loadProfile());
     setDraftCharacter(savedCharRef.current);
@@ -758,6 +776,7 @@ export default function App() {
   }, []);
 
   const handleStopTrickShot = useCallback(() => {
+    subtitleManager.clear('stop_trickshot');
     engineRef.current?.stopTrickShot();
     setTrickShotActive(false);
     setTrickShotHud(null);
@@ -859,13 +878,21 @@ export default function App() {
       saveTournament(next);
       return next;
     });
-    handleSelectOpponent(opp);
+    setSelectedOpponent(opp);
     engineRef.current?.unlockAudio();
+    engineRef.current?.setOpponent(opp);
     engineRef.current?.setTargetScore(targetScore);
     engineRef.current?.resetMatch(false);
     engineRef.current?.setMode('playing');
+    engineRef.current?.speakEventLine(
+      'turnuva',
+      'Turnuva',
+      buildTournamentMatchCallout(safeRound, opp.ad),
+      'high',
+      `tournament:round:${safeRound}`,
+    );
     setMode('playing');
-  }, [handleSelectOpponent, targetScore]);
+  }, [targetScore]);
 
   const handleStartTournament = useCallback(() => {
     setBracketState(loadBracketState());
@@ -894,6 +921,13 @@ export default function App() {
       engineRef.current?.setTargetScore(targetScore);
       engineRef.current?.resetMatch(false);
       engineRef.current?.setMode('playing');
+      engineRef.current?.speakEventLine(
+        'turnuva',
+        'Turnuva',
+        buildTournamentMatchCallout(match.round, customizedOpp.ad),
+        'high',
+        `tournament:bracket:${match.round}`,
+      );
       setMode('playing');
     },
     [targetScore],
@@ -928,6 +962,7 @@ export default function App() {
       recordedTournamentRef.current = true;
       const won = hud.kazanan === 'player';
       const scoreLabel = `${hud.oyuncu_skor}-${hud.rakip_skor}`;
+      const previewNext = applyBracketPlayerResult(bracketRef.current, won, scoreLabel);
       setBracketState((prev) => {
         let next = applyBracketPlayerResult(prev, won, scoreLabel);
         if (next.status === 'won') {
@@ -945,6 +980,23 @@ export default function App() {
         }
         return next;
       });
+      if (previewNext.status === 'won') {
+        engineRef.current?.speakEventLine(
+          'turnuva',
+          'Turnuva',
+          'Şampiyonluk kupası senin! Turnuvayı namağlup tamamladın!',
+          'high',
+          'tournament:champion',
+        );
+      } else if (!won) {
+        engineRef.current?.speakEventLine(
+          'turnuva',
+          'Turnuva',
+          'Turnuvadan elendin, bir sonraki şampiyonada görüşürüz!',
+          'high',
+          'tournament:eliminated',
+        );
+      }
       setBracketMatchActive(false);
       return;
     }
@@ -952,6 +1004,7 @@ export default function App() {
     if (round === null) return;
     recordedTournamentRef.current = true;
     const won = hud.kazanan === 'player';
+    const curStep = tournamentStep(round, OPPONENTS.length, won);
     setTournamentProgress((prev) => {
       const res = applyTournamentResult(prev, round, OPPONENTS.length, won);
       saveTournament(res.state);
@@ -961,6 +1014,23 @@ export default function App() {
       }
       return res.state;
     });
+    if (curStep === 'champion') {
+      engineRef.current?.speakEventLine(
+        'turnuva',
+        'Turnuva',
+        'Şampiyon oldun! Kupa artık senin!',
+        'high',
+        'tournament:champion',
+      );
+    } else if (curStep === 'eliminated') {
+      engineRef.current?.speakEventLine(
+        'turnuva',
+        'Turnuva',
+        'Turnuvadan elendin, tekrar şansını deneyebilirsin.',
+        'high',
+        'tournament:eliminated',
+      );
+    }
   }, [round, bracketMatchActive, hud.faz, hud.kazanan, hud.oyuncu_skor, hud.rakip_skor]);
 
   const handleRestartMatch = useCallback(() => {
@@ -987,6 +1057,7 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    subtitleManager.clear('return_menu');
     setSettingsOpen(false);
     setShopOpen(false);
     setEquipShopOpen(false);
@@ -1267,6 +1338,8 @@ export default function App() {
           mode={cutsceneMode}
           onStart={() => { engineRef.current?.unlockAudio(); engineRef.current?.startIntro(); }}
           onCue={(c) => engineRef.current?.playCue(c)}
+          onSpeakLine={(line) => engineRef.current?.playCutsceneLine(line)}
+          onPhaseChange={(phase, cMode) => engineRef.current?.playCutscenePhaseLine(phase, cMode)}
           onFinish={cutsceneMode === 'post_select' ? finishPostSelect : finishIntro}
         />
         ) : (
@@ -1632,6 +1705,24 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      <SubtitleOverlay
+        bottom={
+          cutsceneMode !== 'none'
+            ? '12vh'
+            : settingsOpen
+              ? '1rem'
+              : mode === 'freeroam'
+                ? (freeRoamNearest ? '9.5rem' : '4.5rem')
+                : trickShotActive
+                  ? '7.25rem'
+                  : replayHud?.active
+                    ? '8rem'
+                    : mode === 'title'
+                      ? '1rem'
+                      : undefined
+        }
+      />
     </main>
   );
 }

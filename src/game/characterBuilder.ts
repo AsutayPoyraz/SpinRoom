@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { drawFaceCanvas } from './characterTextures';
+import { drawFaceCanvas, drawShirtPatternCanvas } from './characterTextures';
 import type { ProceduralTexturePack } from './textures';
 import type { CharacterData, OpponentProfile } from './types';
 import {
@@ -688,6 +688,37 @@ export function createArticulatedCharacter(
       metalness: 0.01,
     }),
   );
+
+  // Dedicated procedural 1024x512 jersey CanvasTexture for single-mesh torso (eliminates multi-mesh Z-fighting)
+  const shirtPatternCanvas = document.createElement('canvas');
+  shirtPatternCanvas.width = 1024;
+  shirtPatternCanvas.height = 512;
+  drawShirtPatternCanvas(shirtPatternCanvas, {
+    baseHex: initial.kiyafet_rengi,
+    accentHex: initial.yaka_aksan_rengi ?? '#e6eaef',
+    hasChestPanel: Boolean(initial.gogus_yaka_paneli),
+  });
+  const shirtPatternTexture = new THREE.CanvasTexture(shirtPatternCanvas);
+  shirtPatternTexture.colorSpace = THREE.SRGBColorSpace;
+  shirtPatternTexture.wrapS = THREE.RepeatWrapping;
+  shirtPatternTexture.wrapT = THREE.ClampToEdgeWrapping;
+  shirtPatternTexture.generateMipmaps = true;
+  shirtPatternTexture.minFilter = THREE.LinearMipmapLinearFilter;
+  shirtPatternTexture.magFilter = THREE.LinearFilter;
+  shirtPatternTexture.anisotropy = 8;
+
+  const torsoMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: shirtPatternTexture,
+      bumpMap: tex.fabricBump,
+      bumpScale: 0.0038,
+      roughnessMap: tex.fabricRough,
+      roughness: 0.88,
+      metalness: 0.01,
+    }),
+  );
+
   const shirtAccentMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: initial.yaka_aksan_rengi ?? '#e6eaef',
@@ -867,56 +898,12 @@ export function createArticulatedCharacter(
       },
     ),
   );
-  // Placed at y = -0.14 relative to chest so waist sits seamlessly on hips
-  const torsoMesh = new THREE.Mesh(torsoGeo, shirtMat);
+  // Placed at y = -0.14 relative to chest so waist sits seamlessly on hips (single clean mesh, no overlapping chest yoke)
+  const torsoMesh = new THREE.Mesh(torsoGeo, torsoMat);
   torsoMesh.position.y = -0.14;
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   chest.add(torsoMesh);
-
-  // Red athletic chest yoke panel (curved sporty raglan chest for Kerem's black-red jersey)
-  const chestYokeGeo = trackGeo(
-    makeEllipticLathe(
-      [
-        [0.168, 0.31],
-        [0.189, 0.4],
-        [0.201, 0.47],
-        [0.183, 0.527],
-        [0.122, 0.56],
-        [0.072, 0.58],
-      ],
-      32,
-      1.126,
-      0.734,
-      (x, y, z) => {
-        if (z > 0 && y > 0.31 && y < 0.5) {
-          const c = Math.sin(((y - 0.31) / 0.19) * Math.PI);
-          const side = Math.exp(-Math.pow((Math.abs(x) - 0.065) * 14, 2));
-          z += c * side * 0.026 + 0.002;
-        } else if (z < 0) {
-          z *= 0.9;
-        }
-        // Taper outer lower edges upward into an athletic raglan chevron curve
-        const absX = Math.min(1, Math.abs(x) / 0.19);
-        if (y < 0.46) {
-          const k = 1 - Math.max(0, (y - 0.31) / 0.15);
-          y += absX * absX * 0.072 * k;
-          // Gentle V dip at center chest
-          y -= (1 - absX) * 0.018 * k;
-        }
-        if (y > 0.12) {
-          z += (y - 0.12) * 0.018;
-        }
-        return [x, y, z];
-      },
-    ),
-  );
-  const chestYoke = new THREE.Mesh(chestYokeGeo, shirtAccentMat);
-  chestYoke.position.y = -0.14;
-  chestYoke.castShadow = true;
-  chestYoke.receiveShadow = true;
-  chestYoke.visible = false;
-  chest.add(chestYoke);
 
   // Collar ring (polo / crew neck accent)
   const collarGroup = new THREE.Group();
@@ -1605,16 +1592,23 @@ export function createArticulatedCharacter(
     hairStyle3.scale.set(1, lenScale, 1);
 
     collarGroup.visible = data.kiyafet_stili === 0 || data.kiyafet_stili === 2;
-    chestYoke.visible = Boolean(data.gogus_yaka_paneli);
     waistBand.visible = data.kiyafet_stili === 2 && !data.gogus_yaka_paneli;
 
-    if (data.yaka_aksan_rengi) {
-      shirtAccentMat.color.set(data.yaka_aksan_rengi);
-    } else if (data.kiyafet_stili === 2) {
-      shirtAccentMat.color.set('#b2292d');
-    } else {
-      shirtAccentMat.color.set(data.kiyafet_rengi === '#e7eaf0' ? '#22385f' : '#e6eaef');
-    }
+    const resolvedAccentHex =
+      data.yaka_aksan_rengi ??
+      (data.kiyafet_stili === 2
+        ? '#b2292d'
+        : data.kiyafet_rengi === '#e7eaf0'
+          ? '#22385f'
+          : '#e6eaef');
+    shirtAccentMat.color.set(resolvedAccentHex);
+
+    drawShirtPatternCanvas(shirtPatternCanvas, {
+      baseHex: data.kiyafet_rengi,
+      accentHex: resolvedAccentHex,
+      hasChestPanel: Boolean(data.gogus_yaka_paneli),
+    });
+    shirtPatternTexture.needsUpdate = true;
 
     glassesGroup.visible = data.aksesuar_stili === 1;
     const gScale = 0.88 + (data.gozluk_stili / 100) * 0.22;
@@ -1902,15 +1896,24 @@ export function createArticulatedCharacter(
 
   const setLookTarget = (worldX: number, worldY: number, worldZ: number, blend: number) => {
     const headWorldX = root.position.x;
-    const headWorldY = root.position.y + 1.66;
+    const headWorldY = root.position.y + 1.38;
     const headWorldZ = root.position.z;
     const dx = worldX - headWorldX;
     const dy = worldY - headWorldY;
-    const dz = Math.max(0.25, worldZ - headWorldZ);
-    const targetYaw = THREE.MathUtils.clamp(Math.atan2(dx, dz), -0.45, 0.45);
-    const targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, dz) * 0.65, -0.22, 0.28);
-    lookYaw = THREE.MathUtils.lerp(lookYaw, targetYaw, blend);
-    lookPitch = THREE.MathUtils.lerp(lookPitch, targetPitch, blend);
+    const dz = worldZ - headWorldZ;
+
+    // Dünya koordinatlarını karakterin kendi bakış yönüne (root.rotation.y) çevir
+    const cosY = Math.cos(root.rotation.y);
+    const sinY = Math.sin(root.rotation.y);
+    const localX = dx * cosY - dz * sinY;
+    const localZ = Math.max(0.32, dx * sinY + dz * cosY);
+
+    // Toplam bakış açısı ±45°; oturuşta gövde + baş birlikte bölüşür, baş gövdeye göre ±35°'yi geçmez
+    const targetYaw = THREE.MathUtils.clamp(Math.atan2(localX, localZ), -0.78, 0.78);
+    const targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, localZ) * 0.55, -0.22, 0.24);
+    const safeBlend = THREE.MathUtils.clamp(blend, 0, 1);
+    lookYaw = THREE.MathUtils.lerp(lookYaw, targetYaw, safeBlend);
+    lookPitch = THREE.MathUtils.lerp(lookPitch, targetPitch, safeBlend);
   };
 
   const setTalking = (talking: boolean, time: number) => {
@@ -1997,12 +2000,28 @@ export function createArticulatedCharacter(
     rightLeg.knee.rotation.set(seatedCurrBuf.kneeR.x, 0, 0);
     rightLeg.foot.rotation.set(-(seatedCurrBuf.hipR.x + seatedCurrBuf.kneeR.x), 0, -seatedCurrBuf.hipR.z);
 
-    spine.rotation.set(seatedCurrBuf.spine.x, seatedCurrBuf.spine.y, seatedCurrBuf.spine.z);
-    chest.rotation.set(seatedCurrBuf.chest.x, seatedCurrBuf.chest.y, seatedCurrBuf.chest.z);
-    neck.rotation.set(seatedCurrBuf.neck.x, seatedCurrBuf.neck.y, seatedCurrBuf.neck.z);
+    // Gövde/omurga bakış yönüne ~10°-14° yumuşak eşlik eder; baş gövdeye göre doğal ±35° sınırında kalır
+    const torsoFollow = THREE.MathUtils.clamp(lookYaw * 0.30, -0.24, 0.24);
+    const neckHeadYaw = THREE.MathUtils.clamp(lookYaw - torsoFollow, -0.62, 0.62);
+
+    spine.rotation.set(
+      seatedCurrBuf.spine.x,
+      seatedCurrBuf.spine.y + torsoFollow * 0.55,
+      seatedCurrBuf.spine.z,
+    );
+    chest.rotation.set(
+      seatedCurrBuf.chest.x,
+      seatedCurrBuf.chest.y + torsoFollow * 0.45,
+      seatedCurrBuf.chest.z,
+    );
+    neck.rotation.set(
+      seatedCurrBuf.neck.x,
+      seatedCurrBuf.neck.y + neckHeadYaw * 0.30,
+      seatedCurrBuf.neck.z,
+    );
     head.rotation.set(
-      seatedCurrBuf.head.x + lookPitch * 0.65,
-      seatedCurrBuf.head.y + lookYaw * 0.8,
+      seatedCurrBuf.head.x + lookPitch * 0.60,
+      THREE.MathUtils.clamp(seatedCurrBuf.head.y + neckHeadYaw * 0.70, -0.62, 0.62),
       seatedCurrBuf.head.z,
     );
 
@@ -2075,10 +2094,19 @@ export function createArticulatedCharacter(
     rightLeg.foot.rotation.set(-(hX + kX), 0, 0.05);
 
     const lean = Math.sin(s * Math.PI) * 0.34;
-    spine.rotation.set(lean, 0, 0);
-    chest.rotation.set(lean * 0.5, 0, 0);
+    const fromSpineY = hasSeatedCurr ? seatedCurrBuf.spine.y : 0;
+    const fromChestY = hasSeatedCurr ? seatedCurrBuf.chest.y : 0;
+    const fromHeadY = hasSeatedCurr ? seatedCurrBuf.head.y + lookYaw * 0.55 : 0;
+
+    spine.rotation.set(lean, lerpValue(fromSpineY, 0, armStandBlend), 0);
+    chest.rotation.set(lean * 0.5, lerpValue(fromChestY, 0, armStandBlend), 0);
     neck.rotation.set(-lean * 0.5, 0, 0);
-    head.rotation.set(0, 0, 0);
+    head.rotation.set(0, lerpValue(fromHeadY, 0, armStandBlend), 0);
+
+    if (p >= 0.35) {
+      lookYaw = lerpValue(lookYaw, 0, 0.25);
+      lookPitch = lerpValue(lookPitch, 0, 0.25);
+    }
 
     const fromLShX = hasSeatedCurr ? seatedCurrBuf.leftArm.shoulder.x : -0.18;
     const fromLShY = hasSeatedCurr ? seatedCurrBuf.leftArm.shoulder.y : 0;
@@ -2207,6 +2235,7 @@ export function createArticulatedCharacter(
     setTalking,
     dispose: () => {
       faceTexture.dispose();
+      shirtPatternTexture.dispose();
       disposeCurrentRacket();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

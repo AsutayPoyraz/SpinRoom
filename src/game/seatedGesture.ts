@@ -97,6 +97,20 @@ export function lerpValue(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+export function clampRange(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+/**
+ * Dirsek eklemini anatomik menteşe sınırlarına kilitler:
+ * ön kol asla geriye bükülmez ve yana/eksene aşırı burkulmaz.
+ */
+export function clampElbowHinge(arm: ArmPoseSpec): void {
+  arm.elbow.x = clampRange(arm.elbow.x, -2.35, -0.08);
+  arm.elbow.y = clampRange(arm.elbow.y, -0.32, 0.32);
+  arm.elbow.z = clampRange(arm.elbow.z, -0.14, 0.14);
+}
+
 /**
  * Parmak kıvrımı (0..1) ve parmak aralığına göre her parmağın 2 eklem açısını hesaplar.
  * Zero-GC: çağıranın önceden ayırdığı `out` nesnesini günceller.
@@ -269,20 +283,21 @@ export function evaluateSeatedIdlePose(variant: number, time: number, out: Seate
     out.leftArm.fingerSpread = 0.05;
     out.leftArm.thumbCurl = 0.38;
   } else if (v === 2) {
-    // SAĞ KARAKTER (Kerem, z=-3.82): Rahatça geriye ve sola yaslı.
-    // Sağ kol (+X, koltuğun dış kenarı) koltuk sırtlığına/kenarına atılmış; sol kol (-X, Deniz tarafı) içe tucked sol uyluk üstünde.
-    out.spine.x = -0.14 + breath * 0.012;
-    out.spine.y = -0.08 + shift * 0.022;
-    out.spine.z = 0.03 + shift * 0.01;
-    out.chest.x = -0.06 + breath * 0.008;
-    out.chest.y = -0.06 + breathSlow * 0.018;
-    out.chest.z = 0.02;
-    out.neck.x = 0.10;
-    out.neck.y = 0.06;
+    // SAĞ KARAKTER (Kerem, z=-3.82): Dik ve rahat oturma eğimi (çarpık gövde/boyun bükülmesi yok).
+    // Seçenek B: Dış taraftaki kol (+X, koltuk dış kenarı) sırtlığa gömülmek yerine ön minder/uyluk köşesine doğal yaslı;
+    // iç taraftaki kol (-X, Deniz tarafı) yumuşatılmış dirsekle sol uyluğun üstünde dinleniyor.
+    out.spine.x = -0.05 + breath * 0.01;
+    out.spine.y = shift * 0.018;
+    out.spine.z = 0;
+    out.chest.x = -0.02 + breath * 0.008;
+    out.chest.y = breathSlow * 0.015;
+    out.chest.z = 0;
+    out.neck.x = 0.05;
+    out.neck.y = 0;
     out.neck.z = 0;
-    out.head.x = 0.05 + breathSlow * 0.018;
-    out.head.y = -0.05 + shift * 0.04;
-    out.head.z = 0.02;
+    out.head.x = 0.02 + breathSlow * 0.016;
+    out.head.y = shift * 0.024;
+    out.head.z = 0;
 
     out.hipL.x = -1.52;
     out.hipL.y = 0.07;
@@ -292,36 +307,36 @@ export function evaluateSeatedIdlePose(variant: number, time: number, out: Seate
     out.kneeL.z = 0;
 
     out.hipR.x = -1.52;
-    out.hipR.y = -0.15;
-    out.hipR.z = -0.09;
+    out.hipR.y = -0.14;
+    out.hipR.z = -0.08;
     out.kneeR.x = 1.54;
     out.kneeR.y = 0;
     out.kneeR.z = 0;
 
-    // Sağ kol dış kenardaki koltuk sırtlığının üst kısmına rahatça atılmış
-    out.rightArm.shoulder.x = 1.02 + breath * 0.01;
-    out.rightArm.shoulder.y = 0.14;
-    out.rightArm.shoulder.z = 0.42;
-    out.rightArm.elbow.x = -0.10 + breathSlow * 0.015;
-    out.rightArm.elbow.y = -0.56;
-    out.rightArm.elbow.z = -1.22;
-    out.rightArm.wrist.x = 0.24;
-    out.rightArm.wrist.y = 0.10;
+    // Dış kol (+X, izleyiciye göre sağ): sırtlığın tamamen önünde, ön minder/dış uyluk kenarında gevşek dinlenir
+    out.rightArm.shoulder.x = -0.02 + breath * 0.01;
+    out.rightArm.shoulder.y = -0.04;
+    out.rightArm.shoulder.z = 0.21;
+    out.rightArm.elbow.x = -0.54 + breathSlow * 0.02;
+    out.rightArm.elbow.y = 0.08;
+    out.rightArm.elbow.z = -0.04;
+    out.rightArm.wrist.x = 0.16;
+    out.rightArm.wrist.y = 0.14;
     out.rightArm.wrist.z = -0.12;
     out.rightArm.fingerCurl = 0.44 + fingerFidgetR;
-    out.rightArm.fingerSpread = 0.08;
+    out.rightArm.fingerSpread = 0.07;
     out.rightArm.thumbCurl = 0.34;
 
-    // Sol kol Deniz tarafına taşmadan sol uyluk üstünde dinleniyor
-    out.leftArm.shoulder.x = -0.10 + breath * 0.01;
+    // İç kol (-X, Deniz tarafı): dirsek yumuşatılmış, el uyluk yüzeyine gömülmeden doğal konumlu
+    out.leftArm.shoulder.x = -0.06 + breath * 0.01;
     out.leftArm.shoulder.y = 0.16;
-    out.leftArm.shoulder.z = 0.05;
-    out.leftArm.elbow.x = -0.94 + breathSlow * 0.02;
-    out.leftArm.elbow.y = -0.22;
-    out.leftArm.elbow.z = 0.06;
-    out.leftArm.wrist.x = 0.16;
+    out.leftArm.shoulder.z = 0.04;
+    out.leftArm.elbow.x = -0.82 + breathSlow * 0.02;
+    out.leftArm.elbow.y = -0.18;
+    out.leftArm.elbow.z = 0.04;
+    out.leftArm.wrist.x = 0.14;
     out.leftArm.wrist.y = 0.12;
-    out.leftArm.wrist.z = 0.22;
+    out.leftArm.wrist.z = 0.18;
     out.leftArm.fingerCurl = 0.50 + fingerFidgetL;
     out.leftArm.fingerSpread = 0.05;
     out.leftArm.thumbCurl = 0.40;
@@ -382,6 +397,9 @@ export function evaluateSeatedIdlePose(variant: number, time: number, out: Seate
     out.rightArm.fingerSpread = 0.05;
     out.rightArm.thumbCurl = 0.38;
   }
+
+  clampElbowHinge(out.leftArm);
+  clampElbowHinge(out.rightArm);
 }
 
 function addArmDelta(
@@ -632,7 +650,7 @@ export function applySeatedGestureOverlay(
     }
   }
 
-  // Son güvenlik sınırı (anti-clipping clamp): komşu koltuk bölgesine taşmayı engelle
+  // Son güvenlik sınırı (anti-clipping clamp): komşu koltuk bölgesine taşmayı ve ters dirsek bükülmesini engelle
   if (v === 0) {
     // Sağ taraf Deniz'e bitişik -> sağ omuz +Z açılımı kısıtlı
     target.rightArm.shoulder.z = Math.min(target.rightArm.shoulder.z, 0.08);
@@ -644,6 +662,8 @@ export function applySeatedGestureOverlay(
     // Sol taraf Deniz'e bitişik -> sol omuz -Z açılımı kısıtlı
     target.leftArm.shoulder.z = Math.max(target.leftArm.shoulder.z, -0.08);
   }
+  clampElbowHinge(target.leftArm);
+  clampElbowHinge(target.rightArm);
 }
 
 export function createEmptySeatedPoseSpec(): SeatedPoseSpec {

@@ -80,7 +80,7 @@ input[type='range'].tt-slider::-moz-range-thumb {
   bottom: 3.5rem;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 40;
+  z-index: 50;
   width: max-content;
   max-width: min(90vw, 44rem);
   padding: 0.55rem 1.1rem;
@@ -94,11 +94,23 @@ input[type='range'].tt-slider::-moz-range-thumb {
   text-align: center;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
   pointer-events: none;
+  animation: subtitle-enter 160ms ease-out;
 }
 
 .subtitle-speaker {
   font-size: 0.85em;
   font-weight: 700;
+}
+
+@keyframes subtitle-enter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 @keyframes speed-badge { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }

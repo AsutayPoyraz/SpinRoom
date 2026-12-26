@@ -78,7 +78,7 @@ export function MainMenuOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-20 flex flex-col items-center justify-between gap-4 overflow-y-auto px-3.5 py-4 sm:px-8 sm:py-6 pointer-events-none safe-inset-pad"
+      className="fixed inset-0 z-20 flex flex-col items-center justify-between gap-2.5 overflow-y-auto px-3.5 py-4 sm:px-8 sm:pt-4 sm:pb-3 pointer-events-none safe-inset-pad"
       style={{
         background:
           'radial-gradient(ellipse at center, rgba(24, 30, 38, 0.08) 0%, rgba(16, 20, 26, 0.34) 100%)',
@@ -191,10 +191,10 @@ export function MainMenuOverlay({
       </div>
 
       {/* Main Center Stack */}
-      <div className="flex flex-col items-center w-full max-w-5xl sm:-mt-5">
+      <div className="flex flex-col items-center w-full max-w-5xl sm:-mt-2">
         {/* Title & Subtitle */}
         <h1
-          className="text-3xl sm:text-6xl font-black italic tracking-wide text-white uppercase leading-none text-center"
+          className="text-3xl sm:text-5xl font-black italic tracking-wide text-white uppercase leading-none text-center"
           style={{
             textShadow: '0 4px 18px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.7)',
           }}
@@ -202,13 +202,13 @@ export function MainMenuOverlay({
           MASA TENİSİ
         </h1>
         <p
-          className="mt-1.5 sm:mt-2 text-base sm:text-2xl font-bold tracking-[0.06em] text-white/95 uppercase text-center"
+          className="mt-1 sm:mt-1.5 text-base sm:text-xl font-bold tracking-[0.06em] text-white/95 uppercase text-center"
           style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.55)' }}
         >
           RAKİBİNİ SEÇ
         </p>
 
-        <ul aria-label="Günlük görevler" className="mt-3 flex flex-wrap justify-center gap-1.5 max-w-[920px] px-2 pointer-events-auto">
+        <ul aria-label="Günlük görevler" className="mt-2 flex flex-wrap justify-center gap-1.5 max-w-[920px] px-2 pointer-events-auto">
           {DAILY_TASKS.map((t) => {
             const value = Math.min(dailyFor(profile)[t.key], t.target);
             const done = value >= t.target;
@@ -222,7 +222,7 @@ export function MainMenuOverlay({
 
         {/* 3 Opponent Cards: Stacked compact rows on <640px, Side-by-Side on >=640px */}
         <div
-          className="mt-4 sm:mt-7 grid grid-cols-1 sm:grid-cols-3 items-center gap-2.5 sm:gap-6 w-full max-w-[920px] pointer-events-auto"
+          className="mt-3 sm:mt-4 grid grid-cols-1 sm:grid-cols-3 items-center gap-2.5 sm:gap-6 w-full max-w-[920px] pointer-events-auto"
           role="radiogroup"
           aria-label="Rakip seçimi"
         >
@@ -266,7 +266,7 @@ export function MainMenuOverlay({
                 )}
 
                 {/* Portrait */}
-                <div className="relative w-24 h-24 sm:w-full sm:h-auto sm:aspect-[1.08/1] shrink-0 overflow-hidden bg-slate-800/60">
+                <div className="relative w-24 h-24 sm:w-full sm:h-auto sm:aspect-[1.45/1] shrink-0 overflow-hidden bg-slate-800/60">
                   <img
                     src={opp.portre}
                     alt={opp.ad}
@@ -325,7 +325,7 @@ export function MainMenuOverlay({
 
         {/* Target Score Selector Bar */}
         <div
-          className="relative mt-5 sm:mt-6 flex flex-wrap items-center justify-center gap-2.5 px-4 py-2 rounded-xl pointer-events-auto"
+          className="relative mt-3.5 sm:mt-4 flex flex-wrap items-center justify-center gap-2.5 px-4 py-2 rounded-xl pointer-events-auto"
           style={{
             background: 'rgba(30, 35, 42, 0.84)',
             border: '1px solid rgba(255, 255, 255, 0.18)',
@@ -527,7 +527,7 @@ export function MainMenuOverlay({
       </div>
 
       {/* Bottom Action Buttons */}
-      <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-5 pointer-events-auto pb-1 shrink-0">
+      <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-5 pointer-events-auto mb-16 sm:mb-24 shrink-0">
         <button
           type="button"
           onClick={onOpenEditor}
