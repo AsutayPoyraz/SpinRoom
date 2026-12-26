@@ -207,6 +207,7 @@ wss.on('connection', (ws) => {
             isPublic: msg.isPublic,
             roomName: msg.roomName,
             arenaId: msg.arenaId,
+            ballColor: msg.ballColor,
             tableTheme: msg.tableTheme,
           },
         );

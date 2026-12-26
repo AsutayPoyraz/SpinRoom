@@ -1,4 +1,4 @@
-import type { Side } from './types.ts';
+import type { BallColor, Side } from './types.ts';
 import { sanitizePartyModifiers, type PartyModifiers } from './partyModifiers.ts';
 import { sanitizeLabelText, sanitizeTableTheme, type NetTableCustomTheme } from './customDesign.ts';
 
@@ -60,6 +60,7 @@ export interface NetRoomState {
   roomName?: string;
   arenaId?: string;
   isPublic?: boolean;
+  ballColor?: BallColor;
   tableTheme?: NetTableCustomTheme;
   targetScore: number;
   equalRackets?: boolean;
@@ -119,6 +120,7 @@ export type ClientToServerMessage =
       roomName?: string;
       arenaId?: string;
       isPublic?: boolean;
+      ballColor?: BallColor;
       tableTheme?: NetTableCustomTheme;
       targetScore: number;
       equalRackets?: boolean;
@@ -218,6 +220,9 @@ export function validateClientMessage(raw: unknown): ClientToServerMessage | nul
       }
       if (msg.isPublic !== undefined) {
         base.isPublic = Boolean(msg.isPublic);
+      }
+      if (msg.ballColor === 'white' || msg.ballColor === 'orange') {
+        base.ballColor = msg.ballColor;
       }
       if (msg.tableTheme !== undefined) {
         base.tableTheme = sanitizeTableTheme(msg.tableTheme);

@@ -42,6 +42,7 @@ import { ARENA_LIGHTING, buildArenaEnvironment } from './arenaBuilders';
 import type { BosphorusMood } from './bosphorusView';
 import { Juggle } from './juggle';
 import { BallTrail } from './ballTrail';
+import { createFootworkAnimator } from './footworkAnimator';
 
 /** Oyun hızı (m/s × 3.6) yavaşlatılmış ölçekte; gerçekçi görünsün diye 3.5 ile çarpılır */
 const SPEED_SCALE = 3.5;
@@ -193,6 +194,7 @@ import {
 import type {
   AiPlayStyle,
   ArenaId,
+  BallColor,
   CameraView,
   CharacterData,
   CharacterKey,
@@ -373,6 +375,9 @@ export class TableTennisEngine {
   private oppForehand = true;
   private oppServeTimer = 0;
   private oppWalkPhase = 0;
+  private oppFootwork = createFootworkAnimator();
+  private lastOppHipOffsetY = 0;
+  private lastOppLeanX = 0;
   private oppBendTimer = 0;
   private pickupWalkTimer = 0;
   private pickupTargetX = -(OPPONENT_SAFE_SIDE_X + 0.08);
@@ -451,6 +456,7 @@ export class TableTennisEngine {
   private decorationState: DecorationStorageState = loadDecorationState();
   private customDesign: CustomDesignState = loadCustomDesignState();
   private remoteTableTheme: NetTableCustomTheme | null = null;
+  private remoteBallColor: BallColor | null = null;
   private equalRackets = false;
   private clockTickTimer = 0;
 
@@ -458,6 +464,10 @@ export class TableTennisEngine {
   private slidingDoorOpen = false;
   private lastStepHalf = -1;
   private ferryHornTimer = 26;
+  private ferryWaveCooldown = 0;
+  private ferryWaveTimer = 0;
+  private ferryHornReplyTimer = -1;
+  private readonly ferryHornReplyPos = { x: -24, y: 1.8, z: -12 };
   private readonly _audioFwd = new THREE.Vector3(0, 0, -1);
   private readonly _audioUp = new THREE.Vector3(0, 1, 0);
 
@@ -733,6 +743,7 @@ export class TableTennisEngine {
     this.ballMesh.castShadow = true;
     this.ballMesh.position.copy(this.ballPos);
     this.scene.add(this.ballMesh);
+    this.applyBallColorVisual();
 
     this.ballShadow = new THREE.Mesh(
       new THREE.PlaneGeometry(0.11, 0.11),
@@ -1833,6 +1844,58 @@ export class TableTennisEngine {
     this.applyEquipmentVisuals();
   }
 
+  public setRemoteBallColor(color: BallColor | null): void {
+    this.remoteBallColor = color === 'orange' || color === 'white' ? color : null;
+    this.applyBallColorVisual();
+  }
+
+  private getEffectiveBallColor(): BallColor {
+    return this.remoteBallColor ?? (this.settings.top_rengi === 'orange' ? 'orange' : 'white');
+  }
+
+  private applyBallColorVisual(): void {
+    if (!this.ballMesh) return;
+    const ballMat = this.ballMesh.material as THREE.MeshStandardMaterial;
+    const color = this.getEffectiveBallColor();
+    this.trail.setBallColor(color);
+    this.secondBallTrail.setBallColor(color);
+    if (this.neonActive) {
+      ballMat.color.setHex(0x80faff);
+      ballMat.emissive.setHex(0x00f5ff);
+      ballMat.emissiveIntensity = 1.9;
+      return;
+    }
+    const isNight =
+      this.currentBosphorusMood === 'night' ||
+      this.settings.oda_temasi === 'night' ||
+      this.currentArena === 'rooftop_night';
+    if (color === 'orange') {
+      ballMat.color.setHex(0xff741c);
+      ballMat.emissive.setHex(0xff5a00);
+      ballMat.emissiveIntensity = isNight ? 0.34 : 0.14;
+    } else {
+      ballMat.color.setHex(0xffffff);
+      ballMat.emissive.setHex(0xffffff);
+      ballMat.emissiveIntensity = isNight ? 0.16 : 0.06;
+    }
+  }
+
+  public triggerFerryWave(): { ok: boolean; cooldownLeft?: number } {
+    if (this.currentArena !== 'living_room') return { ok: false };
+    if (this.ferryWaveCooldown > 0) {
+      return { ok: false, cooldownLeft: this.ferryWaveCooldown };
+    }
+    const ferry = this.room.getFerryWorldState?.();
+    if (!ferry || !ferry.visibleFromPier) return { ok: false };
+    this.ferryWaveCooldown = 18;
+    this.ferryWaveTimer = 1.35;
+    this.ferryHornReplyPos.x = ferry.x;
+    this.ferryHornReplyPos.y = Math.max(1.5, ferry.y + 3.0);
+    this.ferryHornReplyPos.z = ferry.z;
+    this.ferryHornReplyTimer = 1.2 + Math.random() * 0.6;
+    return { ok: true };
+  }
+
   public toggleSlidingDoor(): boolean {
     if (this.currentArena !== 'living_room') return false;
     this.slidingDoorOpen = !this.slidingDoorOpen;
@@ -2045,8 +2108,23 @@ export class TableTennisEngine {
     this.ballVel.set(sign * snap.vx, snap.vy, sign * snap.vz);
     this.ballSpinX = sign * snap.spinX;
     this.ballSpinZ = sign * snap.spinZ;
+    const prevPlayerScore = this.playerScore;
+    const prevOppScore = this.opponentScore;
     this.playerScore = isSpec ? snap.hostScore : snap.guestScore;
     this.opponentScore = isSpec ? snap.guestScore : snap.hostScore;
+    if (this.playerScore !== prevPlayerScore || this.opponentScore !== prevOppScore) {
+      if (this.playerScore === 0 && this.opponentScore === 0 && (prevPlayerScore > 0 || prevOppScore > 0)) {
+        // New set or reset; history stays across sets
+      } else {
+        const netWinner: Side = this.playerScore > prevPlayerScore ? 'player' : 'opponent';
+        this.stats.recordScorePoint(
+          netWinner,
+          this.playerScore,
+          this.opponentScore,
+          this.playerSets + this.opponentSets + 1,
+        );
+      }
+    }
     this.server = isSpec
       ? snap.server === 'host'
         ? 'player'
@@ -2488,12 +2566,10 @@ export class TableTennisEngine {
       ball2Mat.emissive.setHex(0xff2e93);
       ball2Mat.emissiveIntensity = 1.8;
     } else {
-      ballMat.color.setHex(0xffffff);
-      ballMat.emissive.setHex(0xffffff);
-      ballMat.emissiveIntensity = 0.06;
       ball2Mat.emissive.setHex(0xff2e93);
       ball2Mat.emissiveIntensity = 0.25;
       this.applyArenaLighting(this.currentArena);
+      this.applyBallColorVisual();
     }
   }
 
@@ -2677,6 +2753,7 @@ export class TableTennisEngine {
     this.rimLight.intensity = arenaPreset.rimIntensity;
     this.lampLight.color.setHex(arenaPreset.lampColor);
     this.lampLight.intensity = arenaPreset.lampIntensity;
+    this.applyBallColorVisual();
   }
 
   public setArena(arenaId: ArenaId): void {
@@ -2750,6 +2827,7 @@ export class TableTennisEngine {
     this.lampLight.color.setHex(t.lampColor);
     this.lampLight.intensity = t.lampIntensity;
     this.room.applyTheme(theme);
+    this.applyBallColorVisual();
     if (this.neonActive) {
       this.applyNeonDarkRoom(true);
     }
@@ -2759,10 +2837,12 @@ export class TableTennisEngine {
     const prevMode = this.settings.karakter_modu;
     const prevTheme = this.settings.oda_temasi;
     const prevFormat = this.settings.mac_formati;
+    const prevBallColor = this.settings.top_rengi;
     const tableChanged = this.settings.masa_temasi !== settings.masa_temasi;
     this.settings = { ...settings };
     if (settings.ai_stili) this.aiPlayStyle = settings.ai_stili;
     if (tableChanged) this.applyTableTheme();
+    if (prevBallColor !== settings.top_rengi) this.applyBallColorVisual();
     this.updateCameraTargets();
     this.audio.setEnabled(settings.ses_acik);
     this.audio.setMasterVolume(settings.ses_seviyesi / 100);
@@ -3028,6 +3108,9 @@ export class TableTennisEngine {
     this.oppPos.set(0, 0, OPPONENT_SAFE_BACK_Z);
     this.syncOpponentTransform(0);
     this.oppTargetX = 0;
+    this.oppFootwork.reset();
+    this.lastOppHipOffsetY = 0;
+    this.lastOppLeanX = 0;
     this.oppServeTimer = 0.85;
     this.ballPickupHeld = false;
     this.ballInFloorPickup = false;
@@ -3368,6 +3451,7 @@ export class TableTennisEngine {
     this.oppPlannedError = planReturn(errRate, this.rallyCount);
     this.oppWillHitThisBall = !this.oppPlannedError;
     this.oppTargetHitTime = this.simTime + this.selectedOpponent.tepki_gecikmesi;
+    this.oppFootwork.triggerSplitStep();
   }
 
   private performOpponentHit(): void {
@@ -3448,6 +3532,12 @@ export class TableTennisEngine {
         : `${this.selectedOpponent.ad} sayı aldı`;
       this.opponentChar.setExpression?.('excited', 1.8);
     }
+    this.stats.recordScorePoint(
+      pointWinner,
+      this.playerScore,
+      this.opponentScore,
+      this.playerSets + this.opponentSets + 1,
+    );
 
     if (this.opponentScore > this.playerScore) {
       this.maxPlayerDeficit = Math.max(this.maxPlayerDeficit, this.opponentScore - this.playerScore);
@@ -4069,6 +4159,22 @@ export class TableTennisEngine {
           this.audio.playFerryHorn({ x: -24, y: 1.8, z: -12 });
         }
       }
+      if (this.ferryWaveCooldown > 0) this.ferryWaveCooldown = Math.max(0, this.ferryWaveCooldown - dt);
+      if (this.ferryWaveTimer > 0) this.ferryWaveTimer = Math.max(0, this.ferryWaveTimer - dt);
+      if (this.ferryHornReplyTimer >= 0) {
+        this.ferryHornReplyTimer -= dt;
+        if (this.ferryHornReplyTimer < 0) {
+          this.audio.playDoubleFerryHorn(this.ferryHornReplyPos);
+          subtitleManager.show({
+            speakerId: 'player',
+            speakerName: 'Boğaz Vapuru',
+            text: 'Düt-düt! Kaptan seni gördü ve selamını aldı.',
+            priority: 'normal',
+            durationMs: 3200,
+            source: 'pier:ferry_horn_reply',
+          });
+        }
+      }
     } else {
       this.audio.setBosphorusAmbience(false, 0);
     }
@@ -4180,7 +4286,11 @@ export class TableTennisEngine {
         this.freeRoamVirtualMove.sprint;
       const activeColliders = getLivingRoomColliders(this.slidingDoorOpen);
       const activeBounds = this.slidingDoorOpen || this.freeRoam.x < -4.0 ? PIER_BOUNDS : LIVING_ROOM_BOUNDS;
-      const activeInteractables = getLivingRoomInteractables(this.slidingDoorOpen);
+      const ferryState = this.currentArena === 'living_room' ? this.room.getFerryWorldState?.() : undefined;
+      const ferryWaveReady = Boolean(
+        ferryState?.visibleFromPier && this.ferryWaveCooldown <= 0 && this.freeRoam.x < -4.2,
+      );
+      const activeInteractables = getLivingRoomInteractables(this.slidingDoorOpen, ferryWaveReady);
       stepFreeRoamState(
         this.freeRoam,
         { forward: fwd, strafe: str, sprint },
@@ -4308,8 +4418,10 @@ export class TableTennisEngine {
       applyPhotoCamera(this.photoCamState, this.camera);
     } else if (this.mode === 'freeroam') {
       this.camera.rotation.order = 'YXZ';
-      this.camera.position.set(this.freeRoam.x, this.freeRoam.eyeHeight, this.freeRoam.z);
-      this.camera.rotation.set(this.freeRoam.pitch, this.freeRoam.yaw, 0);
+      const waveBobY = this.ferryWaveTimer > 0 ? Math.sin(this.ferryWaveTimer * 10) * 0.018 : 0;
+      const waveRoll = this.ferryWaveTimer > 0 ? Math.sin(this.ferryWaveTimer * 11) * 0.032 : 0;
+      this.camera.position.set(this.freeRoam.x, this.freeRoam.eyeHeight + waveBobY, this.freeRoam.z);
+      this.camera.rotation.set(this.freeRoam.pitch, this.freeRoam.yaw, waveRoll);
     } else {
       // Camera exponential damping + subtle shake decay
       const dampK = this.mode === 'editor' ? 6.5 : 5.2;
@@ -4440,6 +4552,9 @@ export class TableTennisEngine {
       this.setBreakTowelTimer = Math.max(0, this.setBreakTowelTimer - dt);
       if (this.setBreakTowelTimer > 0) {
         this.opponentChar.setIdleProp?.('towel', 1 - this.setBreakTowelTimer / 2.6);
+        this.oppFootwork.update({ dt, time: this.simTime, vx: 0, vz: 0, active: false });
+        this.lastOppHipOffsetY = this.oppFootwork.targets.hipOffsetY;
+        this.lastOppLeanX = this.oppFootwork.targets.torsoLeanX;
       } else {
         this.opponentChar.setIdleProp?.('none', 0);
       }
@@ -4533,6 +4648,11 @@ export class TableTennisEngine {
     }
 
     if (this.flowState === 'PICKUP' || this.flowState === 'RETURN_READY') {
+      if (this.oppFootwork.targets.blend > 0.002) {
+        this.oppFootwork.update({ dt, time: this.simTime, vx: 0, vz: 0, active: false });
+        this.lastOppHipOffsetY = this.oppFootwork.targets.hipOffsetY;
+        this.lastOppLeanX = this.oppFootwork.targets.torsoLeanX;
+      }
       this.stepOpponentPickup(dt);
       this.updateBallVisual(dt);
       this.sendOnlineSnapshot(false);
@@ -4582,6 +4702,8 @@ export class TableTennisEngine {
             this.fpRacket.group.rotation.z,
             this.oppPos.x,
             this.oppPos.z,
+            this.lastOppHipOffsetY,
+            this.lastOppLeanX,
           );
         }
       }
@@ -4702,6 +4824,13 @@ export class TableTennisEngine {
 
       this.opponentChar.root.position.set(f.ox, 0, f.oz);
       this.opponentChar.setLookTarget(f.bx, f.by, f.bz, dt * 6);
+      this.opponentChar.setPoseIdle(this.simTime, true);
+      if (f.oHipY) {
+        this.opponentChar.hips.position.y += Math.max(0, f.oHipY);
+      }
+      if (f.oLeanX) {
+        this.opponentChar.spine.rotation.x += f.oLeanX;
+      }
 
       _v1.set(f.bx, f.by, f.bz);
       this.trail.update(_v1, this.camera.position, f.spinX, f.kmh, dt, f.spinZ);
@@ -5215,6 +5344,7 @@ export class TableTennisEngine {
     }
 
     const prevX = this.oppPos.x;
+    const prevZ = this.oppPos.z;
     const speed = opponentMoveSpeed(this.selectedOpponent.id, this.aiPlayStyle);
     const diff = this.oppTargetX - this.oppPos.x;
     const step = THREE.MathUtils.clamp(diff, -speed * dt, speed * dt);
@@ -5225,10 +5355,20 @@ export class TableTennisEngine {
     this.syncOpponentTransform(nextYaw);
 
     this.opponentChar.setLookTarget(this.ballPos.x, this.ballPos.y, this.ballPos.z, Math.min(1, dt * 10));
-    const movedSpeed = Math.abs(this.oppPos.x - prevX) / Math.max(0.001, dt);
+    const safeDt = Math.max(0.001, dt);
+    const vx = (this.oppPos.x - prevX) / safeDt;
+    const vz = (this.oppPos.z - prevZ) / safeDt;
+    const movedSpeed = Math.abs(vx);
     const activeOppGlb = this.glbModels[this.selectedOpponent.id] ?? null;
     if (this.oppSwingTimer > 0) {
       const swingAmt = 1 - this.oppSwingTimer / 0.28;
+      // Reset base stance before layering swing so applyFootwork never accumulates leg drift
+      if (movedSpeed > 0.25) {
+        this.oppWalkPhase += dt * (movedSpeed * 4.5);
+        this.opponentChar.setPoseWalk(this.oppWalkPhase, Math.min(1, movedSpeed / 2.2));
+      } else {
+        this.opponentChar.setPoseIdle(this.simTime, true);
+      }
       this.opponentChar.setPoseSwing(swingAmt, this.oppForehand);
       if (this.oppAnimKind !== 'hit') {
         this.oppAnimKind = 'hit';
@@ -5249,6 +5389,16 @@ export class TableTennisEngine {
         playMatchingGlbClip(activeOppGlb, 'idle');
       }
     }
+    const ft = this.oppFootwork.update({
+      dt,
+      time: this.simTime,
+      vx,
+      vz,
+      active: this.setBreakTowelTimer <= 0 && !this.ballInFloorPickup,
+    });
+    this.lastOppHipOffsetY = ft.hipOffsetY;
+    this.lastOppLeanX = ft.torsoLeanX;
+    this.opponentChar.applyFootwork?.(ft);
     this.opponentChar.setTalking(this.opponentTalking, this.simTime);
     this.opponentChar.updateFace?.({
       dt,

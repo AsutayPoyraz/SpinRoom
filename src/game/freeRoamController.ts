@@ -107,6 +107,6 @@ export function stepFreeRoamState(
   state.eyeHeight = FREE_ROAM_EYE_HEIGHT + (bobAmp > 0 ? Math.sin(state.bobTime) * bobAmp : 0);
   state.isMoving = isMoving;
   state.isSprinting = isMoving && input.sprint;
-  state.nearest = findNearestInteractable(state.x, state.z, interactables);
+  state.nearest = findNearestInteractable(state.x, state.z, interactables, state.yaw);
   return state;
 }

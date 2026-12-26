@@ -23,7 +23,8 @@ export type InteractableId =
   | 'trophy_shelf'
   | 'sliding_door'
   | 'tea_tray'
-  | 'workbench';
+  | 'workbench'
+  | 'ferry_wave';
 
 export interface InteractablePoint {
   id: InteractableId;
@@ -199,8 +200,11 @@ export function getLivingRoomColliders(doorOpen: boolean): readonly Aabb2D[] {
   return base;
 }
 
-export function getLivingRoomInteractables(doorOpen: boolean): readonly InteractablePoint[] {
-  return [
+export function getLivingRoomInteractables(
+  doorOpen: boolean,
+  ferryWaveReady = false,
+): readonly InteractablePoint[] {
+  const list: InteractablePoint[] = [
     ...LIVING_ROOM_INTERACTABLES,
     {
       id: 'sliding_door',
@@ -227,6 +231,17 @@ export function getLivingRoomInteractables(doorOpen: boolean): readonly Interact
       radius: 1.35,
     },
   ];
+  if (ferryWaveReady) {
+    list.push({
+      id: 'ferry_wave',
+      label: 'Boğaz Vapuru',
+      actionHint: 'Vapura El Salla',
+      x: -6.55,
+      z: -0.35,
+      radius: 1.65,
+    });
+  }
+  return list;
 }
 
 function resolveCircleVsAabb(
@@ -297,16 +312,27 @@ export function findNearestInteractable(
   x: number,
   z: number,
   interactables: readonly InteractablePoint[] = LIVING_ROOM_INTERACTABLES,
+  yaw?: number,
 ): InteractablePoint | null {
   let best: InteractablePoint | null = null;
   let bestScore = Infinity;
+  const hasYaw = typeof yaw === 'number' && Number.isFinite(yaw);
+  const lookX = hasYaw ? -Math.sin(yaw) : 0;
+  const lookZ = hasYaw ? -Math.cos(yaw) : 0;
 
   for (let i = 0; i < interactables.length; i++) {
     const it = interactables[i];
-    const dist = Math.hypot(x - it.x, z - it.z);
+    const dx = it.x - x;
+    const dz = it.z - z;
+    const dist = Math.hypot(dx, dz);
     if (dist <= it.radius) {
-      // Yarıçapa göre normalize mesafe seçimi dar nesnelerin büyük nesneler altında ezilmesini önler
-      const score = dist / Math.max(0.2, it.radius);
+      // Yarıçapa göre normalize mesafe seçimi + isteğe bağlı bakış yönü önceliği
+      let score = dist / Math.max(0.2, it.radius);
+      if (hasYaw && dist > 0.08) {
+        const dot = (dx * lookX + dz * lookZ) / dist; // -1..1
+        // Baktığı yöndeki nesneler önceliklenir, arkadaki nesnelere hafif ceza verilir
+        score -= dot * 0.28;
+      }
       if (score < bestScore) {
         bestScore = score;
         best = it;

@@ -1,11 +1,19 @@
 import * as THREE from 'three';
+import type { BallColor } from './types';
 
 const N = 16;
-const COLORS = {
+const WHITE_BALL_COLORS = {
   normal: [1, 1, 1, 0.3],
   topspin: [1, 0.3, 0.06, 0.75],
   slice: [0.1, 0.75, 1, 0.75],
   smash: [1, 0.78, 0.12, 0.85],
+} as const;
+
+const ORANGE_BALL_COLORS = {
+  normal: [1, 0.93, 0.78, 0.32],
+  topspin: [1, 0.18, 0.42, 0.82],
+  slice: [0.05, 0.86, 0.96, 0.84],
+  smash: [1, 0.96, 0.45, 0.9],
 } as const;
 
 /** Sabit halka tamponlu, kare başına allocation yapmayan top izi şeridi. */
@@ -16,6 +24,7 @@ export class BallTrail {
   private pos = new Float32Array(N * 6);
   private col = new Float32Array(N * 8);
   private color = [1, 1, 1, 0.3];
+  private ballColor: BallColor = 'white';
   private dir = new THREE.Vector3();
   private side = new THREE.Vector3();
   private geo = new THREE.BufferGeometry();
@@ -38,6 +47,10 @@ export class BallTrail {
     this.mesh.frustumCulled = false;
   }
 
+  setBallColor(color: BallColor): void {
+    this.ballColor = color;
+  }
+
   clear(): void {
     this.size = 0;
     this.geo.setDrawRange(0, 0);
@@ -55,10 +68,11 @@ export class BallTrail {
     this.points[this.head].copy(ball);
     this.size = Math.min(N, this.size + 1);
     const spinMag = Math.hypot(spinX, spinZ);
-    const target = kmh >= 85 ? COLORS.smash
-      : spinX > 0.45 ? COLORS.topspin
-      : spinX < -0.3 ? COLORS.slice
-      : COLORS.normal;
+    const palette = this.ballColor === 'orange' ? ORANGE_BALL_COLORS : WHITE_BALL_COLORS;
+    const target = kmh >= 85 ? palette.smash
+      : spinX > 0.45 ? palette.topspin
+      : spinX < -0.3 ? palette.slice
+      : palette.normal;
     const k = 1 - Math.exp(-14 * dt);
     for (let c = 0; c < 4; c++) this.color[c] += (target[c] - this.color[c]) * k;
     const widthScale = Math.min(1.65, 1 + spinMag * 0.16 + Math.max(0, kmh - 60) / 140);

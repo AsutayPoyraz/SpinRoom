@@ -1,11 +1,118 @@
 import { TABLE_LENGTH, TABLE_WIDTH } from './rules';
 
 export interface Shot { x: number; z: number; side: 'player' | 'opponent'; winning: boolean }
+
+export interface PointHistoryEntry {
+  index: number;
+  setNo: number;
+  playerScore: number;
+  opponentScore: number;
+  winner: 'player' | 'opponent';
+  /** Oyuncu skoru - Rakip skoru (+ üst: oyuncu önde, - alt: rakip önde) */
+  diff: number;
+}
+
+export interface MomentumStreak {
+  winner: 'player' | 'opponent';
+  length: number;
+  startIndex: number; // 0-based index into history
+  endIndex: number;   // 0-based index into history
+  label: string;
+}
+
+export interface MomentumAnalysis {
+  maxAbsDiff: number;
+  /** Öne geçme veya geriden gelip eşitleme anlarının 0-based index listesi */
+  breakIndices: number[];
+  longestStreak: MomentumStreak | null;
+}
+
 const MAX_SHOTS = 100;
+const MAX_POINT_HISTORY = 120;
+
+export function analyzeMomentum(history: readonly PointHistoryEntry[]): MomentumAnalysis {
+  if (history.length === 0) {
+    return { maxAbsDiff: 2, breakIndices: [], longestStreak: null };
+  }
+
+  let maxAbsDiff = 2;
+  const breakIndices: number[] = [];
+  let prevSign = 0;
+  let peakAbsSinceTie = 0;
+
+  let curWinner: 'player' | 'opponent' | null = null;
+  let curLen = 0;
+  let curStart = 0;
+  let bestLen = 0;
+  let bestWinner: 'player' | 'opponent' = 'player';
+  let bestStart = 0;
+  let bestEnd = 0;
+
+  for (let i = 0; i < history.length; i++) {
+    const entry = history[i];
+    const absD = Math.abs(entry.diff);
+    if (absD > maxAbsDiff) maxAbsDiff = absD;
+
+    const sign = entry.diff > 0 ? 1 : entry.diff < 0 ? -1 : 0;
+    const isNewSet = i > 0 && entry.setNo !== history[i - 1].setNo;
+    if (isNewSet) {
+      prevSign = 0;
+      peakAbsSinceTie = 0;
+    }
+    if (!isNewSet && prevSign !== 0 && sign !== 0 && sign !== prevSign) {
+      breakIndices.push(i);
+      peakAbsSinceTie = absD;
+    } else if (!isNewSet && prevSign !== 0 && sign === 0 && peakAbsSinceTie >= 2) {
+      breakIndices.push(i);
+      peakAbsSinceTie = 0;
+    } else if (sign === 0) {
+      peakAbsSinceTie = 0;
+    } else {
+      peakAbsSinceTie = Math.max(peakAbsSinceTie, absD);
+    }
+    prevSign = sign;
+
+    if (!isNewSet && entry.winner === curWinner) {
+      curLen += 1;
+    } else {
+      curWinner = entry.winner;
+      curLen = 1;
+      curStart = i;
+    }
+
+    if (curLen > bestLen) {
+      bestLen = curLen;
+      bestWinner = entry.winner;
+      bestStart = curStart;
+      bestEnd = i;
+    }
+  }
+
+  let longestStreak: MomentumStreak | null = null;
+  if (bestLen >= 2) {
+    const before = bestStart > 0 && history[bestStart - 1].setNo === history[bestStart].setNo
+      ? `${history[bestStart - 1].playerScore}-${history[bestStart - 1].opponentScore}`
+      : '0-0';
+    const afterEntry = history[bestEnd];
+    const after = `${afterEntry.playerScore}-${afterEntry.opponentScore}`;
+    const signStr = bestWinner === 'player' ? '+' : '-';
+    longestStreak = {
+      winner: bestWinner,
+      length: bestLen,
+      startIndex: bestStart,
+      endIndex: bestEnd,
+      label: `${before} → ${after} (${signStr}${bestLen} Seri)`,
+    };
+  }
+
+  return { maxAbsDiff, breakIndices, longestStreak };
+}
 
 export class MatchStats {
   /** Masaya sekmeler, 0..1 normalize (z=0 rakip ucu) */
   shots: Shot[] = [];
+  /** Sayı bazlı momentum geçmişi */
+  pointHistory: PointHistoryEntry[] = [];
   private rallyShot: Shot | null = null;
   maxSpeedKmh = 0;
   maxRally = 0;
@@ -38,6 +145,24 @@ export class MatchStats {
     this.hits += 1;
     this.speed(speedMs);
     this.maxRally = Math.max(this.maxRally, this.hits);
+  }
+  recordScorePoint(
+    winner: 'player' | 'opponent',
+    playerScore: number,
+    opponentScore: number,
+    setNo = 1,
+  ) {
+    this.pointHistory.push({
+      index: this.pointHistory.length + 1,
+      setNo: Math.max(1, Math.floor(setNo)),
+      playerScore: Math.max(0, Math.floor(playerScore)),
+      opponentScore: Math.max(0, Math.floor(opponentScore)),
+      winner,
+      diff: Math.floor(playerScore) - Math.floor(opponentScore),
+    });
+    if (this.pointHistory.length > MAX_POINT_HISTORY) {
+      this.pointHistory.shift();
+    }
   }
   recordPlayerShot(speedKmh: number, spinX: number) {
     if (spinX >= 0.35) this.playerTopspinHits += 1;

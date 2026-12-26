@@ -1308,6 +1308,15 @@ export class TableTennisAudio {
     }
   }
 
+  public playDoubleFerryHorn(worldPos?: Vec3Like): void {
+    if (!this.sfxEnabled) return;
+    this.playFerryHorn(worldPos);
+    this.scheduleSfxTimer(() => {
+      if (!this.sfxEnabled || !this.ctx) return;
+      this.playFerryHorn(worldPos);
+    }, 920);
+  }
+
   private outdoorAmbienceWant = false;
   private outdoorAmbienceSrc: AudioBufferSourceNode | null = null;
   private outdoorAmbienceGain: GainNode | null = null;

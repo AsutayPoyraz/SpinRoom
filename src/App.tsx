@@ -585,6 +585,7 @@ export default function App() {
       const remoteTheme =
         myRole !== 'host' && room.tableTheme ? room.tableTheme : null;
       engineRef.current?.setRemoteTableTheme(remoteTheme);
+      engineRef.current?.setRemoteBallColor(room.ballColor ?? null);
       engineRef.current?.setOnlineSession(myRole, client, room.currentMatchId ?? null);
       engineRef.current?.setMode('playing');
       setMode('playing');
@@ -621,6 +622,7 @@ export default function App() {
         engineRef.current?.setRemoteTableTheme(
           role !== 'host' && room.tableTheme ? room.tableTheme : null,
         );
+        engineRef.current?.setRemoteBallColor(room.ballColor ?? null);
         if (room.status === 'playing') {
           enterOnlineMatch(room, role, client);
         }
@@ -1050,6 +1052,27 @@ export default function App() {
         });
       } else if (id === 'workbench') {
         handleOpenEquipmentShop(false, 'custom');
+      } else if (id === 'ferry_wave') {
+        const res = engineRef.current?.triggerFerryWave();
+        if (res?.ok) {
+          subtitleManager.show({
+            speakerId: 'player',
+            speakerName: 'Sen',
+            text: 'Kaptana el salladın...',
+            priority: 'normal',
+            durationMs: 1800,
+            source: 'pier:ferry_wave',
+          });
+        } else if (res && res.cooldownLeft) {
+          subtitleManager.show({
+            speakerId: 'player',
+            speakerName: 'Sen',
+            text: `Kaptan az önce düdük çaldı (${Math.ceil(res.cooldownLeft)} sn sonra tekrar dene).`,
+            priority: 'low',
+            durationMs: 2000,
+            source: 'pier:ferry_wave',
+          });
+        }
       }
     },
     [handleStartMatch, handleOpenEditor, handleOpenEquipmentShop, handleOpenPhone],
@@ -1900,6 +1923,7 @@ export default function App() {
                 isPublic: opts?.isPublic,
                 roomName: opts?.roomName,
                 arenaId: arenaState.selected,
+                ballColor: opts?.ballColor ?? settings.top_rengi ?? 'white',
                 tableTheme: {
                   rimColor: customDesign.tableRimColor,
                   monogram: customDesign.tableMonogram,

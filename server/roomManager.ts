@@ -17,6 +17,7 @@ import {
   type NetRoomState,
   type NetRoomSummary,
 } from '../src/game/networkTypes.ts';
+import type { BallColor } from '../src/game/types.ts';
 
 interface ActiveMatchRecord {
   matchId: string;
@@ -39,6 +40,7 @@ interface InternalRoom {
   roomName: string;
   arenaId: string;
   isPublic: boolean;
+  ballColor?: BallColor;
   tableTheme?: NetTableCustomTheme;
   targetScore: number;
   equalRackets: boolean;
@@ -158,6 +160,7 @@ export class RoomManager {
       roomName: room.roomName,
       arenaId: room.arenaId,
       isPublic: room.isPublic,
+      ...(room.ballColor ? { ballColor: room.ballColor } : {}),
       ...(room.tableTheme ? { tableTheme: { ...room.tableTheme } } : {}),
       targetScore: room.targetScore,
       equalRackets: room.equalRackets,
@@ -230,6 +233,7 @@ export class RoomManager {
       isPublic?: boolean;
       roomName?: string;
       arenaId?: string;
+      ballColor?: BallColor;
       tableTheme?: NetTableCustomTheme;
     },
   ): { ok: true; room: NetRoomState; role: NetRole } | { ok: false; error: string } {
@@ -255,6 +259,9 @@ export class RoomManager {
       roomName: safeRoomName,
       arenaId,
       isPublic: opts?.isPublic === undefined ? true : Boolean(opts.isPublic),
+      ...(opts?.ballColor === 'orange' || opts?.ballColor === 'white'
+        ? { ballColor: opts.ballColor }
+        : {}),
       ...(opts?.tableTheme ? { tableTheme: sanitizeTableTheme(opts.tableTheme) } : {}),
       targetScore,
       equalRackets: Boolean(equalRackets),

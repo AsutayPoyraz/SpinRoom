@@ -15,6 +15,7 @@ import {
   type NetRoomSummary,
 } from '../game/networkTypes';
 import { formatPttKeyLabel, type VoiceChatState } from '../game/voiceChat';
+import type { BallColor } from '../game/types';
 import { PartyModifiersBar } from './PartyModifiersBar';
 
 interface OnlineLobbyOverlayProps {
@@ -33,7 +34,7 @@ interface OnlineLobbyOverlayProps {
     ruleMode: 'casual' | 'official',
     winnerStays: boolean,
     partyModifiers: PartyModifiers,
-    opts?: { isPublic?: boolean; roomName?: string },
+    opts?: { isPublic?: boolean; roomName?: string; ballColor?: BallColor },
   ) => void;
   onChangeModifiers?: (modifiers: PartyModifiers) => void;
   onJoinRoom: (code: string) => void;
@@ -84,6 +85,7 @@ export function OnlineLobbyOverlay({
   const [winnerStays, setWinnerStays] = useState(true);
   const [isPublicRoom, setIsPublicRoom] = useState(true);
   const [roomNameDraft, setRoomNameDraft] = useState('');
+  const [ballColor, setBallColor] = useState<BallColor>('white');
   const [draftModifiers, setDraftModifiers] = useState<PartyModifiers>({ ...DEFAULT_PARTY_MODIFIERS });
   const [copied, setCopied] = useState(false);
 
@@ -264,6 +266,28 @@ export function OnlineLobbyOverlay({
                     Özel (Kodla)
                   </button>
                 </div>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'white', label: 'Beyaz Top', dot: 'bg-white' },
+                      { id: 'orange', label: 'Turuncu Top', dot: 'bg-orange-500' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBallColor(opt.id)}
+                      className={`flex-1 py-1 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                        ballColor === opt.id
+                          ? 'bg-orange-400 text-slate-950'
+                          : 'bg-white/10 text-white/75'
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${opt.dot} shadow`} />
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
                 <input
                   type="text"
                   maxLength={28}
@@ -285,6 +309,7 @@ export function OnlineLobbyOverlay({
                       {
                         isPublic: isPublicRoom,
                         roomName: roomNameDraft.trim() || undefined,
+                        ballColor,
                       },
                     )
                   }
@@ -415,6 +440,12 @@ export function OnlineLobbyOverlay({
                 {currentRoom.equalRackets && (
                   <span className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200 text-xs font-semibold">
                     Eşit Raket
+                  </span>
+                )}
+                {currentRoom.ballColor === 'orange' && (
+                  <span className="px-2.5 py-1 rounded-lg bg-orange-500/20 border border-orange-400/40 text-orange-200 text-xs font-semibold inline-flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-orange-400" />
+                    Turuncu Top
                   </span>
                 )}
                 {currentRoom.partyModifiers &&

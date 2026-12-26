@@ -14,6 +14,8 @@ export interface ReplayFrame {
   pRotZ: number;
   ox: number;
   oz: number;
+  oHipY?: number;
+  oLeanX?: number;
 }
 
 export interface ReplayClipMeta {
@@ -61,6 +63,8 @@ function makeEmptyFrame(): ReplayFrame {
     pRotZ: 0,
     ox: 0,
     oz: -1.8,
+    oHipY: 0,
+    oLeanX: 0,
   };
 }
 
@@ -128,6 +132,8 @@ export class ReplayRingBuffer {
     pRotZ: number,
     ox: number,
     oz: number,
+    oHipY = 0,
+    oLeanX = 0,
   ): void {
     const f = this.pool[this.head];
     f.t = t;
@@ -145,6 +151,8 @@ export class ReplayRingBuffer {
     f.pRotZ = pRotZ;
     f.ox = ox;
     f.oz = oz;
+    f.oHipY = oHipY;
+    f.oLeanX = oLeanX;
 
     this.head = (this.head + 1) % this.capacity;
     if (this.count < this.capacity) {
@@ -178,6 +186,8 @@ export class ReplayRingBuffer {
       dst.pRotZ = src.pRotZ;
       dst.ox = src.ox;
       dst.oz = src.oz;
+      dst.oHipY = src.oHipY ?? 0;
+      dst.oLeanX = src.oLeanX ?? 0;
     }
     this.clipCount = this.count;
     const firstT = this.clipFrames[0].t;
@@ -218,6 +228,8 @@ export class ReplayRingBuffer {
     out.pRotZ = lerp(a.pRotZ, b.pRotZ, alpha);
     out.ox = lerp(a.ox, b.ox, alpha);
     out.oz = lerp(a.oz, b.oz, alpha);
+    out.oHipY = lerp(a.oHipY ?? 0, b.oHipY ?? 0, alpha);
+    out.oLeanX = lerp(a.oLeanX ?? 0, b.oLeanX ?? 0, alpha);
     return true;
   }
 }

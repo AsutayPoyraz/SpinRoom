@@ -228,6 +228,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   ai_stili: 'auto',
   hava_durumu: 'sunset',
   ptt_key: 'KeyV',
+  top_rengi: 'white',
 };
 
 export const AI_PLAY_STYLES: ReadonlyArray<{
@@ -498,6 +499,7 @@ export function sanitizeGameSettings(raw: Partial<GameSettings> | null | undefin
       typeof src.ptt_key === 'string' && /^[A-Za-z0-9]{2,16}$/.test(src.ptt_key)
         ? src.ptt_key
         : 'KeyV',
+    top_rengi: src.top_rengi === 'orange' ? 'orange' : 'white',
     masa_temasi: Object.keys(TABLE_THEMES).includes(src.masa_temasi as string)
       ? src.masa_temasi!
       : DEFAULT_SETTINGS.masa_temasi,

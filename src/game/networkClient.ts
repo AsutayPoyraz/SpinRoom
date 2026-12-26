@@ -13,6 +13,7 @@ import {
 } from './networkTypes';
 import type { PartyModifiers } from './partyModifiers';
 import type { NetTableCustomTheme } from './customDesign';
+import type { BallColor } from './types';
 
 export interface NetClientHandlers {
   onConnectionChange?: (connected: boolean) => void;
@@ -226,6 +227,7 @@ export class SpinRoomNetClient {
       isPublic?: boolean;
       roomName?: string;
       arenaId?: string;
+      ballColor?: BallColor;
       tableTheme?: NetTableCustomTheme;
     },
   ): void {
@@ -240,6 +242,7 @@ export class SpinRoomNetClient {
       ...(opts?.isPublic !== undefined ? { isPublic: opts.isPublic } : {}),
       ...(opts?.roomName ? { roomName: opts.roomName } : {}),
       ...(opts?.arenaId ? { arenaId: opts.arenaId } : {}),
+      ...(opts?.ballColor ? { ballColor: opts.ballColor } : {}),
       ...(opts?.tableTheme ? { tableTheme: opts.tableTheme } : {}),
     });
   }

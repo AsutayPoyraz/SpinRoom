@@ -14,6 +14,7 @@ import {
   type SeatedPoseSpec,
 } from './seatedGesture';
 import { createFacialAnimator, type FacialExpressionState } from './facialAnimator';
+import type { FootworkTargets } from './footworkAnimator';
 
 export interface ArticulatedCharacter {
   root: THREE.Group; // named 'characterRoot', y = 0, rotation.x === 0 ALWAYS
@@ -74,6 +75,7 @@ export interface ArticulatedCharacter {
   }) => void;
   resetFaceSpeech?: () => void;
   setIdleProp?: (prop: 'none' | 'towel' | 'tea', progress?: number) => void;
+  applyFootwork?: (ft: FootworkTargets) => void;
   dispose: () => void;
 }
 
@@ -2118,6 +2120,37 @@ export function createArticulatedCharacter(
     leftArm.shoulder.rotation.set(-0.44 + wave * 0.14, 0.24, -0.28);
   };
 
+  const applyFootwork = (ft: FootworkTargets) => {
+    if (ft.blend <= 0.002) return;
+    hips.rotation.y = THREE.MathUtils.clamp(ft.hipYawY, -0.22, 0.22);
+    hips.rotation.z = THREE.MathUtils.clamp(ft.hipRollZ, -0.12, 0.12);
+    spine.rotation.x += ft.torsoLeanX;
+
+    leftLeg.hip.rotation.x += ft.hipLX;
+    leftLeg.knee.rotation.x += ft.kneeLX;
+    leftLeg.hip.rotation.z += ft.hipLZ;
+
+    rightLeg.hip.rotation.x += ft.hipRX;
+    rightLeg.knee.rotation.x += ft.kneeRX;
+    rightLeg.hip.rotation.z += ft.hipRZ;
+
+    // Keep feet strictly grounded (y >= 0) + split-step upward hop
+    groundHipsAndFeet(
+      leftLeg.hip.rotation.x,
+      leftLeg.knee.rotation.x,
+      leftLeg.hip.rotation.z,
+      rightLeg.hip.rotation.x,
+      rightLeg.knee.rotation.x,
+      rightLeg.hip.rotation.z,
+      Math.max(0, ft.hipOffsetY),
+    );
+
+    if (activeIdleProp === 'none') {
+      leftArm.shoulder.rotation.x += ft.counterArmPitch;
+      leftArm.shoulder.rotation.z += ft.counterArmRoll;
+    }
+  };
+
   const setLookTarget = (worldX: number, worldY: number, worldZ: number, blend: number) => {
     const headWorldX = root.position.x;
     const headWorldY = root.position.y + 1.38;
@@ -2514,6 +2547,7 @@ export function createArticulatedCharacter(
     updateFace,
     resetFaceSpeech,
     setIdleProp,
+    applyFootwork,
     dispose: () => {
       if (activeIdleProp !== 'none') {
         towelProp.visible = false;

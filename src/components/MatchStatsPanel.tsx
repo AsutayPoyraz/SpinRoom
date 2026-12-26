@@ -2,6 +2,7 @@ import { analyzeMatchStats } from '../game/matchAnalysis';
 import type { MatchStats } from '../game/matchStats';
 import { badges, loadProfile } from '../game/profile';
 import type { AiPlayStyle } from '../game/types';
+import { MomentumChart } from './MomentumChart';
 
 export function MatchStatsPanel({
   stats,
@@ -124,6 +125,9 @@ export function MatchStatsPanel({
           </div>
         </div>
       </div>
+
+      {/* Sayı Bazlı Momentum Çizgisi Grafiği */}
+      <MomentumChart history={stats.pointHistory} />
 
       {/* Türkçe Koçluk Analiz Özeti */}
       <div className="rounded-lg bg-slate-950/45 border border-sky-400/20 px-3 py-2">

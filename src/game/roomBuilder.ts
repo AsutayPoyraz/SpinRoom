@@ -32,6 +32,7 @@ export interface RoomBuildResult {
   setDrawerEquipment?: (ownedBlades: BladeId[], equippedBlade: BladeId, equippedRubber: RubberId) => void;
   setSlidingDoorOpen?: (open: boolean) => void;
   getSlidingDoorOpenAmount?: () => number;
+  getFerryWorldState?: () => { x: number; y: number; z: number; progress: number; visibleFromPier: boolean };
   triggerPierTeaSip?: () => void;
   applyTableCustomDesign?: (opts: {
     rimColor: string;
@@ -1851,6 +1852,7 @@ export function buildModernRoom(
     setDrawerEquipment,
     setSlidingDoorOpen,
     getSlidingDoorOpenAmount,
+    getFerryWorldState: bosphorus.getFerryWorldState,
     triggerPierTeaSip: bosphorusPier.triggerTeaSip,
     applyTableCustomDesign,
     applyDecorations,

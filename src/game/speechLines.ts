@@ -126,6 +126,9 @@ export const FREE_ROAM_INTERACTABLE_LINES: Record<InteractableId, SpokenLineSpec
   workbench: [
     { speakerId: 'player', speakerName: 'Sen', text: 'Buradan kenar bandını, lastik rengini ve masa monogramını düzenleyebilirim.' },
   ],
+  ferry_wave: [
+    { speakerId: 'player', speakerName: 'Sen', text: 'Vapur tam karşımızdan geçiyor — kaptana el sallayabilirim!' },
+  ],
 };
 
 export const TRICK_SHOT_LINES = {

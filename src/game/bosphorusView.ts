@@ -98,10 +98,19 @@ const RAIN_HORIZON_TINT = new THREE.Color('#7f90a0');
 const RAIN_SKY_TINT = new THREE.Color('#5a6b7c');
 const RAIN_WATER_TINT = new THREE.Color('#263746');
 
+export interface FerryWorldState {
+  x: number;
+  y: number;
+  z: number;
+  progress: number;
+  visibleFromPier: boolean;
+}
+
 export interface BosphorusViewController {
   group: THREE.Group;
   setQuality: (quality: GraphicsQuality, isSoftwareGl: boolean) => void;
   update: (params: BosphorusUpdateParams) => void;
+  getFerryWorldState: () => FerryWorldState;
   dispose: () => void;
 }
 
@@ -1031,10 +1040,29 @@ export function buildBosphorusView(): BosphorusViewController {
     }
   };
 
+  const ferryStateOut: FerryWorldState = {
+    x: ferryStart.x,
+    y: ferryStart.y,
+    z: ferryStart.z,
+    progress: ferryProgress,
+    visibleFromPier: true,
+  };
+
+  const getFerryWorldState = (): FerryWorldState => {
+    ferryStateOut.x = ferryGroup.position.x;
+    ferryStateOut.y = ferryGroup.position.y;
+    ferryStateOut.z = ferryGroup.position.z;
+    ferryStateOut.progress = ferryProgress;
+    // Pier looks across -X/-Z panoramic arc; ferry is clearly waveable along mid-channel
+    ferryStateOut.visibleFromPier = ferryProgress >= 0.14 && ferryProgress <= 0.86;
+    return ferryStateOut;
+  };
+
   return {
     group,
     setQuality,
     update,
+    getFerryWorldState,
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());

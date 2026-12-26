@@ -127,7 +127,10 @@ export interface GameSettings {
   ai_stili?: AiPlayStyle;
   hava_durumu?: 'auto' | 'dawn' | 'clear' | 'rain' | 'sunset' | 'night';
   ptt_key?: string;
+  top_rengi?: BallColor;
 }
+
+export type BallColor = 'white' | 'orange';
 
 export interface SubtitleState {
   speaker: string;

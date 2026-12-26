@@ -831,6 +831,41 @@ export function SettingsModal({
                 </select>
               </label>
 
+              <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-3">
+                <div>
+                  <span className="block text-sm font-medium text-white/85">Top Rengi</span>
+                  <span className="block text-[11px] text-white/55">
+                    Turuncu top iz renklerini yüksek kontrastlı hale getirir.
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {(
+                    [
+                      { id: 'white', label: 'Beyaz', dot: 'bg-white' },
+                      { id: 'orange', label: 'Turuncu', dot: 'bg-orange-500' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (settings.top_rengi ?? 'white') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChange({ ...settings, top_rengi: opt.id })}
+                        aria-pressed={active}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer border transition-colors ${
+                          active
+                            ? 'bg-sky-500/30 border-sky-400 text-white'
+                            : 'bg-white/5 border-white/15 text-white/75 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className={`w-2.5 h-2.5 rounded-full ${opt.dot} shadow`} />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="pt-2 border-t border-white/10 space-y-2">
                 <span className="block text-sm font-medium text-white/85">
                   Vuruş Kontrolü
