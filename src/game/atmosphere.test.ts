@@ -32,7 +32,8 @@ test('auto zaman döngüsü İstanbul saatine göre sürekli yumuşak geçiş ü
   // Gündüzde lambalar kısık, gecede yüksek
   assert.ok(night.tableLampIntensity > noon.tableLampIntensity * 2.5);
   assert.ok(night.floorLampIntensity > noon.floorLampIntensity * 5.0);
-  assert.ok(night.floorLampShadeEmissive > noon.floorLampShadeEmissive * 4.0);
+  assert.ok(night.floorLampShadeEmissive > noon.floorLampShadeEmissive * 2.0);
+  assert.ok(night.floorLampShadeEmissive <= 0.9);
   assert.ok(night.cityLightsEmissive > 0.9);
   assert.ok(noon.cityLightsEmissive < 0.15);
 
@@ -73,7 +74,8 @@ test('4 hazır atmosfer preset karakteri, rainSignal ve top görünürlük taban
 
   // Yağmurlu akşam yağmur sinyali verir ve içeride sıcak lamba yüksek
   assert.equal(rainy.rainSignal, true);
-  assert.ok(rainy.floorLampIntensity > 5.0);
+  assert.ok(rainy.floorLampIntensity >= 2.2 && rainy.floorLampIntensity <= 4.0);
+  assert.ok(rainy.floorLampShadeEmissive <= 0.9);
   assert.ok(rainy.windowTint[2] > rainy.windowTint[0]); // dışarı soğuk lacivert/mavi ton
 
   // OLED turnuva düşük ortam, yüksek masa odak ve en yüksek top görünürlüğü

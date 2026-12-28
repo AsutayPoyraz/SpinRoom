@@ -5,7 +5,7 @@ import type { Profile } from './profile';
 /** TV üstündeki duvar rafı: Can, Deniz, Kerem madalyaları, Şampiyona Kupası ve canlı başarım mini-kupaları. */
 export function createTrophyShelf() {
   const group = new THREE.Group();
-  group.position.set(0, 2.02, -5.68);
+  group.position.set(0, 2.28, -5.68);
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
   const mat = (color: number, metalness: number, roughness: number) => {
@@ -43,11 +43,11 @@ export function createTrophyShelf() {
   cabinetTrimGroup.visible = false;
   group.add(cabinetTrimGroup);
 
-  const awards = [0x3fae5a, 0xf0a030, 0xd94040, 0xe6b94a].map((color, i) => {
+  const awards = [0x3fae5a, 0xc98b36, 0xd94040, 0xd9ad46].map((color, i) => {
     const item = new THREE.Group();
     item.position.x = -0.54 + i * 0.36;
     group.add(item);
-    const shiny = mat(color, 0.75, 0.3);
+    const shiny = mat(color, 0.6, 0.42);
     if (i < 3) {
       add(item, new THREE.CylinderGeometry(0.07, 0.085, 0.04, 16), shiny, 0, 0.04);
       add(item, new THREE.TorusGeometry(0.068, 0.016, 8, 24), shiny, 0, 0.14);

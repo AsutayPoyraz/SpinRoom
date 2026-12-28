@@ -21,9 +21,9 @@ import {
   predictBallIntercept,
   solveOpponentArmIK,
 } from './armIKSolver';
-import { sweptBladePlaneHit } from './physics';
+import { bounceOnTable, integrateBall, sweptBladePlaneHit } from './physics';
 import { ReplayRingBuffer } from './replayBuffer';
-import { BALL_RADIUS, TABLE_HALF_L, TABLE_HEIGHT } from './rules';
+import { BALL_RADIUS, OPPONENT_SAFE_BACK_Z, TABLE_HALF_L, TABLE_HEIGHT, solveServeVelocity } from './rules';
 
 test('predictBallIntercept predicts incoming bounce + strike point within short horizon', () => {
   const pred = predictBallIntercept(
@@ -318,4 +318,190 @@ test('dampArmIKPose and ReplayRingBuffer preserve opponent arm IK smoothly', () 
   assert.equal(buf.sample(0.5, out), true);
   assert.ok(Math.abs(((out as { oShX?: number }).oShX ?? 0) + 0.8) < 1e-4);
   assert.equal((out as { oIkActive?: number }).oIkActive, 1);
+});
+
+test('opponent arm IK reaches and contacts fast topspin serve without swinging over the ball', () => {
+  const root = new THREE.Group();
+  const hips = new THREE.Group();
+  hips.position.set(0, STANDING_HIP_Y, 0);
+  root.add(hips);
+  const spine = new THREE.Group();
+  spine.position.set(0, SPINE_BASE_Y, 0);
+  hips.add(spine);
+  const chest = new THREE.Group();
+  chest.position.set(0, CHEST_BASE_Y, 0);
+  spine.add(chest);
+  const shoulder = new THREE.Group();
+  shoulder.position.set(SHOULDER_BASE_X, 0.348, SHOULDER_BASE_Z);
+  chest.add(shoulder);
+  const elbow = new THREE.Group();
+  elbow.position.set(0, -ARM_UPPER_LEN, 0);
+  shoulder.add(elbow);
+  const wrist = new THREE.Group();
+  wrist.position.set(0, -ARM_FOREARM_LEN, 0);
+  elbow.add(wrist);
+  const hand = new THREE.Group();
+  hand.rotation.set(Math.PI, -Math.PI * 0.5, 0);
+  wrist.add(hand);
+  const socket = new THREE.Group();
+  socket.position.set(0, 0.052, 0.025);
+  socket.rotation.set(0.24, 0, Math.PI * 0.5);
+  hand.add(socket);
+  const racket = new THREE.Group();
+  racket.rotation.set(0, Math.PI * 0.36, 0);
+  socket.add(racket);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.16, 0.018));
+  blade.name = 'racketBlade';
+  blade.position.set(0, 0.125, 0);
+  racket.add(blade);
+
+  const strikePlaneZ = Math.min(-TABLE_HALF_L + 0.02, OPPONENT_SAFE_BACK_Z + 0.3);
+  const pred = {
+    valid: false,
+    timeSec: 0,
+    x: 0,
+    y: TABLE_HEIGHT + 0.15,
+    z: strikePlaneZ,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    bounced: false,
+  };
+  const curIK = createDefaultArmIKPose();
+  const tgtIK = createDefaultArmIKPose();
+  const prevB = createEmptyBladeWorldTransform();
+  const currB = createEmptyBladeWorldTransform();
+
+  const ballPos = { x: 0, y: 1.05, z: 1.37 };
+  const v = solveServeVelocity(ballPos.x, ballPos.y, ballPos.z, 0, -TABLE_HALF_L * 0.56, 0.72, 0.27);
+  const ballVel = { x: v.vx, y: v.vy, z: v.vz };
+  let spinZ = 0;
+  let spinX = 0.85;
+  let oppBounce = 0;
+  let stage: 'ready' | 'backswing' | 'strike' = 'ready';
+  let stageTimer = 0;
+  let oppX = 0;
+  let oppZ = OPPONENT_SAFE_BACK_Z;
+  let oppTargetX = 0;
+  let hasPrev = false;
+  let hit = false;
+  const dt = 1 / 60;
+
+  for (let f = 0; f < 110 && !hit; f++) {
+    const t = f * dt;
+    stageTimer += dt;
+    predictBallIntercept(
+      ballPos,
+      ballVel,
+      spinZ,
+      spinX,
+      1,
+      1,
+      1,
+      BALL_RADIUS,
+      strikePlaneZ,
+      'opponent',
+      0.28,
+      oppBounce >= 1,
+      pred,
+    );
+    if (t >= 0.14) {
+      oppTargetX = Math.max(-1.2, Math.min(1.2, (pred.valid ? pred.x : ballPos.x) - 0.16));
+    }
+    if (stage === 'ready' && pred.valid && pred.timeSec <= 0.26) {
+      stage = 'backswing';
+      stageTimer = 0;
+    } else if (
+      stage === 'backswing' &&
+      (pred.timeSec <= 0.12 || (oppBounce >= 1 && ballPos.z <= strikePlaneZ + 0.28))
+    ) {
+      stage = 'strike';
+      stageTimer = 0;
+    }
+    const useLive =
+      stage === 'strike' &&
+      (pred.timeSec <= 0.045 || (oppBounce >= 1 && ballPos.z <= strikePlaneZ + 0.16));
+    const ikX = useLive ? ballPos.x : pred.x;
+    const ikY = useLive ? ballPos.y : pred.y;
+    const ikZ = useLive ? ballPos.z : pred.z;
+    const stageT =
+      stage === 'backswing'
+        ? Math.min(1, stageTimer / 0.12)
+        : stage === 'strike'
+          ? pred.timeSec > 0.005
+            ? Math.max(0, Math.min(0.9, 1 - pred.timeSec / 0.12))
+            : Math.max(0.55, Math.min(1, 0.55 + stageTimer * 3.8))
+          : 0;
+    oppX += Math.max(-3.25 * dt, Math.min(3.25 * dt, oppTargetX - oppX));
+    const fwdZ = pred.valid
+      ? Math.max(OPPONENT_SAFE_BACK_Z - 0.08, Math.min(-TABLE_HALF_L - 0.24, pred.z - 0.32))
+      : OPPONENT_SAFE_BACK_Z;
+    oppZ += (fwdZ - oppZ) * Math.min(1, dt * 7.5);
+    root.position.set(oppX, 0, oppZ);
+    solveOpponentArmIK(
+      {
+        rootX: oppX,
+        rootZ: oppZ,
+        rootYaw: 0,
+        hipY: STANDING_HIP_Y,
+        hipYawY: 0,
+        hipRollZ: 0,
+        targetX: ikX,
+        targetY: ikY,
+        targetZ: ikZ,
+        forehand: ikX >= oppX - 0.05,
+        stage,
+        stageT,
+      },
+      tgtIK,
+    );
+    dampArmIKPose(curIK, tgtIK, stage === 'strike' ? 32 : 16, dt);
+    spine.rotation.set(curIK.spineX, curIK.spineY, 0);
+    chest.rotation.set(curIK.chestX, curIK.chestY, 0);
+    shoulder.position.z = SHOULDER_BASE_Z + curIK.shoulderProtractZ;
+    shoulder.rotation.set(curIK.shoulderX, curIK.shoulderY, curIK.shoulderZ);
+    elbow.rotation.set(curIK.elbowX, curIK.elbowY, 0);
+    wrist.rotation.set(curIK.wristX, curIK.wristY, curIK.wristZ);
+    if (hasPrev) {
+      prevB.center.copy(currB.center);
+    }
+    extractBladeWorldTransform(racket, currB);
+    if (!hasPrev) {
+      prevB.center.copy(currB.center);
+      hasPrev = true;
+    }
+    for (let s = 0; s < 4; s++) {
+      const px = ballPos.x;
+      const py = ballPos.y;
+      const pz = ballPos.z;
+      integrateBall(ballPos, ballVel, spinZ, dt / 4, spinX, 1, 1, 1);
+      const b = bounceOnTable(py, ballPos, ballVel, spinZ, spinX, BALL_RADIUS);
+      if (b) {
+        spinZ = b.spinZ;
+        spinX = b.spinX;
+        if (b.side === 'opponent') oppBounce++;
+      }
+      if (oppBounce >= 1 && ballPos.z <= -TABLE_HALF_L + 0.14) {
+        const res = sweptBladePlaneHit(
+          { x: px, y: py, z: pz },
+          ballPos,
+          prevB.center,
+          currB.center,
+          currB.normal,
+          currB.tangentU,
+          currB.tangentV,
+          currB.radiusU,
+          currB.radiusV,
+          currB.halfThickness,
+          BALL_RADIUS,
+          0.015,
+        );
+        if (res.hit) {
+          hit = true;
+          break;
+        }
+      }
+    }
+  }
+  assert.equal(hit, true, 'Opponent blade must cleanly intercept a straight topspin serve');
 });

@@ -295,13 +295,13 @@ export class DynamicRoomEnvManager {
       atm.hemiSky[2] * (presetId === 'oled_turnuva' ? 0.25 : 0.58),
     );
 
-    const lampGain = clamp(atm.tableLampIntensity * 0.92, 0.25, 3.0);
+    const lampGain = clamp(atm.tableLampIntensity * 0.42, 0.16, 1.15);
     this.downlightStripMat.color.setRGB(
       atm.tableLampColor[0] * lampGain,
       atm.tableLampColor[1] * lampGain,
       atm.tableLampColor[2] * lampGain,
     );
-    const floorLampGain = clamp(atm.floorLampShadeEmissive * 0.75, 0.08, 2.2);
+    const floorLampGain = clamp(atm.floorLampShadeEmissive * 0.65, 0.06, 0.72);
     this.floorLampGlowMat.color.setRGB(
       atm.floorLampColor[0] * floorLampGain,
       atm.floorLampColor[1] * floorLampGain,

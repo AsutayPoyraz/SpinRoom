@@ -796,10 +796,10 @@ export function buildBosphorusView(): BosphorusViewController {
   );
   const bridgeLedMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffc974,
+      color: 0xdba85a,
       transparent: true,
-      opacity: 0.75,
-      fog: false,
+      opacity: 0.36,
+      fog: true,
     }),
   );
 
@@ -823,10 +823,25 @@ export function buildBosphorusView(): BosphorusViewController {
   deckMesh.position.set(0, deckY, 0);
   bridgeGroup.add(deckMesh);
 
-  // Warm LED deck light strip
-  const deckLedMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.62, 0.14, bLen * 0.96)), bridgeLedMat);
-  deckLedMesh.position.set(0, deckY + 0.12, 0);
-  bridgeGroup.add(deckLedMesh);
+  // Subtle spaced warm bridge deck streetlamps (avoids harsh continuous neon line across horizon)
+  const deckLampCount = 34;
+  const deckLampMesh = new THREE.InstancedMesh(
+    trackGeo(new THREE.SphereGeometry(0.11, 5, 4)),
+    bridgeLedMat,
+    deckLampCount,
+  );
+  const deckLampSpan = bLen * 0.78;
+  for (let i = 0; i < deckLampCount; i++) {
+    const z = THREE.MathUtils.lerp(-deckLampSpan * 0.5, deckLampSpan * 0.5, i / (deckLampCount - 1));
+    dummy.position.set(0.84, deckY + 0.16, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    deckLampMesh.setMatrixAt(i, dummy.matrix);
+  }
+  deckLampMesh.instanceMatrix.needsUpdate = true;
+  deckLampMesh.computeBoundingSphere();
+  bridgeGroup.add(deckLampMesh);
 
   // Two H-pylon suspension towers + beacons
   const towerLegGeo = trackGeo(new THREE.BoxGeometry(0.42, towerTopY + 1.5, 0.56));
@@ -1137,7 +1152,7 @@ export function buildBosphorusView(): BosphorusViewController {
     const cityHdrGain = 1.0 + Math.max(0, cur.cityLightStrength - 0.35) * 0.95;
     cityLightsMat.color.setRGB(cityHdrGain, cityHdrGain, cityHdrGain);
     cityLightsMat.opacity = Math.max(0.03, cur.cityLightStrength);
-    bridgeLedMat.opacity = THREE.MathUtils.clamp(0.18 + cur.cityLightStrength * 0.78, 0.15, 0.96);
+    bridgeLedMat.opacity = THREE.MathUtils.clamp(0.1 + cur.cityLightStrength * 0.34, 0.08, 0.44);
     ferryGlowMat.opacity = THREE.MathUtils.clamp(0.28 + cur.cityLightStrength * 0.68, 0.25, 0.96);
 
     // Ferry glides continuously (gentle wave bob on medium/high quality)

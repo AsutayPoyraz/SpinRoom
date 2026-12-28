@@ -540,27 +540,27 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   // 3) 1024x1024 NAVY MATTE TABLE TENNIS SURFACE (Albedo + Roughness)
   // =========================================================================
   const [trCanvas, trCtx] = makeCanvas(1024, 1024);
-  trCtx.fillStyle = '#929292';
+  trCtx.fillStyle = '#d4d4d4';
   trCtx.fillRect(0, 0, 1024, 1024);
-  // Soft matte-satin radial play-zone variation (smoothly diffuses lamp & sunset glare)
+  // Subtle competition matte radial variation (eliminates harsh rim-light glare across play surface)
   const trZone = trCtx.createRadialGradient(512, 512, 120, 512, 512, 680);
-  trZone.addColorStop(0, 'rgba(132, 132, 132, 0.35)');
-  trZone.addColorStop(0.65, 'rgba(154, 154, 154, 0.18)');
-  trZone.addColorStop(1, 'rgba(182, 182, 182, 0.38)');
+  trZone.addColorStop(0, 'rgba(202, 202, 202, 0.35)');
+  trZone.addColorStop(0.65, 'rgba(218, 218, 218, 0.2)');
+  trZone.addColorStop(1, 'rgba(232, 232, 232, 0.38)');
   trCtx.fillStyle = trZone;
   trCtx.fillRect(0, 0, 1024, 1024);
-  // Ultra-fine satin micro-grain speckles (single ImageData pass, fast & deterministic)
+  // Ultra-fine matte micro-grain speckles (single ImageData pass, fast & deterministic)
   const trImg = trCtx.getImageData(0, 0, 1024, 1024);
   const trData = trImg.data;
   for (let i = 0; i < trData.length; i += 4) {
-    const jitter = Math.floor((rand() - 0.5) * 28);
-    const v = Math.max(108, Math.min(204, trData[i] + jitter));
+    const jitter = Math.floor((rand() - 0.5) * 20);
+    const v = Math.max(192, Math.min(244, trData[i] + jitter));
     trData[i] = v;
     trData[i + 1] = v;
     trData[i + 2] = v;
   }
   trCtx.putImageData(trImg, 0, 0);
-  trCtx.strokeStyle = 'rgba(112, 112, 112, 0.22)';
+  trCtx.strokeStyle = 'rgba(182, 182, 182, 0.2)';
   trCtx.lineWidth = 1.6;
   for (let i = 0; i < 180; i++) {
     const sx = rand() * 1024;
@@ -686,9 +686,10 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
 
   // 7b) Soft Radial Dust Mote Sprite
   const [dmCanvas, dmCtx] = makeCanvas(64, 64);
-  const dmGrad = dmCtx.createRadialGradient(32, 32, 1, 32, 32, 30);
-  dmGrad.addColorStop(0, 'rgba(255, 246, 224, 1)');
-  dmGrad.addColorStop(0.45, 'rgba(255, 242, 210, 0.55)');
+  const dmGrad = dmCtx.createRadialGradient(32, 32, 0, 32, 32, 28);
+  dmGrad.addColorStop(0, 'rgba(255, 246, 224, 0.78)');
+  dmGrad.addColorStop(0.28, 'rgba(255, 242, 210, 0.3)');
+  dmGrad.addColorStop(0.65, 'rgba(255, 242, 210, 0.06)');
   dmGrad.addColorStop(1, 'rgba(255, 242, 210, 0)');
   dmCtx.fillStyle = dmGrad;
   dmCtx.fillRect(0, 0, 64, 64);

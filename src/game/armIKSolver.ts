@@ -435,11 +435,12 @@ export function solveOpponentArmIK(
     targetNormalY = 0.08;
     targetNormalZ = 0.88;
   } else if (input.stage === 'strike') {
-    // Sweep cleanly across contact point along stroke arc
+    // Sweep cleanly across contact point along stroke arc without pushing low/far balls out of reach
     const sweep = st - 0.55; // negative early -> 0 at peak contact -> positive just past
-    _vBladeTarget.x -= dir * sweep * 0.12;
-    _vBladeTarget.y += sweep * 0.06;
-    _vBladeTarget.z += sweep * 0.22;
+    const safeSweepZ = clamp(sweep, -0.35, 0.22);
+    _vBladeTarget.x -= dir * sweep * 0.1;
+    _vBladeTarget.y += sweep * 0.015;
+    _vBladeTarget.z += safeSweepZ * 0.12;
     targetNormalY = 0.12;
     targetNormalZ = 0.98;
   } else if (input.stage === 'follow') {
@@ -465,15 +466,15 @@ export function solveOpponentArmIK(
   const relX = _vBladeTarget.x - input.rootX;
   const relY = _vBladeTarget.y - (input.hipY + SPINE_BASE_Y + CHEST_BASE_Y + SHOULDER_BASE_Y);
 
-  const forwardReach = clamp((relZ - 0.24) * 0.85, -0.04, 0.34);
-  const lowBallDip = relY < -0.18 ? clamp((-0.18 - relY) * 0.55, 0, 0.22) : 0;
+  const forwardReach = clamp((relZ - 0.2) * 1.05, -0.04, 0.4);
+  const lowBallDip = relY < -0.14 ? clamp((-0.14 - relY) * 0.95, 0, 0.34) : 0;
   const lateralNeed = clamp(relX * 0.58, -0.36, 0.36);
 
-  out.spineX = clamp(0.12 + forwardReach * 0.65 + lowBallDip * 0.65, 0.06, 0.48);
-  out.chestX = clamp(0.11 + forwardReach * 0.52 + lowBallDip * 0.45, 0.05, 0.34);
+  out.spineX = clamp(0.12 + forwardReach * 0.72 + lowBallDip * 0.75, 0.06, 0.56);
+  out.chestX = clamp(0.11 + forwardReach * 0.56 + lowBallDip * 0.55, 0.05, 0.4);
   out.spineY = clamp(lateralNeed * 0.45 + (input.stage === 'backswing' ? -dir * 0.12 : dir * 0.08), -0.34, 0.34);
   out.chestY = clamp(lateralNeed * 0.52 + (input.stage === 'backswing' ? -dir * 0.16 : dir * 0.14), -0.4, 0.4);
-  out.shoulderProtractZ = clamp(forwardReach * 0.14, -0.01, 0.042);
+  out.shoulderProtractZ = clamp(forwardReach * 0.15, -0.01, 0.055);
 
   // Build exact world transform of chest + shoulder pivot
   _qRoot.setFromEuler(_eScratch.set(0, input.rootYaw, 0));

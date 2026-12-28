@@ -246,11 +246,12 @@ export function buildModernRoom(
 
   const rugMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd2c9ba,
+      color: 0xffffff,
       bumpMap: tex.fabricBump,
-      bumpScale: 0.005,
-      roughness: 0.96,
+      bumpScale: 0.006,
+      roughness: 0.98,
       metalness: 0.0,
+      envMapIntensity: 0.22,
     }),
   );
 
@@ -1278,14 +1279,32 @@ export function buildModernRoom(
   let activeRugStyle: RugStyle = 'classic';
   let activeRugTex: THREE.CanvasTexture | null = null;
 
-  const buildRugTexture = (style: Exclude<RugStyle, 'classic'>): THREE.CanvasTexture => {
+  const buildRugTexture = (style: RugStyle): THREE.CanvasTexture => {
     const c = document.createElement('canvas');
     c.width = 512;
     c.height = 384;
     const ctx = c.getContext('2d');
     if (ctx) {
-      if (style === 'geometric') {
-        ctx.fillStyle = '#e7e0d4';
+      if (style === 'classic') {
+        // Muted warm taupe/greige woven rug so it grounds furniture softly at night
+        ctx.fillStyle = '#6f6457';
+        ctx.fillRect(0, 0, 512, 384);
+        ctx.fillStyle = 'rgba(255, 248, 236, 0.04)';
+        for (let y = 0; y < 384; y += 6) {
+          ctx.fillRect(0, y, 512, 2);
+        }
+        ctx.fillStyle = 'rgba(24, 18, 12, 0.07)';
+        for (let x = 0; x < 512; x += 8) {
+          ctx.fillRect(x, 0, 2, 384);
+        }
+        ctx.strokeStyle = '#53493e';
+        ctx.lineWidth = 18;
+        ctx.strokeRect(16, 16, 480, 352);
+        ctx.strokeStyle = '#8b7d6c';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(36, 36, 440, 312);
+      } else if (style === 'geometric') {
+        ctx.fillStyle = '#a89f92';
         ctx.fillRect(0, 0, 512, 384);
         ctx.strokeStyle = '#1e3a5f';
         ctx.lineWidth = 10;
@@ -1295,7 +1314,7 @@ export function buildModernRoom(
           ctx.lineTo(x + 256, 384);
           ctx.stroke();
         }
-        ctx.strokeStyle = '#c29362';
+        ctx.strokeStyle = '#8c6945';
         ctx.lineWidth = 14;
         ctx.strokeRect(18, 18, 476, 348);
       } else {
@@ -1314,6 +1333,10 @@ export function buildModernRoom(
     return t;
   };
 
+  activeRugTex = buildRugTexture('classic');
+  rugMat.map = activeRugTex;
+  rugMat.needsUpdate = true;
+
   const applyDecorations = (state: DecorationStorageState): void => {
     wallClockGroup.visible = state.enabledIds.includes('wall_clock');
     sideboardLampGroup.visible = state.enabledIds.includes('sideboard_lamp');
@@ -1323,14 +1346,9 @@ export function buildModernRoom(
         activeRugTex.dispose();
         activeRugTex = null;
       }
-      if (state.rugStyle === 'classic') {
-        rugMat.map = null;
-        rugMat.color.setHex(0xc4baaa);
-      } else {
-        activeRugTex = buildRugTexture(state.rugStyle);
-        rugMat.map = activeRugTex;
-        rugMat.color.setHex(0xffffff);
-      }
+      activeRugTex = buildRugTexture(state.rugStyle);
+      rugMat.map = activeRugTex;
+      rugMat.color.setHex(0xffffff);
       rugMat.needsUpdate = true;
     }
   };
@@ -1593,11 +1611,12 @@ export function buildModernRoom(
 
   const lampShadeMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe8c474,
-      emissive: 0xffc66e,
-      emissiveIntensity: 1.25,
-      roughness: 0.28,
-      metalness: 0.72,
+      color: 0x8f6132,
+      emissive: 0xc97b24,
+      emissiveIntensity: 0.34,
+      roughness: 0.8,
+      metalness: 0.14,
+      envMapIntensity: 0.25,
       side: THREE.DoubleSide,
     }),
   );
@@ -1609,6 +1628,19 @@ export function buildModernRoom(
   lampShade.rotation.z = 0.42;
   freezeStatic(lampShade);
   group.add(lampShade);
+
+  // Subtle recessed warm inner bulb inside shade (reads like a real lamp, never flat white)
+  const lampBulb = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.032, 12, 10)),
+    trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf0ae56,
+      }),
+    ),
+  );
+  lampBulb.position.set(1.5, 1.54, -5.1);
+  freezeStatic(lampBulb);
+  group.add(lampBulb);
 
   // =========================================================================
   // REGULATION TABLE TENNIS TABLE (MeshPhysicalMaterial clearcoat sheen!)
@@ -1643,11 +1675,11 @@ export function buildModernRoom(
       color: 0xffffff,
       map: tex.tableMap,
       roughnessMap: tex.tableRough,
-      roughness: 0.56,
-      metalness: 0.04,
-      clearcoat: 0.16,
-      clearcoatRoughness: 0.52,
-      envMapIntensity: 0.62,
+      roughness: 0.96,
+      metalness: 0.01,
+      clearcoat: 0.0,
+      clearcoatRoughness: 0.9,
+      envMapIntensity: 0.18,
     }),
   );
   const tableTop = new THREE.Mesh(
@@ -1850,8 +1882,8 @@ export function buildModernRoom(
   const dustColors = new Float32Array(MAX_DUST * 3);
   for (let i = 0; i < MAX_DUST; i++) {
     dustPositions[i * 3] = -3.8 + ((i * 73) % 100) * 0.068;
-    dustPositions[i * 3 + 1] = 0.7 + ((i * 41) % 100) * 0.022;
-    dustPositions[i * 3 + 2] = -3.2 + ((i * 29) % 100) * 0.058;
+    dustPositions[i * 3 + 1] = 0.75 + ((i * 41) % 100) * 0.022;
+    dustPositions[i * 3 + 2] = -3.2 + ((i * 29) % 100) * 0.041;
     dustColors[i * 3] = 1;
     dustColors[i * 3 + 1] = 1;
     dustColors[i * 3 + 2] = 1;
@@ -1865,10 +1897,9 @@ export function buildModernRoom(
     new THREE.PointsMaterial({
       color: 0xffffff,
       map: tex.dustMoteMap,
-      size: 0.032,
+      size: 0.013,
       transparent: true,
-      opacity: 0.48,
-      alphaTest: 0.01,
+      opacity: 0.2,
       depthWrite: false,
       vertexColors: true,
     }),
