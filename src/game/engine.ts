@@ -517,6 +517,11 @@ export class TableTennisEngine {
   private touchMovedDist = 0;
   private touchSwipeTriggered = false;
   private lastTvStateKey = '';
+  private lastTvUrgentKey = '';
+  private pendingTvSyncAt: number | null = null;
+  private pendingSmashCalloutTimer: number | null = null;
+  private bestRecordedSpeedKmh = loadProfile().bestSpeedKmh;
+  private bestRecordedRally = loadProfile().bestRally;
   private keysHeld = new Set<string>();
 
   // Camera damping
@@ -1543,8 +1548,8 @@ export class TableTennisEngine {
     this.keysHeld.delete(e.code);
   };
 
-  private clearDialogueAndTimers(emit = false, reason = 'clear'): void {
-    this.audio.stopSpeech();
+  private clearDialogueAndTimers(emit = false, reason = 'clear', deferSpeechCancel = false): void {
+    this.audio.stopSpeech(deferSpeechCancel);
     this.opponentTalking = false;
     this.opponentChar.resetFaceSpeech?.();
     const hadSub = this.subtitle !== null || subtitleManager.getSnapshot() !== null;
@@ -1587,7 +1592,7 @@ export class TableTennisEngine {
     this.emitHud();
   }
 
-  private registerShot(countsAsHit: boolean): void {
+  private registerShot(countsAsHit: boolean, emit = true): void {
     const kmh = Math.round(THREE.MathUtils.clamp(this.ballVel.length() * 3.6 * SPEED_SCALE, 20, 130));
     if (countsAsHit) {
       this.stats.hit(kmh / 3.6);
@@ -1607,12 +1612,18 @@ export class TableTennisEngine {
     if (countsAsHit) {
       this.rallyPeakKmh = Math.max(this.rallyPeakKmh, kmh);
     }
-    recordProfileRecords({ speedKmh: kmh, rally: this.stats.maxRally });
+    if (kmh > this.bestRecordedSpeedKmh || this.stats.maxRally > this.bestRecordedRally) {
+      this.bestRecordedSpeedKmh = Math.max(this.bestRecordedSpeedKmh, kmh);
+      this.bestRecordedRally = Math.max(this.bestRecordedRally, this.stats.maxRally);
+      recordProfileRecords({ speedKmh: this.bestRecordedSpeedKmh, rally: this.bestRecordedRally });
+    }
     if (this.lastHitter === 'player' && (kmh >= 120 || this.stats.maxRally >= 20)) {
       const ach = recordAchievementMetrics({ smashKmh: kmh, rally: this.stats.maxRally });
       if (ach.newlyUnlocked.length > 0) this.refreshTrophyShelf();
     }
-    this.emitHud();
+    if (emit) {
+      this.emitHud();
+    }
   }
 
   private resetJuggle(): void {
@@ -3166,6 +3177,8 @@ export class TableTennisEngine {
     this.audio.setOutdoorAmbience(arenaId === 'sunny_park');
     if (arenaId === 'living_room') {
       this.lastTvStateKey = '';
+      this.lastTvUrgentKey = '';
+      this.pendingTvSyncAt = null;
       this.syncTvScoreboard();
       this.applyEquipmentAndDecorations();
       this.atmInitialized = false;
@@ -3563,6 +3576,10 @@ export class TableTennisEngine {
     this.onlineRewardPending = false;
     this.onlineRewardRejectedMsg = null;
     this.lastCoinReward = null;
+    if (this.pendingSmashCalloutTimer !== null) {
+      window.clearTimeout(this.pendingSmashCalloutTimer);
+      this.pendingSmashCalloutTimer = null;
+    }
     this.clearDialogueAndTimers(false, 'reset_match');
     this.hasSpokenThisPoint = false;
     this.serveHadReceiverHit = false;
@@ -3709,7 +3726,8 @@ export class TableTennisEngine {
   }
 
   private serveBall(who: Side): void {
-    this.clearDialogueAndTimers(false, 'serve_start');
+    // Defer speechSynthesis.cancel() off the serve frame so OS speech IPC never stalls ball launch
+    this.clearDialogueAndTimers(false, 'serve_start', true);
     this.setBreakTowelTimer = 0;
     this.opponentChar.setIdleProp?.('none', 0);
     this.hasSpokenThisPoint = false;
@@ -3766,7 +3784,7 @@ export class TableTennisEngine {
         1.0,
       );
       this.playerSwingTimer = 0.22;
-      this.registerShot(false);
+      this.registerShot(false, false);
       this.audio.playRacketHit(0.72, false, this.ballSpinZ, this.ballPos);
       this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 6);
       this.callbacks.onPlayerHitEvent?.('serve');
@@ -3801,7 +3819,7 @@ export class TableTennisEngine {
       this.ballSpinX = plan.spinX;
       this.oppSwingTimer = 0.28;
       this.oppForehand = plan.aimX >= 0;
-      this.registerShot(false);
+      this.registerShot(false, false);
       this.audio.playRacketHit(0.7, true, plan.spinZ, this.ballPos);
       this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, 5);
     }
@@ -3924,7 +3942,7 @@ export class TableTennisEngine {
     );
     this.ballSpinZ = spinZ;
     this.ballSpinX = spinX;
-    this.registerShot(true);
+    this.registerShot(true, false);
     this.bestRally = this.stats.maxRally;
 
     const hitEnergy = THREE.MathUtils.clamp(
@@ -3934,7 +3952,8 @@ export class TableTennisEngine {
     );
     this.playerSwingTimer = Math.min(0.14, this.playerSwingTimer > 0 ? this.playerSwingTimer : 0.14);
     this.playerRecoil = timing === 'Kusursuz' ? 1.2 : Math.max(0.5, hitEnergy * 0.9);
-    this.hitstopTimer = hitEnergy > 0.95 || timing === 'Kusursuz' ? 0.024 : isActiveSwing ? 0.018 : 0.012;
+    // Keep simulation fluid on contact (squash/recoil/particles/audio convey impact without frame freeze)
+    this.hitstopTimer = 0;
     if (this.settings.kamera_sarsintisi !== false) {
       this.shakeTrauma = Math.min(
         1,
@@ -3962,7 +3981,14 @@ export class TableTennisEngine {
     this.emitHud();
     if (!this.trickShotActive && !this.onlineRole && (this.shotSpeed.kmh >= 85 || timing === 'Kusursuz')) {
       const smashPick = pickRandomLine(EVENT_CALLOUTS.smashPlayer);
-      this.speakEventLine('spiker', 'Spiker', smashPick.text, 'low', 'event:smash', 7000);
+      if (this.pendingSmashCalloutTimer !== null) {
+        window.clearTimeout(this.pendingSmashCalloutTimer);
+      }
+      this.pendingSmashCalloutTimer = window.setTimeout(() => {
+        this.pendingSmashCalloutTimer = null;
+        if (this.disposed || this.mode !== 'playing' || this.trickShotActive || this.onlineRole) return;
+        this.speakEventLine('spiker', 'Spiker', smashPick.text, 'low', 'event:smash', 7000);
+      }, 40);
     }
   }
 
@@ -4017,15 +4043,12 @@ export class TableTennisEngine {
     this.ballVel.set(v.vx, Math.max(v.vy, shot.minVy), v.vz);
     this.ballSpinZ = shot.spinZ;
     this.ballSpinX = shot.spinX;
-    this.registerShot(true);
+    this.registerShot(true, false);
     this.bestRally = this.stats.maxRally;
     this.oppSwingTimer = 0.24;
     this.oppSwingStage = 'follow';
     this.oppSwingStageTimer = 0;
     this.oppForehand = this.ballPos.x >= this.oppPos.x;
-    if (shot.hitIntensity >= 0.85) {
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.018);
-    }
     this.audio.playRacketHit(shot.hitIntensity, true, shot.spinZ, this.ballPos);
     this.triggerBallSquash(this.currOppBlade.normal);
     this.spawnBurst(this.ballPos.x, this.ballPos.y, this.ballPos.z, shot.hitIntensity >= 0.85 ? 9 : 6);
@@ -4548,8 +4571,8 @@ export class TableTennisEngine {
     }
   }
 
-  private syncTvScoreboard(): void {
-    const key = [
+  private syncTvScoreboard(forceImmediate = false): void {
+    const urgentKey = [
       this.selectedOpponent.id,
       this.opponentScore,
       this.playerScore,
@@ -4559,11 +4582,20 @@ export class TableTennisEngine {
       this.letReplayActive ? 'let' : '',
       this.targetScore,
       this.server,
-      this.matchPhase,
       this.winner ?? '',
       this.mode,
     ].join('|');
+    const key = `${urgentKey}|${this.matchPhase}`;
     if (key === this.lastTvStateKey) return;
+    // Defer phase-only repaints ('servis' -> 'ralli') off the serve frame to avoid 1024x512 GPU upload stalls
+    if (!forceImmediate && urgentKey === this.lastTvUrgentKey && this.lastTvUrgentKey !== '') {
+      if (this.pendingTvSyncAt === null) {
+        this.pendingTvSyncAt = this.simTime + 0.14;
+      }
+      return;
+    }
+    this.pendingTvSyncAt = null;
+    this.lastTvUrgentKey = urgentKey;
     this.lastTvStateKey = key;
     updateTvScoreboard(this.textures.tvScreenCanvas, this.textures.tvScreenMap, {
       opponentName: this.selectedOpponent.ad,
@@ -4743,6 +4775,10 @@ export class TableTennisEngine {
             Math.max(0, Math.min(MAX_DUST, gfxPreset.dustCount)),
           );
         }
+      }
+      if (this.pendingTvSyncAt !== null && this.simTime >= this.pendingTvSyncAt) {
+        this.pendingTvSyncAt = null;
+        this.syncTvScoreboard(true);
       }
       this.room.update?.(dt, this.simTime, {
         mood: this.currentBosphorusMood,
@@ -6683,6 +6719,10 @@ export class TableTennisEngine {
     this.cancelScheduledFrame();
     this.unsubscribeSubtitles?.();
     this.unsubscribeSubtitles = null;
+    if (this.pendingSmashCalloutTimer !== null) {
+      window.clearTimeout(this.pendingSmashCalloutTimer);
+      this.pendingSmashCalloutTimer = null;
+    }
     this.clearDialogueAndTimers(false, 'dispose');
     this.resizeObserver.disconnect();
     this.unbindEvents();

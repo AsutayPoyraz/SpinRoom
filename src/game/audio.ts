@@ -41,6 +41,14 @@ export interface SpeechCallbacks {
   onDuration?: (seconds: number) => void;
 }
 
+export function shouldCancelSpeechSynthesis(state: {
+  hasActiveUtterance: boolean;
+  speaking: boolean;
+  pending: boolean;
+}): boolean {
+  return state.hasActiveUtterance || state.speaking || state.pending;
+}
+
 interface LoadedVoiceEntry {
   meta: CustomVoiceMeta;
   blob: Blob;
@@ -120,6 +128,8 @@ export class TableTennisAudio {
   private activeBufferSource: AudioBufferSourceNode | null = null;
   private activeUtterance: SpeechSynthesisUtterance | null = null;
   private speechUnlocked = false;
+  private pendingSynthCancelTimer: number | null = null;
+  private pendingSpeechWarmupTimer: number | null = null;
   private onVoicesListeners = new Set<(voices: VoiceOptionInfo[]) => void>();
   private onClipsListeners = new Set<() => void>();
   private boundVoicesChanged: (() => void) | null = null;
@@ -589,17 +599,24 @@ export class TableTennisAudio {
 
     if (!this.speechUnlocked && 'speechSynthesis' in window) {
       this.speechUnlocked = true;
-      try {
-        const synth = window.speechSynthesis;
-        if (synth.paused) synth.resume();
-        const warmup = new SpeechSynthesisUtterance('');
-        warmup.volume = 0;
-        warmup.lang = 'tr-TR';
-        synth.speak(warmup);
-        synth.cancel();
-      } catch {
-        // ignore if unavailable
+      // Defer silent warmup off the click/serve frame so OS speech IPC never freezes ball launch
+      if (this.pendingSpeechWarmupTimer !== null) {
+        window.clearTimeout(this.pendingSpeechWarmupTimer);
       }
+      this.pendingSpeechWarmupTimer = window.setTimeout(() => {
+        this.pendingSpeechWarmupTimer = null;
+        try {
+          const synth = window.speechSynthesis;
+          if (synth.speaking || synth.pending) return;
+          if (synth.paused) synth.resume();
+          const warmup = new SpeechSynthesisUtterance('');
+          warmup.volume = 0;
+          warmup.lang = 'tr-TR';
+          synth.speak(warmup);
+        } catch {
+          // ignore if unavailable
+        }
+      }, 0);
     }
   }
 
@@ -951,7 +968,19 @@ export class TableTennisAudio {
 
     const synth = window.speechSynthesis;
     try {
-      synth.cancel();
+      if (this.pendingSynthCancelTimer !== null) {
+        window.clearTimeout(this.pendingSynthCancelTimer);
+        this.pendingSynthCancelTimer = null;
+      }
+      if (
+        shouldCancelSpeechSynthesis({
+          hasActiveUtterance: this.activeUtterance !== null,
+          speaking: Boolean(synth.speaking),
+          pending: Boolean(synth.pending),
+        })
+      ) {
+        synth.cancel();
+      }
       if (synth.paused) synth.resume();
 
       const utter = new SpeechSynthesisUtterance(text);
@@ -1149,9 +1178,10 @@ export class TableTennisAudio {
     return this.speakOpponentLine(opponentId, line, callbacks, force).mode;
   }
 
-  public stopSpeech(): void {
+  public stopSpeech(deferSynthCancel = false): void {
     this.speechRequestSeq += 1;
     this.clearSpeechTimers();
+    const hadActiveUtterance = this.activeUtterance !== null;
     if (this.activeUtterance) {
       this.activeUtterance.onstart = null;
       this.activeUtterance.onend = null;
@@ -1168,10 +1198,36 @@ export class TableTennisAudio {
       this.activeBufferSource = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // ignore
+      const synth = window.speechSynthesis;
+      const needsCancel = shouldCancelSpeechSynthesis({
+        hasActiveUtterance: hadActiveUtterance,
+        speaking: Boolean(synth.speaking),
+        pending: Boolean(synth.pending),
+      });
+      if (!needsCancel) return;
+      if (this.pendingSynthCancelTimer !== null) {
+        window.clearTimeout(this.pendingSynthCancelTimer);
+        this.pendingSynthCancelTimer = null;
+      }
+      if (deferSynthCancel) {
+        const seq = this.speechRequestSeq;
+        this.pendingSynthCancelTimer = window.setTimeout(() => {
+          this.pendingSynthCancelTimer = null;
+          if (seq !== this.speechRequestSeq) return;
+          try {
+            if (synth.speaking || synth.pending) {
+              synth.cancel();
+            }
+          } catch {
+            // ignore
+          }
+        }, 0);
+      } else {
+        try {
+          synth.cancel();
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -1607,6 +1663,14 @@ export class TableTennisAudio {
   }
 
   public dispose(): void {
+    if (this.pendingSpeechWarmupTimer !== null) {
+      window.clearTimeout(this.pendingSpeechWarmupTimer);
+      this.pendingSpeechWarmupTimer = null;
+    }
+    if (this.pendingSynthCancelTimer !== null) {
+      window.clearTimeout(this.pendingSynthCancelTimer);
+      this.pendingSynthCancelTimer = null;
+    }
     this.stopSpeech();
     this.stopOutdoorAmbience();
     this.stopBosphorusAmbience();
